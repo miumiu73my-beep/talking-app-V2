@@ -1,0 +1,9 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Talking Novel SDK診断</title></head><body><main>
+<h1>Layla SDK 診断</h1><p>STEP 2-1 · SDK 7.8.1 · 実機専用</p><p class="warn">Layla本体でローカルGGUFエンジンを選択してください。クラウドエンジンでは実行しないでください。個人の物語は使用しません。</p>
+<label><input id="local" type="checkbox"> ローカルエンジンであることを確認した</label>
+<label>測定条件（端末・モデル・Laylaバージョン・設定・温度など）<textarea id="notes" rows="3" placeholder="例：iPad / 9B Q4 / Layla 7.x / ctx 8192 / 再起動直後"></textarea></label>
+<section><h2>1. 接続・推論エンジン</h2><button id="engines">一覧取得</button><select id="engine"><option value="">一覧を取得してください</option></select><button id="switch">選択したエンジンを使用</button><button id="reset">既定エンジンへ戻す</button><p>切替は明示操作のみ。応答成功は実際の設定反映を証明しません。</p></section>
+<section><h2>2. 生成・キャッシュ・サンプラー</h2><label>テスト<select id="test"></select></label><label>キャッシュテストの資料量<select id="size"><option value="12">短め (12行)</option><option value="48" selected>標準 (48行)</option><option value="96">長め (96行)</option></select></label><button id="run">1回測定</button><button id="stop" disabled>生成停止</button><button id="unlock" hidden>Layla再起動済み・測定を再開</button><p>キャッシュは A→A→B→C の順、各系列を繰り返します。停止後はLaylaを完全に終了して再起動してください。</p><pre id="output" aria-live="off"></pre></section>
+<section><h2>3. 保存機能</h2><button id="dbwrite">SQLite テスト値を保存・照合</button><button id="dbread">SQLite 保存値を再読込</button><button id="file">ファイル書込・読込照合</button><p>SQLite保存後にLaylaを完全終了し、再読込で値が保持されるか確認。</p></section>
+<section><h2>4. 診断結果</h2><p>直近100件を端末のWebView localStorageに保持（利用可能な場合）。必要に応じてTXTへ保存してください。</p><button id="export">TXTを書き出す</button><button id="copy">コピー</button><label>診断ログ（手動コピー可能）<textarea id="report" readonly rows="12"></textarea></label></section>
+<p id="status" role="status"></p></main><script type="module" src="/src/main.js"></script></body></html>

@@ -1,0 +1,39 @@
+name: Build SDK diagnostics (STEP 2-1)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'diagnostics/**'
+      - '.github/workflows/sdk-diagnostics.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: diagnostics
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+          cache: npm
+          cache-dependency-path: diagnostics/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - name: Verify ZIP contents
+        run: |
+          test -s dist/index.html
+          test -s dist/app.json
+          test -s dist/icon.jpg
+          test "$(find dist -type f | wc -l)" -eq 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: talking-novel-sdk-diagnostics
+          path: diagnostics/dist/
+          if-no-files-found: error
+          retention-days: 14
