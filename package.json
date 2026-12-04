@@ -1,0 +1,27 @@
+{
+  "name": "talking-novel-v2",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test/*.test.js",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "verify": "node scripts/verify-dist.mjs",
+    "review": "node scripts/export-review.mjs",
+    "check": "npm test && npm run build && npm run verify"
+  },
+  "dependencies": {
+    "@layla-network/sdk": "7.8.1"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vite-plugin-singlefile": "2.3.4"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

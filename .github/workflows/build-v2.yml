@@ -1,0 +1,52 @@
+name: Build Talking Novel V2 (STEP 2-2)
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'diagnostics/**'
+      - '.github/workflows/sdk-diagnostics.yml'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'diagnostics/**'
+      - '.github/workflows/sdk-diagnostics.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: Unit tests
+        run: npm test
+      - name: TypeScript check
+        run: npm run typecheck
+      - name: Build
+        run: npm run build
+      - name: Verify Layla package
+        run: npm run verify
+      - name: Upload importable files
+        uses: actions/upload-artifact@v4
+        with:
+          name: talking-novel-v2
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Generate review TXT
+        run: npm run review
+      - name: Upload review TXT
+        uses: actions/upload-artifact@v4
+        with:
+          name: talking-novel-v2-source-review-txt
+          path: review/talking-novel-v2-source-review.txt
+          if-no-files-found: error
+          retention-days: 14
