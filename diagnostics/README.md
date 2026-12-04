@@ -1,6 +1,6 @@
 # STEP 2-1 診断用Mini-App
 
-Ver.2本体とは独立。Layla 7.8.1 SDK（Ver.1と同一バージョン）を固定。Node 22、npm ci、npm test、npm run build。Actionsの成果物は index.html / app.json / icon.jpg がZIP直下。アイコンはVer.1から暫定流用。
+Ver.2本体とは独立。Layla 7.8.1 SDK（Ver.1と同一バージョン）を固定。Node 22、npm ci、npm test、npm run build。Actionsの成果物は index.html / app.json / icon.jpg がZIP直下。アプリ名は「SDK診断」。アイコンは提供画像を192×192 JPEGに縮小したもの。
 
 ## 実機確認
 1. Layla本体でローカルGGUFのみを選択。診断アプリをインポートし、ローカル確認をON。端末・Layla版・モデル・本体設定・温度・再起動有無を記録。

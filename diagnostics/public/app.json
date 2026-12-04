@@ -1,5 +1,5 @@
 {
-  "title": "Talking Novel SDK診断",
+  "title": "SDK診断",
   "tagline": "STEP 2-1 実機検証専用",
   "description": "ローカル推論・キャッシュ・保存・停止の検証専用。物語アプリとは別です。",
   "iconUri": "icon.jpg"
