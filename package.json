@@ -11,7 +11,8 @@
     "preview": "vite preview --host 0.0.0.0",
     "verify": "node scripts/verify-dist.mjs",
     "review": "node scripts/export-review.mjs",
-    "check": "npm test && npm run build && npm run verify"
+    "check": "npm run architecture && npm test && npm run build && npm run verify",
+    "architecture": "node scripts/check-architecture.mjs"
   },
   "dependencies": {
     "@layla-network/sdk": "7.8.1"

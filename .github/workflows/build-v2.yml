@@ -1,4 +1,4 @@
-name: Build Talking Novel V2 (STEP 2-2)
+name: Build Talking Novel V2
 on:
   push:
     branches: [main]
@@ -26,6 +26,8 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install
         run: npm ci --no-audit --no-fund
+      - name: Architecture boundaries
+        run: npm run architecture
       - name: Unit tests
         run: npm test
       - name: TypeScript check
