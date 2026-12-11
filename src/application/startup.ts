@@ -15,8 +15,8 @@ export function getStartupView(): StartupView {
     title: buildInfo.name,
     subtitle: buildInfo.stage + ' · v' + buildInfo.version,
     heading: '開発版',
-    detail: 'ローカル推論と保存の基盤を診断できます。',
-    environment: 'TypeScript / Vite / SDK ' + buildInfo.sdkVersion + '',
+    detail: 'キャラクター管理、ローカル推論の診断、データのバックアップを利用できます。',
+    environment: 'TypeScript / Vite / SDK ' + buildInfo.sdkVersion,
     limitations: 'ロールプレイ画面は未実装です。',
   });
 }

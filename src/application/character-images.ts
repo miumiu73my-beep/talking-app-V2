@@ -33,9 +33,10 @@ export class CharacterImages {
     const hash = await imageDigest(bytes);
     const id = 'char-art-' + hash;
     const extension = info.mime === 'image/jpeg' ? 'jpg' : info.mime.slice(6);
-    const fileName = id + '.' + extension;
     const existing = this.saves.readAsset(id);
-    if (existing && (existing.fileName !== fileName || existing.bytes !== bytes.length || existing.mime !== info.mime)) {
+    // Two WebViews may stage the same bytes concurrently. Each stages to a private immutable name.
+    const fileName = existing?.fileName ?? id + '-' + crypto.randomUUID() + '.' + extension;
+    if (existing && (existing.bytes !== bytes.length || existing.mime !== info.mime)) {
       throw new Error('同じ画像IDの保存情報が一致しません。');
     }
     if (!existing) await this.files.write(fileName, bytes);

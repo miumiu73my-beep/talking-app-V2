@@ -58,3 +58,18 @@ test('unknown source is retained separately from profile; invalid, huge and stal
   await assert.rejects(service.apply('hero'), /プレビュー/);
   assert.equal(saves.snapshot().characters[0].profile.notes, '');
 });
+
+test('Markdown wraps imported raw text in a fence that cannot be closed by file content', async () => {
+  const { service } = await setup();
+  const raw = '~~~~\n<img src="file.png">';
+  const payload = JSON.stringify({ characters: [{ profile: { name: '霧' },
+    tags: [], favorite: false, bubbleColor: null, variants: [], importSource: raw }] });
+  const json = JSON.stringify({ format: 'talking-novel-v2-characters', version: 1, payload, checksum: await sha256(payload) });
+  await service.preview(json, 'json', '');
+  await service.apply();
+  const id = service.options().find(item => item.name === '霧').id;
+  const file = await service.export([id], 'md', false);
+  assert.ok(file.content.startsWith('# キャラクター設定\n\n~~~~~text\n'));
+  assert.ok(file.content.includes(raw));
+  assert.ok(file.content.endsWith('\n~~~~~\n'));
+});

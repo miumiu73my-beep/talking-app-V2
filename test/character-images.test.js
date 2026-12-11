@@ -51,6 +51,33 @@ test('write and read-back precede publication; dedup, backup omission and snapsh
   const backup = await decodeBackup(await exportBackup(saves.snapshot(), now));
   assert.equal(backup.dataset.characters[0].appearance.imageIds.length, 0);
   assert.equal(backup.dataset.rooms.at(-1).snapshot.cast[0].appearance.iconId, null);
+  const full = await decodeBackup(await exportBackup(saves.snapshot(), now, new Map([[id, Buffer.from(png).toString('base64')]])));
+  assert.equal(full.dataset.rooms.at(-1).snapshot.cast[0].appearance.iconId, id);
+  assert.equal(full.images[0].assetId, id);
   fail = true;
   assert.equal(await images.display(id), null);
+});
+
+test('concurrent writers stage independent image files and never overwrite a shared file', async () => {
+  const port = new MemoryStorage();
+  const seed = new Saves(port);
+  await seed.open();
+  seed.edit(data => Object.assign(data, story()));
+  await seed.flush();
+  const left = new Saves(port);
+  const right = new Saves(port);
+  await Promise.all([left.open(), right.open()]);
+  const staged = new Map();
+  const files = { async write(name, bytes) { assert.equal(staged.has(name), false); staged.set(name, bytes); },
+    async read(name) { return staged.get(name) ?? null; } };
+  const services = [left, right].map(session => new CharacterImages(session, files, async bytes => bytes));
+  const result = await Promise.allSettled(services.map((service, index) =>
+    service.add([left, right][index].readCharacter('hero'), png, 'icon')));
+  assert.equal(result.filter(item => item.status === 'fulfilled').length, 1);
+  assert.equal(staged.size, 2);
+  const durable = await port.load();
+  assert.equal(durable.data.assets.length, 1);
+  assert.ok(staged.has(durable.data.assets[0].fileName));
+  assert.equal(durable.data.characters[0].appearance.iconId, durable.data.assets[0].id);
+  assert.equal(durable.data.rooms[0].snapshot.cast[0].appearance.iconId, null);
 });

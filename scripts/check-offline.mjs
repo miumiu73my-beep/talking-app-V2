@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -16,6 +18,8 @@ const exited = new Promise(resolve => {
   browser.once('exit', resolve);
 });
 let ws;
+let testServer;
+let sqlite;
 try {
   let port;
   for (let i = 0; i < 50 && !port && browser.exitCode === null; i++) {
@@ -32,12 +36,16 @@ try {
   const network = [];
   const errors = [];
   let sequence = 0;
+  let loopbackOrigin = '';
+  let bindingError;
   socket.addEventListener('message', event => {
     const data = JSON.parse(event.data);
     if (data.id) pending.get(data.id)?.(data);
-    if (data.method === 'Network.requestWillBeSent' && /^(?:https?|wss?):/i.test(data.params.request.url)) {
+    if (data.method === 'Network.requestWillBeSent' && /^(?:https?|wss?):/i.test(data.params.request.url) &&
+        !data.params.request.url.startsWith(loopbackOrigin + '/')) {
       network.push(data.params.request.url);
     }
+    if (data.method === 'Network.webSocketCreated') network.push(data.params.url);
     if (data.method === 'Runtime.exceptionThrown') errors.push(data.params.exceptionDetails.exception?.description ?? data.params.exceptionDetails.text);
   });
   await new Promise((resolve, reject) => {
@@ -79,21 +87,180 @@ try {
       const pageState = await call('Runtime.evaluate', { expression: 'document.body?.innerText.slice(0, 200)' });
       assert.fail(JSON.stringify({ nav, errors, state: pageState.result.value }));
     }
-    const verified = await call('Runtime.evaluate', { expression: `(() => {
+    const verified = await call('Runtime.evaluate', { awaitPromise: true, expression: `(async () => {
       const byText = text => [...document.querySelectorAll('button')].find(b => b.textContent === text);
       if (byText('診断生成')?.disabled !== true) return false;
       if (document.documentElement.scrollWidth > innerWidth) return false;
       byText('JSON出力').click();
-      const payload = JSON.parse(document.querySelector('textarea').value);
+      await new Promise(resolve => setTimeout(resolve, 30));
+      const payload = JSON.parse(document.querySelector('#diagnostics textarea').value);
       return payload.schema === 'talking-novel-v2-diagnostics' && payload.rows.length === 0;
     })()` });
-    assert.equal(verified.result.value, true);
+    assert.equal(verified.result.value, true, verified.exceptionDetails?.exception?.description);
+  }
+  if (process.argv.includes('--characters')) {
+    await checkCharacters();
+    assert.equal(bindingError, undefined, 'simulated bridge error');
   }
   assert.deepEqual(errors, [], 'uncaught page errors');
   assert.deepEqual(network, [], 'page attempted an external request');
   console.log('Offline standalone HTML startup, disconnected state, diagnostics JSON, mobile/tablet widths and no page network requests verified.');
+
+  async function checkCharacters() {
+    sqlite = new DatabaseSync(':memory:');
+    const files = new Map();
+    const documentStub = '<!doctype html><meta charset=utf-8>';
+    let failSave = false;
+    let generationCalls = 0;
+    const dialogs = [];
+    let acceptDialog = false;
+    socket.addEventListener('message', event => {
+      const data = JSON.parse(event.data);
+      if (data.method === 'Page.javascriptDialogOpening') {
+        dialogs.push(data.params.message);
+        void call('Page.handleJavaScriptDialog', { accept: acceptDialog }).catch(error => { bindingError = error; });
+      }
+      if (data.method === 'Runtime.bindingCalled' && data.params.name === 'tnvTestHost') {
+        const wire = JSON.parse(data.params.payload);
+        let reply;
+        try {
+          if (wire.cmd === 'execute_sql') {
+            if (failSave && wire.data.query.startsWith('INSERT OR IGNORE')) {
+              failSave = false;
+              throw new Error('試験の保存エラー');
+            }
+            const statement = sqlite.prepare(wire.data.query);
+            const params = wire.data.params ?? [];
+            const reader = /^(?:SELECT|PRAGMA user_version$)/.test(wire.data.query);
+            const rows = reader ? statement.all(...params) : [];
+            const result = reader ? { changes: 0, lastInsertRowid: 0 } : statement.run(...params);
+            reply = { event: 'on_execute_sql_response', data: { rows, rowsAffected: result.changes, insertId: result.lastInsertRowid } };
+          } else if (wire.cmd === 'save_file') {
+            const { filename, content_base64, append } = wire.data;
+            const bytes = Buffer.from(content_base64, 'base64');
+            const content = append ? Buffer.concat([files.get(filename), bytes]) : bytes;
+            files.set(filename, content);
+            reply = { event: 'on_save_file_response', data: { filename, success: true, size: content.length } };
+          } else if (wire.cmd === 'read_file') {
+            const { filename } = wire.data;
+            reply = { event: 'on_read_file_response', data: { filename, content_base64: files.get(filename)?.toString('base64') ?? null } };
+          } else {
+            if (wire.cmd.startsWith('send_message')) generationCalls++;
+            throw new Error('Unexpected bridge command: ' + wire.cmd);
+          }
+        } catch (error) {
+          reply = { event: 'on_error', data: { message: error.message } };
+        }
+        void call('Runtime.evaluate', { expression:
+          'window.dispatchEvent(new MessageEvent("message", {data:' +
+          JSON.stringify(JSON.stringify({ id: wire.id, ...reply })) + '}));' }).catch(error => { bindingError = error; });
+      }
+    });
+    testServer = createServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      response.end(documentStub);
+    });
+    await new Promise(resolve => testServer.listen(0, '127.0.0.1', resolve));
+    loopbackOrigin = 'http://127.0.0.1:' + testServer.address().port;
+    await call('Page.enable');
+    await call('Runtime.addBinding', { name: 'tnvTestHost' });
+    const inject = '<script>window.ReactNativeWebView={postMessage:message=>window.tnvTestHost(message)};</script>';
+    const helpers = `const button = (text, root = document) => Array.from(root.querySelectorAll('button')).find(node => node.textContent === text);
+const field = (text, root = document) => Array.from(root.querySelectorAll('label')).find(node => node.firstElementChild?.textContent === text)?.querySelector('input, select, textarea');
+const input = (text, value, root = document) => { const node = field(text, root); node.value = value; node.dispatchEvent(new Event('input', { bubbles: true })); };
+const group = (title, root = document) => Array.from(root.querySelectorAll('details')).find(node => node.firstElementChild?.textContent === title);
+const cards = () => [...document.querySelectorAll('.character-card h3')].map(node => node.textContent);
+const form = () => document.querySelector('.character-editor');`;
+    const evaluate = async code => {
+      const response = await call('Runtime.evaluate', { expression: '(async()=>{' + helpers + '\n' + code + '})()',
+        awaitPromise: true, returnByValue: true });
+      assert.equal(response.exceptionDetails, undefined, response.exceptionDetails?.exception?.description);
+      return response.result.value;
+    };
+    async function until(code, message) {
+      for (let i = 0; i < 60; i++) {
+        if (await evaluate(code)) return;
+        await delay(50);
+      }
+      assert.fail(message);
+    }
+    for (const [width, height, theme] of [[390, 844, 'light'], [834, 1194, 'dark'], [1194, 834, 'light'], [620, 820, 'dark']]) {
+      await call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+      await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
+      const nav = await call('Page.navigate', { url: loopbackOrigin + '/' });
+      assert.equal(nav.errorText, undefined);
+      await until('return location.origin !== "null" && document.readyState === "complete";', 'loopback page did not load');
+      await call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+      await call('Page.setDocumentContent', { frameId: nav.frameId, html: html.replace('</head>', inject + '</head>') });
+      await until('return button("＋ 新規作成")?.disabled === false;', 'SQLite-backed catalog did not load');
+      const themeMatches = await evaluate('return matchMedia("(prefers-color-scheme: dark)").matches;');
+      assert.equal(themeMatches, theme === 'dark');
+
+      if (width === 390) {
+        await evaluate('button("＋ 新規作成").click(); input("キャラクター名（必須）","冬🌙",form()); button("閉じる", form()).click();');
+        assert.match(dialogs.at(-1), /未保存/);
+        assert.equal(await evaluate('return !!form() && getComputedStyle(document.querySelector(".character-catalog")).display === "none";'), true);
+        await evaluate('input("自由記述・キャラブック","## メモ\\n<em>文章</em>\\n≡🌙",form());');
+        failSave = true;
+        await evaluate('button("保存",form()).click();');
+        await until('return form()?.innerText.includes("保存失敗");', 'save error did not appear');
+        assert.equal(await evaluate('return field("キャラクター名（必須）", form()).value;'), '冬🌙');
+        await evaluate('button("保存を再試行", form()).click();');
+        await until('return !form() && cards().includes("冬🌙");', 'save retry did not create one record');
+        assert.deepEqual(await evaluate('return cards();'), ['冬🌙']);
+        await evaluate('button("＋ 新規作成").click(); input("キャラクター名（必須）","春🌸",form()); button("保存",form()).click();');
+        await until('return !form() && cards().length === 2;', 'second character did not save');
+        await evaluate('input("検索","冬");');
+        await until('return cards().length === 1 && cards()[0] === "冬🌙";', 'search did not filter the catalog');
+        await evaluate('input("検索",""); const sort = field("並べ替え"); sort.value = "recent"; sort.dispatchEvent(new Event("change"));');
+        await until('return cards()[0] === "春🌸";', 'recent sort did not update');
+      } else {
+        await evaluate('const first = document.querySelector(".character-card"); first.querySelector("details").open = true; button("編集", first).click();');
+        await until('return !!form();', 'saved catalog did not reopen editor');
+        assert.equal(await evaluate('return getComputedStyle(document.querySelector(".character-catalog")).display === "none";'), width < 760);
+        if (width === 834) {
+          await evaluate(`const section = group("画像・カラー", form()); section.open = true;
+const canvas = document.createElement("canvas"); canvas.width = 800; canvas.height = 400;
+const ctx = canvas.getContext("2d"); ctx.fillStyle = "#673399"; ctx.fillRect(0,0,800,400);
+const image = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+const payload = new DataTransfer(); payload.items.add(new File([image],"fixture.png",{type:"image/png"}));
+const picker = field("アイコンを登録", section); picker.files = payload.files; picker.dispatchEvent(new Event("change"));
+section.scrollIntoView();`);
+          await until('return group("画像・カラー",form()).innerText.includes("保存済み");', 'image write did not succeed');
+          await until('const img = group("画像・カラー",form()).querySelector("img"); return img?.naturalWidth === 384 && img.naturalHeight === 192;',
+            'scaled image was not visible or aspect ratio changed');
+          assert.equal(files.size, 1);
+          await evaluate(`const section = group("AU設定", form()); section.open = true;
+input("新しいAU名","雪の町",section); button("AUを登録",section).click();`);
+          await until('return field("適用先のAU",form()).selectedOptions[0]?.textContent === "雪の町";', 'registered AU was not selected');
+          await evaluate(`const section = group("AU設定",form());
+const toggle = field("年齢を共通設定から継承",section);
+toggle.checked = false; toggle.dispatchEvent(new Event("change"));
+input("年齢","何百年も前から",section); button("AU差分を保存",section).click();`);
+          await until('return field("編集する差分",form()).options.length === 2;', 'variant did not save');
+        }
+        acceptDialog = true;
+        await evaluate('button("閉じる",form()).click();');
+        if (width === 1194) {
+          await evaluate(`const section = group("キャラクター設定のインポート・エクスポート"); section.open = true;
+input("名前","旅人",section); input("原文（ファイルが未選択の場合）","≡ <em>文字のまま</em> 🌿",section);
+button("取り込みを確認",section).click();`);
+          await until('return button("取り込みを実行")?.disabled === false;', 'portable import lacked preview confirmation');
+          await evaluate('button("取り込みを実行").click();');
+          await until('return cards().includes("旅人");', 'portable import did not update catalog');
+          assert.equal(await evaluate('return Array.from(document.querySelectorAll("#characters em")).length;'), 0);
+        }
+      }
+      assert.equal(await evaluate('return document.documentElement.scrollWidth <= innerWidth;'), true);
+    }
+    assert.equal(generationCalls, 0, 'character management must never send inference requests');
+    console.log('Character catalog, edit/discard warning, failure and retry, sorting, search, image resize, AU, import, theme and responsive layout verified in Chromium.');
+  }
 } finally {
   ws?.close();
+  testServer?.close();
+  sqlite?.close();
   browser.kill();
   await exited;
   await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
