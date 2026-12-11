@@ -1,3 +1,4 @@
+import { diagnosticIds } from '../core/domain/system-ids.ts';
 import { defaultWorld, scenarioDefaults } from '../core/domain/scenario-settings.ts';
 import { createRoomSnapshot } from '../core/domain/snapshot.ts';
 import type { DiagnosticsLog } from '../diagnostics/log.ts';
@@ -5,10 +6,7 @@ import type { Generate } from './generate.ts';
 import type { TextExport, TextFile } from './ports/text-export.ts';
 import type { Saves } from './saves.ts';
 
-const roomId = 'tnv2-system-diagnostic-room';
-const branchId = 'tnv2-system-diagnostic-branch';
-const scenarioId = 'tnv2-system-diagnostic-scenario';
-const worldId = 'tnv2-system-diagnostic-world';
+const { room: roomId, branch: branchId, scenario: scenarioId, world: worldId } = diagnosticIds;
 const prompts = {
   flower: '桜の風景を日本語で一文だけ描写してください。🌸',
   rain: '雨の風景を日本語で一文だけ描写してください。☔',

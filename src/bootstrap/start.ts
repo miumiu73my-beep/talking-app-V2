@@ -1,3 +1,5 @@
+import { Worlds } from '../application/worlds.ts';
+import { renderWorlds } from '../ui/world-catalog.ts';
 import { CharacterTransfer } from '../application/character-transfer.ts';
 import { CharacterImages } from '../application/character-images.ts';
 import { resizeRaster } from '../adapters/browser-raster.ts';
@@ -32,6 +34,6 @@ export function start(root: HTMLElement): void {
   diagnostics.id = 'diagnostics';
   const data = renderDataTransfer(new DataTransfer(saves), session);
   data.id = 'data';
-  root.append(characters, diagnostics, data);
+  root.append(characters, renderWorlds(new Worlds(saves), session).panel, diagnostics, data);
   document.title = view.title;
 }

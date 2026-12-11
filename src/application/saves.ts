@@ -1,3 +1,4 @@
+import { diagnosticIds } from '../core/domain/system-ids.ts';
 import type { SavedDataset, SaveBatch, StoragePort } from './ports/storage.ts';
 import { changesBetween, encode } from '../core/domain/changes.ts';
 import { emptyDataset } from '../core/domain/dataset.ts';
@@ -76,7 +77,35 @@ export class Saves {
   }
 
   worldOptions() {
-    return this.current.worlds.filter(world => world.deletedAt === null).map(({ id, name }) => ({ id, name }));
+    return this.current.worlds.filter(world => world.deletedAt === null && world.id !== diagnosticIds.world).map(({ id, name }) => ({ id, name }));
+  }
+
+  worldRecord(id: string) {
+    const value = this.current.worlds.find(world => world.id === id && id !== diagnosticIds.world);
+    return value ? structuredClone(value) : undefined;
+  }
+
+  worldRows() {
+    const variants = new Map<string, number>();
+    const scenarios = new Map<string, number>();
+    for (const item of this.current.variants) if (item.deletedAt === null) variants.set(item.worldId, (variants.get(item.worldId) ?? 0) + 1);
+    for (const item of this.current.scenarios) if (item.deletedAt === null) scenarios.set(item.worldId, (scenarios.get(item.worldId) ?? 0) + 1);
+    return this.current.worlds.filter(item => item.id !== diagnosticIds.world).map(item => ({
+      id: item.id, name: item.name, intro: (item.details.intro || item.description).slice(0, 180), deletedAt: item.deletedAt,
+      updatedAt: item.updatedAt, scenarios: scenarios.get(item.id) ?? 0, variants: variants.get(item.id) ?? 0,
+    }));
+  }
+
+  worldLinks(id: string) {
+    const characters = index(this.current.characters);
+    return {
+      scenarios: this.current.scenarios.filter(item => item.worldId === id && item.deletedAt === null)
+        .map(({ id, name }) => ({ id, name })),
+      variants: this.current.variants.filter(item => item.worldId === id && item.deletedAt === null)
+        .map(item => ({ id: item.id, name: characters.get(item.characterId)?.profile.name ?? item.characterId })),
+      rooms: this.current.rooms.filter(item => item.snapshot.world.id === id && item.deletedAt === null).length,
+      lore: this.current.loreBooks.filter(item => item.worldId === id && item.deletedAt === null).map(({ id, name }) => ({ id, name })),
+    };
   }
 
   readAsset(id: string): Asset | undefined {
