@@ -1,3 +1,5 @@
+import { Episodes } from '../application/episodes.ts';
+import { renderEpisodes } from '../ui/episode-editor.ts';
 import { ScenarioCasts } from '../application/scenario-cast.ts';
 import { renderScenarioCast } from '../ui/scenario-cast-editor.ts';
 import { Scenarios } from '../application/scenarios.ts';
@@ -40,8 +42,9 @@ export function start(root: HTMLElement): void {
   const data = renderDataTransfer(new DataTransfer(saves), session);
   data.id = 'data';
   const casts = new ScenarioCasts(saves, catalog);
+  const episodes = new Episodes(saves);
   const scenarios = renderScenarios(new Scenarios(saves), session, images, {
-    sections: (base, rebase) => [renderScenarioCast(casts, base, session, rebase)],
+    sections: (base, rebase) => [renderScenarioCast(casts, base, session, rebase), renderEpisodes(episodes, base, session, rebase)],
   });
   root.append(characters, scenarios.panel, renderWorlds(new Worlds(saves), session).panel, diagnostics, data);
   document.title = view.title;

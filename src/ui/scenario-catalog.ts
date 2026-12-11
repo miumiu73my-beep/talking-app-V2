@@ -66,7 +66,7 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
     if (id && (!base || base.deletedAt)) return;
     const extras = base && options.sections ? options.sections(base, () => {
       const updated = service.detail(base.id);
-      if (updated) base.updatedAt = updated.updatedAt;
+      if (updated) { base.updatedAt = updated.updatedAt; base.defaultEpisodeId = updated.defaultEpisodeId; }
     }) : [];
     current = renderScenarioEditor(service, session, images, base, extras, saved => {
       close();
