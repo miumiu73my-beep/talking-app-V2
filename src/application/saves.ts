@@ -165,12 +165,16 @@ export class Saves {
     const scenario = this.current.scenarios.find(item => item.id === id && id !== diagnosticIds.scenario);
     if (!scenario) return emptyDataset();
     const casts = this.current.casts.filter(item => item.scenarioId === id);
+    const episodes = this.current.episodes.filter(item => item.scenarioId === id);
     const characterIds = new Set(casts.map(item => item.characterId));
+    for (const episode of episodes) for (const segment of episode.details.segments) {
+      if (segment.speakerId) characterIds.add(segment.speakerId);
+    }
     return structuredClone({
       ...emptyDataset(), scenarios: [scenario], worlds: this.current.worlds.filter(item => item.id === scenario.worldId),
       casts, characters: this.current.characters.filter(item => characterIds.has(item.id)),
       variants: this.current.variants.filter(item => item.worldId === scenario.worldId && characterIds.has(item.characterId)),
-      episodes: this.current.episodes.filter(item => item.scenarioId === id),
+      episodes,
     });
   }
 

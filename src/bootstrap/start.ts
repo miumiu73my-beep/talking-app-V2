@@ -1,3 +1,5 @@
+import { ScenarioTransfer } from '../application/scenario-transfer.ts';
+import { renderScenarioTransfer } from '../ui/scenario-transfer-view.ts';
 import { Rooms } from '../application/rooms.ts';
 import { renderRooms } from '../ui/rooms-view.ts';
 import { Episodes } from '../application/episodes.ts';
@@ -48,6 +50,7 @@ export function start(root: HTMLElement): void {
   const scenarioService = new Scenarios(saves);
   const rooms = renderRooms(new Rooms(saves), scenarioService, session);
   const scenarios = renderScenarios(scenarioService, session, images, {
+    transfer: renderScenarioTransfer(new ScenarioTransfer(saves, scenarioService, catalog), session),
     start: id => { rooms.openCreate(id); rooms.panel.scrollIntoView({ block: 'start' }); },
     sections: (base, rebase) => [renderScenarioCast(casts, base, session, rebase), renderEpisodes(episodes, base, session, rebase)],
   });
