@@ -58,7 +58,7 @@ export async function convertLegacy(json: string, time: string): Promise<{ data:
       if (!isRecord(candidate) || typeof candidate.text !== 'string' || typeof candidate.user !== 'string') {
         throw new Error('旧版の未採用候補が不正です');
       }
-      data.generations.push({ ...meta('candidate'), roomId, branchId, state: 'interrupted',
+      data.generations.push({ ...meta('candidate'), roomId, branchId, state: 'interrupted', nativeEnd: 'not-started',
         raw: candidate.text, error: null, request: [{ role: 'user', content: candidate.user }] });
       warnings.add('候補のユーザー入力のみ取得できました。送信全体と候補メタデータは原文を参照してください。');
     }

@@ -9,7 +9,7 @@ import { meta, now, story } from './domain-fixture.js';
 
 const source = () => {
   const data = story();
-  data.generations.push({ ...meta('rescue'), roomId: 'room', branchId: 'root', state: 'interrupted',
+  data.generations.push({ ...meta('rescue'), roomId: 'room', branchId: 'root', state: 'interrupted', nativeEnd: 'not-started',
     raw: '途中の応答🌖', error: null, request: [] });
   return data;
 };

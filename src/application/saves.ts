@@ -12,6 +12,7 @@ export class Saves {
   private durable: SavedDataset = { revision: 0, data: emptyDataset() };
   private current: Dataset = this.durable.data;
   private replacing = false;
+  private generating = false;
   private needsReopen = false;
   private pending: Pending | undefined;
   private active: Promise<void> | undefined;
@@ -48,13 +49,21 @@ export class Saves {
     if (!this.active) this.status = 'dirty';
   }
 
+  beginGeneration(): () => void {
+    if (this.generating || this.replacing || this.needsReopen || this.status === 'unloaded') {
+      throw new Error('Storage is busy or unavailable for generation');
+    }
+    this.generating = true;
+    return () => { this.generating = false; };
+  }
+
   async readRevision(revision: number): Promise<Dataset> {
     return (await this.port.load(revision)).data;
   }
 
   async restore(replacement: Dataset, expectedRevision: number, checkpointId: string, time: string): Promise<void> {
     const validated = decodeDataset(structuredClone(replacement));
-    if (this.replacing || this.needsReopen || this.revision !== expectedRevision) throw new Error('Restore preview is stale');
+    if (this.replacing || this.generating || this.needsReopen || this.revision !== expectedRevision) throw new Error('Restore preview is stale');
     this.replacing = true;
     try {
       await this.flushPending();

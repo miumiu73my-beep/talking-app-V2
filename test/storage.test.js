@@ -33,7 +33,7 @@ for (const [name, setup] of [['memory', () => new MemoryStorage()], ['SQLite', t
     saves.edit(data => {
       data.drafts.push({ ...meta('draft'), roomId: 'room', branchId: 'root', input: 'まだ🌕' });
       data.generations.push({ ...meta('candidate'), roomId: 'room', branchId: 'root',
-        state: 'interrupted', request: [], error: null, raw: '候補🌕' });
+        state: 'interrupted', nativeEnd: 'not-started', request: [], error: null, raw: '候補🌕' });
     });
     await saves.flush();
     assert.equal(saves.revision, 2);

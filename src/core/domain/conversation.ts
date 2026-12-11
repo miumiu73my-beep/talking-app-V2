@@ -15,6 +15,7 @@ const segment = object({
 });
 export const generation = object({
   ...metadata, ...scope, state: oneOf('pending', 'streaming', 'completed', 'stopped', 'failed', 'interrupted'),
+  nativeEnd: oneOf('not-started', 'unknown', 'confirmed', 'host-restarted'),
   raw: string, error: nullable(text), request: array(llmMessage),
 });
 export const message = object({

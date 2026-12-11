@@ -1,0 +1,150 @@
+import type { LlmPort, StreamResult } from './ports/llm.ts';
+import type { Saves } from './saves.ts';
+import { assembleRequest } from '../llm/request.ts';
+import type { PromptParts } from '../llm/request.ts';
+import type { Generation } from '../core/domain/conversation.ts';
+
+type Outcome = 'completed' | 'stopped' | 'timeout' | 'error';
+export type GenerationReport = {
+  outcome: Outcome; generation: Generation;
+  timing: { sentAt: number | null; firstEventAt: number | null; firstTextAt: number | null; endedAt: number };
+  exactTokens: StreamResult['exactTokens'];
+};
+
+type Active = { raw: string; cancel: (reason: 'stopped' | 'timeout') => void; stopReason: 'stopped' | 'timeout' | null };
+type Start = { id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number };
+type Events = { clock?: () => number; date?: () => string; report?: (report: GenerationReport) => void };
+
+export class Generate {
+  private active: Active | null = null;
+  private readonly port: LlmPort;
+  private readonly saves: Saves;
+  private readonly clock: () => number;
+  private readonly date: () => string;
+  private readonly report: Events['report'];
+
+  constructor(port: LlmPort, saves: Saves, events: Events = {}) {
+    this.port = port;
+    this.saves = saves;
+    this.clock = events.clock ?? (() => performance.now());
+    this.date = events.date ?? (() => new Date().toISOString());
+    this.report = events.report;
+  }
+
+  get activeText(): string | null { return this.active?.raw ?? null; }
+  get connection() { return this.port.connection(); }
+  stop(): void { this.active?.cancel('stopped'); }
+
+  async hostRestarted(): Promise<void> {
+    if (this.active) throw new Error('Generation is active');
+    const release = this.saves.beginGeneration();
+    try {
+      const now = this.date();
+      this.saves.edit(data => {
+        for (const generation of data.generations) {
+          if (generation.nativeEnd !== 'unknown') continue;
+          generation.nativeEnd = 'host-restarted';
+          if (generation.state === 'pending' || generation.state === 'streaming') generation.state = 'interrupted';
+          generation.updatedAt = now;
+        }
+      });
+      await this.saves.flush();
+    } finally {
+      release();
+    }
+  }
+
+  async start(input: Start): Promise<Generation> {
+    if (this.active) throw new Error('Generation is already active');
+    if (this.connection === 'unavailable') throw new Error('Layla is unavailable');
+    if (this.connection === 'layla-bridge' && !input.localConfirmed) throw new Error('Confirm local Layla inference before sending');
+    if (!Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 2_147_483_647) {
+      throw new Error('Invalid generation timeout');
+    }
+    if (this.saves.snapshot().generations.some(generation => generation.nativeEnd === 'unknown')) {
+      throw new Error('Native inference end is unconfirmed. Restart Layla before continuing');
+    }
+    const request = assembleRequest(input.prompt);
+    const time = this.date();
+    const generation: Generation = {
+      id: input.id, roomId: input.roomId, branchId: input.branchId,
+      createdAt: time, updatedAt: time, deletedAt: null, state: 'streaming',
+      nativeEnd: 'unknown', raw: '', error: null, request,
+    };
+    const controller = new AbortController();
+    let notifyStop: (reason: 'stopped' | 'timeout') => void = () => {};
+    const stopped = new Promise<'stopped' | 'timeout'>(resolve => { notifyStop = resolve; });
+    const active: Active = {
+      raw: '', stopReason: null,
+      cancel: reason => {
+        if (active.stopReason !== null) return;
+        active.stopReason = reason;
+        notifyStop(reason);
+        controller.abort();
+      },
+    };
+    const release = this.saves.beginGeneration();
+    this.active = active;
+    try {
+      this.saves.edit(data => {
+        const room = data.rooms.find(room => room.id === input.roomId && room.deletedAt === null);
+        const branch = data.branches.find(branch => branch.id === input.branchId && branch.roomId === room?.id && branch.deletedAt === null);
+        if (!room || !branch) throw new Error('Generation target is unavailable');
+        data.generations.push(generation);
+      }, 'ai');
+      // Persist the crash/restart gate before handing the request to the bridge.
+      await this.saves.flush();
+      let sentAt: number | null = null;
+      let firstEventAt: number | null = null;
+      let firstTextAt: number | null = null;
+      let outcome: Outcome = active.stopReason ?? 'error';
+      let result: StreamResult | undefined;
+      if (active.stopReason === null) {
+        sentAt = this.clock();
+        const timer = setTimeout(() => active.cancel('timeout'), input.timeoutMs);
+        try {
+          const completion = this.port.stream(request, event => {
+            if (this.active !== active || active.stopReason !== null) return;
+            firstEventAt ??= this.clock();
+            if (event.type === 'content' && event.delta) {
+              firstTextAt ??= this.clock();
+              active.raw += event.delta;
+            }
+          }, controller.signal);
+          const response = await Promise.race([completion, stopped]);
+          if (typeof response === 'string') outcome = response;
+          else {
+            result = response;
+            if (response.content && firstTextAt === null) firstTextAt = this.clock();
+            active.raw = response.content;
+            outcome = response.terminal === 'confirmed' && response.content.trim() ? 'completed' : 'error';
+          }
+        } catch {
+          outcome = active.stopReason ?? 'error';
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      const endedAt = this.clock();
+      generation.raw = active.raw;
+      generation.nativeEnd = sentAt === null ? 'not-started' : result?.terminal ?? 'unknown';
+      generation.state = outcome === 'completed' ? 'completed' : outcome === 'stopped' ? 'stopped' : 'failed';
+      generation.error = outcome === 'timeout' ? 'timeout' : outcome === 'error' ? 'generation-error' : null;
+      generation.updatedAt = this.date();
+      this.saves.edit(data => {
+        const index = data.generations.findIndex(candidate => candidate.id === generation.id);
+        if (index < 0) throw new Error('Generation candidate is missing');
+        data.generations[index] = generation;
+      }, 'ai');
+      try {
+        this.report?.({ outcome, generation: structuredClone(generation),
+          timing: { sentAt, firstEventAt, firstTextAt, endedAt }, exactTokens: result?.exactTokens });
+      } catch { /* An observer failure must not prevent saving the candidate. */ }
+      await this.saves.flush();
+      return generation;
+    } finally {
+      this.active = null;
+      release();
+    }
+  }
+}
