@@ -73,6 +73,16 @@ function validateCatalog(data: Dataset, check: Check): void {
   }
   for (const book of data.loreBooks) check(worlds.has(book.worldId), 'Unknown lore book world');
   for (const entry of data.loreEntries) check(books.has(entry.loreBookId) && entry.keywords.length > 0, 'Invalid lore entry');
+  const fingerprints = new Set<string>();
+  for (const entry of data.legacyImports) {
+    check(/^[a-f0-9]{64}$/.test(entry.fingerprint) && !fingerprints.has(entry.fingerprint), 'Invalid legacy fingerprint');
+    fingerprints.add(entry.fingerprint);
+    const sourceIds = new Set<string>();
+    for (const branch of entry.branches) {
+      check(rooms.has(branch.roomId) && !sourceIds.has(branch.sourceId), 'Invalid legacy branch reference');
+      sourceIds.add(branch.sourceId);
+    }
+  }
   const files = new Set<string>();
   for (const asset of data.assets) {
     check(isAssetFileName(asset.fileName) && !files.has(asset.fileName), 'Invalid or duplicate asset file name');
