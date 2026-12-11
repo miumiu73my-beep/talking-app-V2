@@ -129,7 +129,8 @@ export function renderScenarioTransfer(service: ScenarioTransfer, session: Diagn
   const imports = element('div', undefined, 'character-edit-group');
   imports.append(element('h3', '取り込み'), label('設定ファイル', file), label('取り込み形式', type), label('シナリオ名（自由文用）', name),
     label('世界観名（自由文・退避原稿用）', world), label('原文（ファイル未選択時）', source),
-    preview, mapping, label('新規または上書き先', overwrite), apply);
+    preview, mapping, label('新規または上書き先', overwrite),
+    element('p', '上書き時は現在の世界観と画像参照を維持し、取り込んだ世界観は原文記録に残します。', 'character-muted'), apply);
   fields.append(exports, imports, summary);
   panel.append(element('summary', 'シナリオ設定のインポート・エクスポート'), fields);
   session.onChange(draw);

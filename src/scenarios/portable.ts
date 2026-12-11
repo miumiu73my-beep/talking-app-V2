@@ -68,7 +68,12 @@ export async function exportScenarioFile(portable: PortableScenario, mode: 'json
     const episodes = data.episodes.filter(item => item.scenarioId === scenario.id).map(({ name, opening, details }) => ({ name, opening, details }));
     const members = flags.profiles ? data.characters.filter(member => data.casts.some(item =>
       item.scenarioId === scenario.id && item.characterId === member.id)).map(({ profile }) => profile) : [];
-    return fixed + '\n' + JSON.stringify({ cast, episodes, members }, null, 2);
+    const variantIds = new Set(data.casts.filter(item => item.scenarioId === scenario.id)
+      .flatMap(item => item.variantId ? [item.variantId] : []));
+    const variants = data.variants.filter(item => variantIds.has(item.id)).map(({ characterId, overrides }) => ({
+      name: data.characters.find(member => member.id === characterId)?.profile.name, overrides,
+    }));
+    return fixed + '\n' + JSON.stringify({ cast, episodes, members, variants, source: scenario.importSource }, null, 2);
   }).join('\n\n');
   if (mode === 'txt') { checkSize(textBody); return textBody; }
   let fence = 3;

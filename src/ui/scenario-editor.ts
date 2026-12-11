@@ -9,7 +9,7 @@ import { scenarioSettingPreview } from '../core/domain/scenario-preview.ts';
 import { action, element, label } from './character-dom.ts';
 import { thumbnailView } from './character-thumbnails.ts';
 
-export type ScenarioSection = { title: string; node: HTMLElement; dirty?: () => boolean; dispose?: () => void };
+export type ScenarioSection = { title: string; node: HTMLElement; dirty?: () => boolean; dispose?: () => void; refresh?: () => void };
 export function renderScenarioEditor(service: Scenarios, session: DiagnosticSession, images: CharacterImages, base: Scenario | undefined,
   extras: ScenarioSection[], close: (id?: string) => void) {
   const draft = base ? structuredClone(base) : blankScenario();
@@ -142,7 +142,9 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
   for (const [key, title] of [['time', '開始時刻'], ['place', '開始場所'], ['state', '初期状態'], ['relationships', '初期の人物関係'], ['notes', '開始時の補足設定']] as const) {
     start.append(field(title, draft.starting[key], value => { draft.starting[key] = value; }));
   }
-  start.append(extras.find(item => item.title === '開始エピソード')?.node ?? element('p', '保存後に開始エピソードを追加できます。', 'character-muted'));
+  const episodeEditor = extras.find(item => item.title === '開始エピソード');
+  start.append(episodeEditor?.node ?? element('p', '保存後に開始エピソードを追加できます。', 'character-muted'));
+  start.ontoggle = () => { if (start.open) episodeEditor?.refresh?.(); };
   section('背景・表示設定',
     imageField('登録済み背景画像', draft.display.backgroundId, value => { draft.display.backgroundId = value; }),
     field('チャット表示形式の希望', draft.display.chatStyle, value => { draft.display.chatStyle = value; }, true),
@@ -153,13 +155,17 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
     field('シナリオ固有の補足', draft.story.supplement, value => { draft.story.supplement = value; }));
   free.open = true;
   const check = section('設定確認', count, preview);
-  if (base) check.append(element('p', service.readiness(base.id, base.defaultEpisodeId).join(' ') || '開始条件を満たしています。'));
+  const readiness = element('p', undefined, 'character-muted');
+  if (base) check.append(readiness);
   mode.onchange = () => { for (const item of sections) item.hidden = mode.value === 'free' &&
     !['基本情報', '世界観・AU', '自由記述・補足設定', '設定確認'].includes(item.firstElementChild?.textContent ?? ''); };
   function refreshPreview() {
     const value = scenarioSettingPreview(service.world(draft.worldId), draft);
     count.textContent = value.chars + '文字・推定 ' + value.tokens + 'トークン（UTF-8バイト数÷4）';
-    if (check.open) preview.textContent = value.text;
+    if (check.open) {
+      preview.textContent = value.text;
+      if (base) readiness.textContent = service.readiness(base.id, base.defaultEpisodeId).join(' ') || '開始条件を満たしています。';
+    }
   }
   check.ontoggle = refreshPreview;
   refreshPreview();

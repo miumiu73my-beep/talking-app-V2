@@ -13,7 +13,7 @@ export class Rooms {
   private readonly saves: Saves;
   private cached = -1;
   private rows: RoomRow[] = [];
-  private readonly creating = new Map<string, Promise<string>>();
+  private readonly creating = new Map<string, { request: RoomRequest; result: Promise<string> }>();
 
   constructor(saves: Saves) { this.saves = saves; }
   get state() { return this.saves.state; }
@@ -51,13 +51,18 @@ export class Rooms {
 
   create(request: RoomRequest): Promise<string> {
     const active = this.creating.get(request.id);
-    if (active) return active;
+    if (active) {
+      const prior = active.request;
+      return prior.scenarioId === request.scenarioId && prior.episodeId === request.episodeId && prior.name.trim() === request.name.trim()
+        ? active.result : Promise.reject(new Error('同じ作成IDを異なるルームに使用できません。'));
+    }
     const result = this.createOnce({ ...request }).finally(() => this.creating.delete(request.id));
-    this.creating.set(request.id, result);
+    this.creating.set(request.id, { request: { ...request }, result });
     return result;
   }
 
   private async createOnce(request: RoomRequest): Promise<string> {
+    if (request.id === diagnosticIds.room) throw new Error('診断用の予約IDです。');
     const name = requireName(request.name);
     const prior = this.saves.roomRecord(request.id);
     if (!prior) {

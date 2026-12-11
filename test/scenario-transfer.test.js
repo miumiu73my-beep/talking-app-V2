@@ -72,3 +72,15 @@ test('rejects damaged or oversized files and keeps free input literally', async 
   await transfer.apply([]);
   assert.equal(saves.snapshot().scenarios[0].story.notes, raw);
 });
+
+test('profiles may be omitted only with explicit existing links; TXT retains AU text', async () => {
+  const { transfer, saves } = await build();
+  const file = await transfer.export(['story'], 'json', { ...flags, profiles: false, variants: false });
+  const preview = await transfer.preview(file.content, 'json', '', '');
+  assert.equal(preview.profiles, false);
+  await assert.rejects(transfer.apply([{ sourceId: preview.people[0].id, kind: 'new' }]), /本文のない/);
+  await transfer.apply([{ sourceId: preview.people[0].id, kind: 'reuse', targetId: 'hero' }]);
+  assert.equal(saves.snapshot().characters.length, 1);
+  assert.equal(saves.snapshot().casts.at(-1).variantId, null);
+  assert.match((await transfer.export(['story'], 'txt', flags)).content, /別世界/);
+});

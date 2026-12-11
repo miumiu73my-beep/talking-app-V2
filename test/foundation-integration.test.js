@@ -1,3 +1,4 @@
+import { Rooms } from '../src/application/rooms.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -68,8 +69,11 @@ test('real SDK with simulated bridge: local SQLite → legacy preview → stream
   });
   assert.equal((await transfer.preview(original, true)).ready, true);
   await transfer.apply();
+  const rooms = new Rooms(saves);
+  assert.equal(rooms.list()[0].name, '雨🌦');
   const firstBackup = await transfer.backup();
   assert.equal(await session.run('flower', true), 'completed');
+  assert.equal(rooms.list().length, 1);
   const sent = JSON.parse(host.commands.find(command => command.cmd === 'send_message_v2').data);
   assert.deepEqual(Object.keys(sent).sort(), ['messages', 'model', 'stream']);
   assert.equal(sent.messages[1].content, '桜の風景を日本語で一文だけ描写してください。🌸');

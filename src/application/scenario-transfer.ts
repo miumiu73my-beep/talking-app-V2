@@ -139,6 +139,8 @@ function applyPackage(data: Dataset, portable: PortableScenario, assigned: Reado
       display: { ...initial.display, backgroundId: replacement.display.backgroundId },
       listing: { ...initial.listing, coverId: replacement.listing.coverId }, loreIds: replacement.loreIds,
       defaultEpisodeId: portable.flags.episodes ? null : replacement.defaultEpisodeId,
+      importSource: [initial.importSource, JSON.stringify({ importedWorld: source.worlds.find(world => world.id === initial.worldId) })]
+        .filter(Boolean).join('\n'),
     } : { ...structuredClone(initial), ...metadata(), worldId, defaultEpisodeId: null };
     if (replacement) {
       if (portable.flags.casts) retire(data.casts, scenario.id, time);

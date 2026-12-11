@@ -123,7 +123,6 @@ section { border-color: var(--stroke); background: var(--surface); }
   .app-header .app-navigation { position: fixed; z-index: 5; inset: auto 0 0; padding: 7px 8px max(8px, env(safe-area-inset-bottom)); border-top: 1px solid var(--stroke); background: var(--surface); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .app-navigation button { font-size: .72rem; padding: 4px; overflow-wrap: anywhere; }
   .app-header .app-navigation.keyboard-open { display: none; }
-  .app-navigation:not(.keyboard-open) ~ .character-editor-actions { bottom: 0; }
-  .character-editor-actions { bottom: max(58px, var(--character-keyboard, 0px)); }
+  .character-editor-actions { bottom: max(calc(58px + env(safe-area-inset-bottom)), var(--character-keyboard, 0px)); }
   main:has(.keyboard-open) .character-editor-actions { bottom: var(--character-keyboard, 0px); }
 }

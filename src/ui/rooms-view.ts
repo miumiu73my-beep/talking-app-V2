@@ -147,7 +147,7 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
     void run(() => service.change(id, value.updatedAt, { kind: 'open' }), () => show(id));
   }
   function draw() {
-    if (panel.hidden) return;
+    if (panel.closest('[hidden]')) return;
     const unavailable = service.state === 'unloaded';
     create.disabled = unavailable || !scenarios.list().length;
     create.title = create.disabled ? 'Laylaへの接続と、保存済みシナリオが必要です。' : '';

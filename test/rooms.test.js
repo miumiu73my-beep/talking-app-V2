@@ -71,3 +71,17 @@ test('room retry preserves one branch and the native stop gate remains enforced'
   assert.equal(saves.nativeEndUnknown, true);
   await assert.rejects(rooms.change('room', rooms.detail('room').room.updatedAt, { kind: 'remove' }), /終了/);
 });
+
+test('creation rejects reserved room ID, mismatched retries and unfinished scenarios', async () => {
+  const saves = new Saves(new MemoryStorage());
+  await saves.open();
+  saves.edit(data => Object.assign(data, seed()));
+  const rooms = new Rooms(saves);
+  await assert.rejects(rooms.create(request('tnv2-system-diagnostic-room')), /予約/);
+  const first = rooms.create(request('shared-key'));
+  await assert.rejects(rooms.create({ ...request('shared-key'), name: 'その他' }), /異なる/);
+  await first;
+  saves.edit(data => { data.casts[1].deletedAt = data.casts[1].updatedAt; });
+  await assert.rejects(rooms.create(request('not-ready')), /AI担当/);
+  assert.equal(saves.snapshot().rooms.filter(item => item.id === 'shared-key').length, 1);
+});

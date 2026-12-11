@@ -153,5 +153,5 @@ export function renderEpisodes(service: Episodes, base: Scenario, session: Diagn
     action('既定を保存', () => void run(async () => { await service.setDefault(base, defaultChoice.value || null); drawSelects(); })), body);
   node.append(fields, retry, status);
   reset();
-  return { title: '開始エピソード', node, dirty: () => dirty || busy };
+  return { title: '開始エピソード', node, dirty: () => dirty || busy, refresh: () => { if (!busy && !dirty) reset(current?.id); } };
 }

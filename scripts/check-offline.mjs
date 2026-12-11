@@ -89,6 +89,8 @@ try {
     }
     const verified = await call('Runtime.evaluate', { awaitPromise: true, expression: `(async () => {
       const byText = text => [...document.querySelectorAll('button')].find(b => b.textContent === text);
+      if (!document.body.innerText.includes('物語をひらく')) return false;
+      document.querySelector('[data-route="settings"]').click();
       if (byText('診断生成')?.disabled !== true) return false;
       if (document.documentElement.scrollWidth > innerWidth) return false;
       byText('JSON出力').click();
@@ -98,7 +100,7 @@ try {
     })()` });
     assert.equal(verified.result.value, true, verified.exceptionDetails?.exception?.description);
   }
-  if (process.argv.includes('--characters')) {
+  if (process.argv.includes('--characters') || process.argv.includes('--scenarios')) {
     await checkCharacters();
     assert.equal(bindingError, undefined, 'simulated bridge error');
   }
@@ -170,7 +172,10 @@ const field = (text, root = document) => Array.from(root.querySelectorAll('label
 const input = (text, value, root = document) => { const node = field(text, root); node.value = value; node.dispatchEvent(new Event('input', { bubbles: true })); };
 const group = (title, root = document) => Array.from(root.querySelectorAll('details')).find(node => node.firstElementChild?.textContent === title);
 const cards = () => [...document.querySelectorAll('.character-card h3')].map(node => node.textContent);
-const form = () => document.querySelector('.character-editor');`;
+const form = () => document.querySelector('#screen-characters .character-editor');
+const screen = id => document.querySelector('#screen-' + id);
+const go = id => document.querySelector('[data-route="' + id + '"]').click();
+const choose = (text, caption, root = document) => { const node = field(text, root); const option = [...node.options].find(o => o.textContent.startsWith(caption)); if (!option) throw new Error(text + " に " + caption + " がありません"); node.value = option.value; node.dispatchEvent(new Event('change', { bubbles: true })); };`;
     const evaluate = async code => {
       const response = await call('Runtime.evaluate', { expression: '(async()=>{' + helpers + '\n' + code + '})()',
         awaitPromise: true, returnByValue: true });
@@ -193,7 +198,9 @@ const form = () => document.querySelector('.character-editor');`;
       await until('return location.origin !== "null" && document.readyState === "complete";', 'loopback page did not load');
       await call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
       await call('Page.setDocumentContent', { frameId: nav.frameId, html: html.replace('</head>', inject + '</head>') });
-      await until('return button("＋ 新規作成")?.disabled === false;', 'SQLite-backed catalog did not load');
+      await until('return screen("home").innerText.includes("保存済み");', 'home did not display connected storage');
+      await evaluate('go("characters");');
+      await until('return button("＋ 新規作成")?.disabled === false;',  'SQLite-backed catalog did not load');
       const themeMatches = await evaluate('return matchMedia("(prefers-color-scheme: dark)").matches;');
       assert.equal(themeMatches, theme === 'dark');
 
@@ -215,6 +222,8 @@ const form = () => document.querySelector('.character-editor');`;
         await until('return cards().length === 1 && cards()[0] === "冬🌙";', 'search did not filter the catalog');
         await evaluate('input("検索",""); const sort = field("並べ替え"); sort.value = "recent"; sort.dispatchEvent(new Event("change"));');
         await until('return cards()[0] === "春🌸";', 'recent sort did not update');
+        if (process.argv.includes('--scenarios')) await exerciseScenarios();
+        await evaluate('go("characters");');
       } else {
         await evaluate('const first = document.querySelector(".character-card"); first.querySelector("details").open = true; button("編集", first).click();');
         await until('return !!form();', 'saved catalog did not reopen editor');
@@ -249,12 +258,71 @@ button("取り込みを確認",section).click();`);
           await until('return button("取り込みを実行")?.disabled === false;', 'portable import lacked preview confirmation');
           await evaluate('button("取り込みを実行").click();');
           await until('return cards().includes("旅人");', 'portable import did not update catalog');
-          assert.equal(await evaluate('return Array.from(document.querySelectorAll("#characters em")).length;'), 0);
+          assert.equal(await evaluate('return Array.from(document.querySelectorAll("#screen-characters em")).length;'), 0);
         }
+      }
+      if (width !== 390 && process.argv.includes('--scenarios')) {
+        await evaluate('go("home"); button("前回のルームから再開",screen("home")).click();');
+        await until('return !screen("scenarios").hidden && document.querySelector("#rooms aside h3")?.textContent === "灯台の物語🌊";',
+          'home failed to resume the previously persisted room');
+        await evaluate('go("home");');
       }
       assert.equal(await evaluate('return document.documentElement.scrollWidth <= innerWidth;'), true);
     }
+
+    async function exerciseScenarios() {
+      await evaluate(`go("worlds");
+const view = screen("worlds");
+button("＋ 新規世界観", view).click();
+input("AU名（必須）","灯台の島",view);
+button("世界観を保存", view).click();`);
+      await until('return screen("worlds").querySelector("article h3")?.textContent === "灯台の島";', 'world did not persist');
+
+      await evaluate(`go("home"); button("＋ 新規シナリオ", screen("home")).click();
+const edit = screen("scenarios").querySelector(".scenario-form");
+input("シナリオ名（必須）","潮騒の道🌊",edit);
+choose("世界観（必須）","灯台の島",edit);
+input("自由記述","≡ 嵐の前の島。",edit); go("home");`);
+      assert.match(dialogs.at(-1), /未保存/);
+      assert.equal(await evaluate('return !screen("scenarios").hidden;'), true);
+      await evaluate('button("シナリオを保存", screen("scenarios")).click();');
+      await until('return screen("scenarios").querySelector(".scenario-form h3")?.textContent === "シナリオを編集";', 'scenario did not persist');
+
+      await evaluate(`const edit = screen("scenarios").querySelector(".scenario-form");
+const cast = group("登場人物",edit); cast.open = true;
+choose("登場人物","冬🌙",cast); button("登場人物を追加",cast).click();
+choose("登場人物","春🌸",cast); button("登場人物を追加",cast).click();
+const second = cast.querySelector(".scenario-cast-list").children[1];
+choose("操作権","ユーザー専用",second);
+button("配役を保存",cast).click();`);
+      await until('return screen("scenarios").innerText.includes("配役を保存しました");', 'cast did not persist');
+      await evaluate(`const edit = screen("scenarios").querySelector(".scenario-form");
+const ep = group("開始エピソード",edit); ep.open = true;
+input("エピソード名（必須）","夕方の船",ep);
+input("開始場面・イントロ","海に灯がともった。",ep);
+button("エピソードを保存",ep).click();`);
+      await until('return screen("scenarios").innerText.includes("開始設定を保存しました");', 'episode did not persist');
+      await evaluate(`const edit = screen("scenarios").querySelector(".scenario-form");
+const ep = group("開始エピソード",edit);
+choose("既定エピソード","夕方の船",ep); button("既定を保存",ep).click();`);
+      await until('return field("既定エピソード", screen("scenarios")).selectedOptions[0]?.textContent === "夕方の船" && screen("scenarios").innerText.includes("開始設定を保存しました");', 'default episode did not save');
+      await evaluate(`button("閉じる",screen("scenarios").querySelector(".scenario-form")).click();
+const card = screen("scenarios").querySelector(".scenario-card"); card.querySelector("details").open = true;
+button("新規ルーム", card).click();
+input("ルーム名（必須）","灯台の物語🌊",document.querySelector("#rooms"));`);
+      assert.equal(await evaluate('return field("開始エピソード",document.querySelector("#rooms")).selectedOptions[0].textContent;'), '夕方の船');
+      failSave = true;
+      await evaluate('button("ルームを作成",document.querySelector("#rooms")).click();');
+      await until('return button("作成の保存を再試行")?.hidden === false;', 'failed room was not held for retry');
+      await evaluate('button("作成の保存を再試行").click();');
+      await until('return document.querySelector("#rooms aside h3")?.textContent === "灯台の物語🌊";', 'room was not created on retry');
+      assert.equal(await evaluate('return document.querySelectorAll("#rooms [data-room-id]").length;'), 1);
+      assert.match(await evaluate('return document.querySelector("#rooms aside").innerText;'), /海に灯がともった/);
+      await evaluate('go("home");');
+      assert.equal(await evaluate('return button("前回のルームから再開",screen("home")).disabled;'), false);
+    }
     assert.equal(generationCalls, 0, 'character management must never send inference requests');
+    if (process.argv.includes('--scenarios')) console.log('World → scenario → cast → episode → room save/retry → home resume verified in Chromium.');
     console.log('Character catalog, edit/discard warning, failure and retry, sorting, search, image resize, AU, import, theme and responsive layout verified in Chromium.');
   }
 } finally {

@@ -155,7 +155,7 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
     input.dataset.key = key;
   }
   function draw() {
-    if (panel.hidden) return;
+    if (panel.closest('[hidden]')) return;
     const unavailable = service.state === 'unloaded';
     create.disabled = unavailable || !service.worlds().length || busy;
     create.title = unavailable ? 'Laylaの保存先への接続が必要です。' : create.disabled ? '世界観の登録または処理の完了が必要です。' : '';
