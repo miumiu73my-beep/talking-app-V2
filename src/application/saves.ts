@@ -108,6 +108,55 @@ export class Saves {
     };
   }
 
+  scenarioRecord(id: string) {
+    const value = this.current.scenarios.find(scenario => scenario.id === id && id !== diagnosticIds.scenario);
+    return value ? structuredClone(value) : undefined;
+  }
+
+  scenarioRows() {
+    const worlds = index(this.current.worlds);
+    const episodes = new Map<string, number>();
+    const rooms = new Map<string, number>();
+    const images = new Map<string, string[]>();
+    const characters = index(this.current.characters);
+    const variants = index(this.current.variants);
+    for (const member of this.current.casts) {
+      if (member.deletedAt !== null) continue;
+      const base = characters.get(member.characterId);
+      const variant = member.variantId === null ? undefined : variants.get(member.variantId);
+      const image = variant?.appearance.iconId ?? base?.appearance.iconId;
+      if (!image) continue;
+      const values = images.get(member.scenarioId) ?? [];
+      if (values.length < 4) values.push(image);
+      images.set(member.scenarioId, values);
+    }
+    for (const item of this.current.episodes) if (item.deletedAt === null) episodes.set(item.scenarioId, (episodes.get(item.scenarioId) ?? 0) + 1);
+    for (const item of this.current.rooms) {
+      if (item.deletedAt !== null || item.id === diagnosticIds.room) continue;
+      const id = item.snapshot.scenario.id;
+      rooms.set(id, (rooms.get(id) ?? 0) + 1);
+    }
+    return this.current.scenarios.filter(item => item.id !== diagnosticIds.scenario).map(item => ({
+      id: item.id, name: item.name, worldId: item.worldId, world: worlds.get(item.worldId)?.name ?? item.worldId,
+      intro: (item.listing.intro || item.premise).slice(0, 260), tags: [...item.listing.tags], coverId: item.listing.coverId,
+      favorite: item.listing.favorite, updatedAt: item.updatedAt, deletedAt: item.deletedAt,
+      episodes: episodes.get(item.id) ?? 0, rooms: rooms.get(item.id) ?? 0, icons: images.get(item.id) ?? [],
+    }));
+  }
+
+  scenarioContext(id: string): Dataset {
+    const scenario = this.current.scenarios.find(item => item.id === id && id !== diagnosticIds.scenario);
+    if (!scenario) return emptyDataset();
+    const casts = this.current.casts.filter(item => item.scenarioId === id);
+    const characterIds = new Set(casts.map(item => item.characterId));
+    return structuredClone({
+      ...emptyDataset(), scenarios: [scenario], worlds: this.current.worlds.filter(item => item.id === scenario.worldId),
+      casts, characters: this.current.characters.filter(item => characterIds.has(item.id)),
+      variants: this.current.variants.filter(item => item.worldId === scenario.worldId && characterIds.has(item.characterId)),
+      episodes: this.current.episodes.filter(item => item.scenarioId === id),
+    });
+  }
+
   readAsset(id: string): Asset | undefined {
     const asset = this.current.assets.find(item => item.id === id && item.roomId === null && item.deletedAt === null);
     return asset ? { ...asset } : undefined;

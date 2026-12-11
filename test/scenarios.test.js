@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Scenarios, blankScenario } from '../src/application/scenarios.ts';
+import { Saves } from '../src/application/saves.ts';
+import { MemoryStorage } from '../src/storage/memory-storage.ts';
+import { defaultEpisode } from '../src/core/domain/scenario-settings.ts';
+import { meta, now, story } from './domain-fixture.js';
+
+test('unfinished scenario can be saved: search, stale write, favorite, soft deletion and restore', async () => {
+  const saves = new Saves(new MemoryStorage());
+  await saves.open();
+  saves.edit(data => Object.assign(data, story()));
+  let n = 0;
+  const service = new Scenarios(saves, () => 'sc-' + ++n, () => now);
+  const input = { ...blankScenario(), worldId: 'world', name: '庭🌿' };
+  input.story.notes = '長文≡🌿'.repeat(10000);
+  input.listing.tags = ['庭', 'ＡＵ', '庭'];
+  const id = await service.create(input);
+  const first = service.detail(id);
+  assert.match(service.readiness(id, null).join(), /AI担当.*ユーザー専用/);
+  assert.equal(service.list({ query: '庭', tag: 'au' })[0].id, id);
+  await service.favorite(first);
+  await assert.rejects(service.update(first, input), /最新/);
+  await assert.rejects(service.update(service.detail(id), { ...input, worldId: 'other' }), /世界観/);
+  await service.remove(service.detail(id));
+  assert.equal(service.list({ deleted: true })[0].id, id);
+  await service.restore(service.detail(id));
+  assert.equal(service.detail(id).story.notes, input.story.notes);
+  assert.equal(service.list({ favorite: true })[0].id, id);
+});
+
+test('scenario copies selected records with new identities without copying rooms', async () => {
+  const saves = new Saves(new MemoryStorage());
+  await saves.open();
+  const data = story();
+  data.episodes.push({ ...meta('op'), name: '始まり', opening: '月の下。', order: 0, details: defaultEpisode(), scenarioId: 'story' });
+  data.scenarios[0].defaultEpisodeId = 'op';
+  saves.edit(draft => Object.assign(draft, data));
+  const service = new Scenarios(saves);
+  const id = await service.duplicate(service.detail('story'), { basic: false, casts: true, episodes: true, display: false, references: false });
+  const after = saves.snapshot();
+  const cast = after.casts.find(item => item.scenarioId === id);
+  assert.notEqual(cast.id, 'cast');
+  assert.equal(cast.characterId, 'hero');
+  assert.equal(cast.variantId, 'au-hero');
+  assert.notEqual(service.detail(id).defaultEpisodeId, 'op');
+  assert.equal(after.rooms.length, 2);
+  await service.remove(service.detail('story'));
+  assert.equal(saves.snapshot().rooms[0].snapshot.scenario.name, '話');
+});

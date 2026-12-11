@@ -1,14 +1,21 @@
 import type { Scenario } from '../core/domain/catalog.ts';
 import type { Dataset } from '../core/domain/dataset.ts';
-import { defaultDisplay } from '../core/domain/scenario-settings.ts';
+import { validateCastSelection } from '../core/domain/cast-rules.ts';
+import { defaultDisplay, scenarioDefaults } from '../core/domain/scenario-settings.ts';
 
-export type CopyChoices = { casts: boolean; episodes: boolean; display: boolean; references: boolean };
+export type CopyChoices = { basic?: boolean; casts: boolean; episodes: boolean; display: boolean; references: boolean };
 type Metadata = () => { id: string; createdAt: string; updatedAt: string; deletedAt: null };
 
 export function copyScenario(data: Dataset, original: Scenario, worldId: string, name: string, choices: CopyChoices,
   meta: Metadata, variantMap?: ReadonlyMap<string, string>): string {
   const record = structuredClone(original);
   const scenario = { ...record, ...meta(), name, worldId };
+  if (choices.basic === false) {
+    const defaults = scenarioDefaults();
+    Object.assign(scenario, { premise: '', goal: '', rules: '', story: defaults.story,
+      roleplay: defaults.roleplay, starting: defaults.starting, importSource: '',
+      listing: { ...defaults.listing, coverId: scenario.listing.coverId } });
+  }
   scenario.listing.favorite = false;
   scenario.defaultEpisodeId = null;
   if (!choices.display) {
@@ -24,7 +31,9 @@ export function copyScenario(data: Dataset, original: Scenario, worldId: string,
   }
   for (const cast of data.casts.filter(item => choices.casts && item.scenarioId === original.id && item.deletedAt === null)) {
     const variantId = cast.variantId === null || worldId === original.worldId ? cast.variantId : variantMap?.get(cast.variantId) ?? null;
-    data.casts.push({ ...structuredClone(cast), ...meta(), scenarioId: scenario.id, variantId });
+    const copy = { ...structuredClone(cast), ...meta(), scenarioId: scenario.id, variantId };
+    validateCastSelection(data, worldId, copy);
+    data.casts.push(copy);
   }
   data.scenarios.push(scenario);
   return scenario.id;
