@@ -1,0 +1,115 @@
+import type { SavedDataset, SaveBatch, StoragePort } from './ports/storage.ts';
+import { changesBetween, encode } from '../core/domain/changes.ts';
+import { emptyDataset } from '../core/domain/dataset.ts';
+import type { Dataset } from '../core/domain/dataset.ts';
+import { index } from '../core/domain/schema.ts';
+import { decodeDataset } from '../core/domain/validate.ts';
+
+export type SaveState = 'unloaded' | 'saved' | 'dirty' | 'saving' | 'failed';
+type Pending = { snapshot: Dataset; batch: SaveBatch };
+
+export class Saves {
+  private durable: SavedDataset = { revision: 0, data: emptyDataset() };
+  private current: Dataset = this.durable.data;
+  private pending: Pending | undefined;
+  private active: Promise<void> | undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private status: SaveState = 'unloaded';
+  private readonly port: StoragePort;
+  private readonly operationId: () => string;
+
+  constructor(port: StoragePort, operationId = () => crypto.randomUUID()) {
+    this.port = port;
+    this.operationId = operationId;
+  }
+  get state(): SaveState { return this.status; }
+  get revision(): number { return this.durable.revision; }
+  snapshot(): Dataset { return structuredClone(this.current); }
+
+  async open(): Promise<void> {
+    if (this.status !== 'unloaded' || this.active) throw new Error('Storage already opened or opening');
+    this.active = this.port.load().then(saved => {
+      this.durable = saved;
+      this.current = saved.data;
+      this.status = 'saved';
+    });
+    try { await this.active; } finally { this.active = undefined; }
+  }
+
+  edit(apply: (draft: Dataset) => void, actor: 'user' | 'ai' = 'user'): void {
+    if (this.status === 'unloaded') throw new Error('Storage has not been loaded');
+    const draft = this.snapshot();
+    apply(draft);
+    decodeDataset(draft);
+    this.validateEdit(draft, actor);
+    this.current = structuredClone(draft);
+    if (!this.active) this.status = 'dirty';
+  }
+
+  private validateEdit(draft: Dataset, actor: 'user' | 'ai'): void {
+    const rooms = index(draft.rooms);
+    for (const room of this.current.rooms) {
+      const next = rooms.get(room.id);
+      if (!next || encode(next.snapshot) !== encode(room.snapshot)) throw new Error('Room snapshot is immutable');
+    }
+    const messages = index(draft.messages);
+    const existingMessages = index(this.current.messages);
+    for (const message of this.current.messages) {
+      const next = messages.get(message.id);
+      if (!next || encode({ ...next, deletedAt: message.deletedAt, updatedAt: message.updatedAt }) !== encode(message)) {
+        throw new Error('Confirmed history is immutable');
+      }
+    }
+    if (actor === 'ai') {
+      if (draft.messages.some(item => !existingMessages.has(item.id) || item.deletedAt !== existingMessages.get(item.id)?.deletedAt)) {
+        throw new Error('Only the user can confirm or delete history');
+      }
+      const memories = index(draft.memories);
+      for (const memory of this.current.memories.filter(item => item.userConfirmed)) {
+        if (encode(memories.get(memory.id)) !== encode(memory)) {
+          throw new Error('User-confirmed memory is protected');
+        }
+      }
+      const previous = new Map(this.current.memories.map(item => [item.id, item]));
+      if (draft.memories.some(item => item.userConfirmed && !previous.get(item.id)?.userConfirmed)) {
+        throw new Error('Only the user can confirm memory');
+      }
+    }
+  }
+
+  autosave(delayMs = 300): void {
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.flush().catch(() => { /* state remains failed and the data can be retried */ });
+    }, delayMs);
+  }
+
+  flush(): Promise<void> {
+    if (this.status === 'unloaded') return Promise.reject(new Error('Storage has not been loaded'));
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.timer = undefined;
+    if (this.active) return this.active;
+    this.status = 'saving';
+    this.active = this.drain().then(() => { this.status = 'saved'; }, (error: unknown) => {
+      this.status = 'failed';
+      throw error;
+    }).finally(() => { this.active = undefined; });
+    return this.active;
+  }
+
+  private async drain(): Promise<void> {
+    while (true) {
+      if (!this.pending) {
+        const snapshot = this.current;
+        const changes = changesBetween(this.durable.data, snapshot);
+        if (changes.length === 0) return;
+        this.pending = { snapshot, batch: { expectedRevision: this.revision, operationId: this.operationId(), changes } };
+      }
+      const { snapshot, batch } = this.pending;
+      const revision = await this.port.commit(batch);
+      this.durable = { revision, data: snapshot };
+      this.pending = undefined;
+    }
+  }
+}
