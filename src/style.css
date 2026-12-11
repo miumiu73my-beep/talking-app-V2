@@ -69,3 +69,16 @@ section { border-color: var(--stroke); background: var(--surface); }
 .character-editor-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; }
 .character-variant-field { border-block-start: 1px solid var(--stroke); margin-top: 8px; padding-top: 6px; }
 .character-edit-group pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.character-visual { position: relative; overflow: hidden; }
+.character-visual img { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; }
+.character-gallery, .bubble-previews { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 8px; margin: 10px 0; }
+.character-gallery-image { background: var(--panel); padding: 5px; border-radius: 8px; min-height: 2rem; font-size: .78rem; }
+.character-gallery-image img { display: block; width: 100%; max-height: 180px; object-fit: contain; }
+.bubble-preview { padding: 8px; border-radius: 10px; font-size: .85rem; }
+.bubble-light { background: #f2edf9; color: #211c31; }
+.bubble-dark { background: #20172a; color: #f6edff; }
+.bubble-preview p { border-radius: 8px; padding: 4px 7px; margin: 4px 0; }
+.bubble-preview .bubble-user { background: #e0d0f6; color: #271541; margin-left: 18%; text-align: end; }
+.bubble-preview .bubble-ai { margin-right: 18%; }
+.bubble-preview .bubble-narrator { text-align: center; }
+.bubble-preview .bubble-action { font-size: .78rem; }

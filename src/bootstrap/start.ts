@@ -1,3 +1,5 @@
+import { CharacterImages } from '../application/character-images.ts';
+import { resizeRaster } from '../adapters/browser-raster.ts';
 import { Variants } from '../application/variants.ts';
 import { Characters } from '../application/characters.ts';
 import { renderCharacterCatalog } from '../ui/character-catalog.ts';
@@ -22,7 +24,7 @@ export function start(root: HTMLElement): void {
   const generation = new Generate(services.llm, saves, { report });
   const session = new DiagnosticSession(saves, generation, log, hasLaylaBridge() ? services.exportText : undefined);
   renderStartup(root, view);
-  const characters = renderCharacterCatalog(new Characters(saves), session, new Variants(saves));
+  const characters = renderCharacterCatalog(new Characters(saves), session, new Variants(saves), new CharacterImages(saves, services.images, resizeRaster));
   const diagnostics = renderDiagnostics(session);
   diagnostics.id = 'diagnostics';
   const data = renderDataTransfer(new DataTransfer(saves), session);

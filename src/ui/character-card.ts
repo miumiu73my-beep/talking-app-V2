@@ -8,10 +8,11 @@ export function cardActions(deleted: boolean): readonly ('edit' | 'duplicate' | 
 }
 
 export function renderCard(row: CharacterRow, dispatch: (kind: ReturnType<typeof cardActions>[number]) => void,
-  mark: () => void): HTMLElement {
+  mark: () => void, image?: (target: HTMLElement, id: string) => void): HTMLElement {
   const card = element('article', undefined, 'character-card');
   const visual = element('div', monogram(row.name), 'character-visual');
   visual.setAttribute('aria-hidden', 'true');
+  if (row.iconId) image?.(visual, row.iconId);
   const body = element('div', undefined, 'character-card-body');
   const title = element('h3', row.name);
   const toolbar = element('div', undefined, 'character-card-tools');

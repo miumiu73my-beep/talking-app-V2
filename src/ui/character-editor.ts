@@ -13,7 +13,7 @@ export type EditorActions = {
   close: () => void;
 };
 
-export type EditorSection = { title: string; element: HTMLElement; unsaved?: () => boolean };
+export type EditorSection = { title: string; element: HTMLElement; unsaved?: () => boolean; dispose?: () => void };
 
 export function renderCharacterEditor(base: Character | undefined, events: EditorActions, extras: EditorSection[] = []) {
   const initial: CharacterInput = {
@@ -114,6 +114,7 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
 
   function dispose() {
     window.removeEventListener('beforeunload', unload);
+    for (const extra of extras) extra.dispose?.();
     cancelAnimationFrame(previewFrame);
   }
   function requestClose(): boolean {

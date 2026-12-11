@@ -15,6 +15,7 @@ const prompts = {
 
 export class DiagnosticSession {
   private busy = false;
+  private reading: Promise<void> = Promise.resolve();
   private readonly refreshers: (() => void)[] = [];
   private readonly saves: Saves;
   private readonly generator: Generate;
@@ -31,11 +32,17 @@ export class DiagnosticSession {
   async exclusive(action: () => Promise<void>): Promise<void> {
     if (this.busy) throw new Error('別の操作を実行中です');
     this.busy = true;
-    try { await action(); }
+    try { await this.reading; await action(); }
     finally {
       this.busy = false;
       for (const refresh of this.refreshers) refresh();
     }
+  }
+
+  async background<T>(read: () => Promise<T>): Promise<T | undefined> {
+    const work = this.reading.then(() => this.busy ? undefined : read());
+    this.reading = work.then(() => undefined, () => undefined);
+    return work;
   }
 
   onChange(refresh: () => void): void { this.refreshers.push(refresh); }

@@ -34,7 +34,9 @@ export async function exportBackup(
   if (!images) {
     copy.assets = [];
     for (const character of copy.characters) character.appearance = omitImages(character.appearance);
-    for (const variant of copy.variants) variant.appearance = omitImages(variant.appearance);
+    for (const variant of copy.variants) {
+      variant.appearance = { ...omitImages(variant.appearance), iconId: variant.appearance.iconId === null ? null : '' };
+    }
     for (const room of copy.rooms) {
       for (const member of room.snapshot.cast) member.appearance = omitImages(member.appearance);
     }

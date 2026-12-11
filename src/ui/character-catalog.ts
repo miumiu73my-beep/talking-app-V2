@@ -1,3 +1,6 @@
+import type { CharacterImages } from '../application/character-images.ts';
+import { renderAppearance } from './character-appearance.ts';
+import { thumbnailView } from './character-thumbnails.ts';
 import type { CharacterRow, Characters } from '../application/characters.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { renderCard } from './character-card.ts';
@@ -6,7 +9,7 @@ import type { Variants } from '../application/variants.ts';
 import { renderVariants } from './variant-editor.ts';
 import { renderCharacterEditor } from './character-editor.ts';
 
-export function renderCharacterCatalog(service: Characters, session: DiagnosticSession, variants: Variants): HTMLElement {
+export function renderCharacterCatalog(service: Characters, session: DiagnosticSession, variants: Variants, images: CharacterImages): HTMLElement {
   const section = element('section', undefined, 'character-workspace');
   section.id = 'characters';
   const header = element('div', undefined, 'character-heading');
@@ -30,6 +33,7 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
   const deleted = element('input');
   deleted.type = 'checkbox';
   const list = element('div', undefined, 'character-grid');
+  const thumbnails = thumbnailView(id => session.background(() => images.display(id)));
   const toggle = action('リスト表示', () => {
     const isList = list.classList.toggle('character-list');
     toggle.textContent = isList ? 'カード表示' : 'リスト表示';
@@ -66,8 +70,9 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
       favorites: favorites.checked, deleted: deleted.checked });
     const none = deleted.checked ? '削除済みのキャラクターはありません。' :
       search.value || tags.value || favorites.checked ? '条件に合うキャラクターがありません。' : '「新規作成」から最初のキャラクターを登録できます。';
+    thumbnails.reset();
     list.replaceChildren(...(rows.length ? rows.map(row =>
-      renderCard(row, kind => handle(row, kind), () => void run(() => service.favorite(row.id, row.updatedAt, !row.favorite))))
+      renderCard(row, kind => handle(row, kind), () => void run(() => service.favorite(row.id, row.updatedAt, !row.favorite)), thumbnails.watch))
       : available ? [element('p', none, 'character-empty')] : []));
   }
 
@@ -96,12 +101,17 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
     if (currentEditor && !currentEditor.requestClose()) return;
     const base = id ? service.detail(id) : undefined;
     if (id && !base) return;
+    let baseline = base;
+    const extras = base ? [renderVariants(variants, session, base.id), renderAppearance(base, service, session, images, latest => {
+      if (baseline && JSON.stringify([baseline.profile, baseline.tags, baseline.favorite, baseline.deletedAt]) ===
+          JSON.stringify([latest.profile, latest.tags, latest.favorite, latest.deletedAt])) baseline = latest;
+    })] : [];
     let versionBeforeSave = service.dataVersion;
     const form = renderCharacterEditor(base, {
       async save(input) {
         versionBeforeSave = service.dataVersion;
         await session.exclusive(async () => {
-          if (base) await service.update(base.id, base.updatedAt, input);
+          if (baseline) await service.update(baseline.id, baseline.updatedAt, input);
           else await service.create(input);
         });
       },
@@ -110,7 +120,7 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
         name: 'talking-novel-v2-character-draft.json', mime: 'application/json', content,
       })),
       retry: () => session.exclusive(() => service.retry()), close,
-    }, base ? [renderVariants(variants, session, base.id)] : []);
+    }, extras);
     currentEditor = form;
     editor.replaceChildren(form.element);
     editor.hidden = false;

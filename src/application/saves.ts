@@ -1,7 +1,7 @@
 import type { SavedDataset, SaveBatch, StoragePort } from './ports/storage.ts';
 import { changesBetween, encode } from '../core/domain/changes.ts';
 import { emptyDataset } from '../core/domain/dataset.ts';
-import type { Character } from '../core/domain/catalog.ts';
+import type { Asset, Character } from '../core/domain/catalog.ts';
 import type { Dataset } from '../core/domain/dataset.ts';
 import { index } from '../core/domain/schema.ts';
 import { decodeDataset } from '../core/domain/validate.ts';
@@ -77,6 +77,11 @@ export class Saves {
 
   worldOptions() {
     return this.current.worlds.filter(world => world.deletedAt === null).map(({ id, name }) => ({ id, name }));
+  }
+
+  readAsset(id: string): Asset | undefined {
+    const asset = this.current.assets.find(item => item.id === id && item.roomId === null && item.deletedAt === null);
+    return asset ? { ...asset } : undefined;
   }
 
   async open(): Promise<void> {
