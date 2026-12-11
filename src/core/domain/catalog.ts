@@ -1,10 +1,14 @@
 import { id, instant, integer, boolean, object, string, text, oneOf, nullable, array } from './schema.ts';
-import type { Shape } from './schema.ts';
+import type { Rule, Shape } from './schema.ts';
 import { appearance, appearanceOverrides, applyAppearance, applyProfile, legacyOverrides, legacyProfile, profile, profileOverrides } from './profile.ts';
 
 export const metadata = { id, createdAt: instant, updatedAt: instant, deletedAt: nullable(instant) };
 export const legacyCharacter = object({ ...metadata, profile: legacyProfile });
-export const character = object({ ...metadata, profile, appearance, tags: array(text), favorite: boolean });
+const characterFields = { ...metadata, profile, appearance, tags: array(text), favorite: boolean };
+const ordinaryCharacter = object(characterFields);
+const importedCharacter = object({ ...characterFields, importSource: string });
+export const character: Rule<Shape<typeof importedCharacter> | (Shape<typeof ordinaryCharacter> & { importSource?: never })> =
+  (value): value is Shape<typeof character> => ordinaryCharacter(value) || importedCharacter(value);
 export const world = object({ ...metadata, name: text, description: string });
 const variantFields = { ...metadata, characterId: id, worldId: id };
 export const legacyVariant = object({ ...variantFields, overrides: legacyOverrides });

@@ -1,3 +1,5 @@
+import type { CharacterTransfer } from '../application/character-transfer.ts';
+import { renderCharacterTransfer } from './character-transfer-view.ts';
 import { renderCastPreview } from './cast-chooser.ts';
 import type { CharacterImages } from '../application/character-images.ts';
 import { renderAppearance } from './character-appearance.ts';
@@ -10,7 +12,7 @@ import type { Variants } from '../application/variants.ts';
 import { renderVariants } from './variant-editor.ts';
 import { renderCharacterEditor } from './character-editor.ts';
 
-export function renderCharacterCatalog(service: Characters, session: DiagnosticSession, variants: Variants, images: CharacterImages): HTMLElement {
+export function renderCharacterCatalog(service: Characters, session: DiagnosticSession, variants: Variants, images: CharacterImages, transfer: CharacterTransfer): HTMLElement {
   const section = element('section', undefined, 'character-workspace');
   section.id = 'characters';
   const header = element('div', undefined, 'character-heading');
@@ -52,7 +54,7 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
     label('お気に入り', favorites), label('削除済み', deleted), toggle);
   catalog.append(filters, storage, report, retry, list);
   layout.append(catalog, editor);
-  section.append(header, layout);
+  section.append(header, layout, renderCharacterTransfer(transfer, session));
 
   function redraw() {
     const state = service.state;
