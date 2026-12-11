@@ -11,6 +11,8 @@ type Pending = { snapshot: Dataset; batch: SaveBatch };
 export class Saves {
   private durable: SavedDataset = { revision: 0, data: emptyDataset() };
   private current: Dataset = this.durable.data;
+  private replacing = false;
+  private needsReopen = false;
   private pending: Pending | undefined;
   private active: Promise<void> | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -37,13 +39,66 @@ export class Saves {
   }
 
   edit(apply: (draft: Dataset) => void, actor: 'user' | 'ai' = 'user'): void {
-    if (this.status === 'unloaded') throw new Error('Storage has not been loaded');
+    if (this.status === 'unloaded' || this.replacing || this.needsReopen) throw new Error('Storage is not open for edits');
     const draft = this.snapshot();
     apply(draft);
     decodeDataset(draft);
     this.validateEdit(draft, actor);
     this.current = structuredClone(draft);
     if (!this.active) this.status = 'dirty';
+  }
+
+  async readRevision(revision: number): Promise<Dataset> {
+    return (await this.port.load(revision)).data;
+  }
+
+  async restore(replacement: Dataset, expectedRevision: number, checkpointId: string, time: string): Promise<void> {
+    const validated = decodeDataset(structuredClone(replacement));
+    if (this.replacing || this.needsReopen || this.revision !== expectedRevision) throw new Error('Restore preview is stale');
+    this.replacing = true;
+    try {
+      await this.flushPending();
+      this.status = 'saving';
+      const checkpoint = {
+        id: checkpointId, reason: 'before-restore' as const, label: '復元前', revision: this.revision,
+        createdAt: time, updatedAt: time, deletedAt: null,
+      };
+      const protectedData = decodeDataset({
+        ...this.current, checkpoints: [...this.current.checkpoints, checkpoint],
+      });
+      const finalData = decodeDataset({ ...validated, checkpoints: protectedData.checkpoints });
+      const protection = await this.port.commit({
+        expectedRevision: this.revision, operationId: this.operationId(),
+        changes: changesBetween(this.durable.data, protectedData),
+      });
+      this.durable = { revision: protection, data: protectedData };
+      this.current = protectedData;
+      const revision = await this.port.commit({
+        expectedRevision: protection, operationId: this.operationId(),
+        changes: changesBetween(protectedData, finalData),
+      });
+      this.durable = { revision, data: finalData };
+      this.current = finalData;
+      this.status = 'saved';
+    } catch (error) {
+      this.status = 'failed';
+      // A transport error may follow a successful atomic commit. Reconcile only if readable.
+      if (!this.pending) {
+        try {
+          const head = await this.port.load();
+          if (head.revision > this.revision) {
+            // Keep the known-safe state available. A fresh session can inspect the durable head.
+            throw new Error('Storage revision advanced during restore');
+          }
+        } catch {
+          this.needsReopen = true;
+          throw new Error('Restore outcome could not be verified. Reopen storage after exporting the current snapshot.');
+        }
+      }
+      throw error;
+    } finally {
+      this.replacing = false;
+    }
   }
 
   private validateEdit(draft: Dataset, actor: 'user' | 'ai'): void {
@@ -86,6 +141,11 @@ export class Saves {
   }
 
   flush(): Promise<void> {
+    if (this.replacing || this.needsReopen) return Promise.reject(new Error('Storage is not open for saves'));
+    return this.flushPending();
+  }
+
+  private flushPending(): Promise<void> {
     if (this.status === 'unloaded') return Promise.reject(new Error('Storage has not been loaded'));
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
