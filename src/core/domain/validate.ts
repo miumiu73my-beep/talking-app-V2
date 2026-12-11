@@ -1,0 +1,83 @@
+import { isAssetFileName } from './catalog.ts';
+import { collections, dataset } from './dataset.ts';
+import { validateConversation } from './validate-conversation.ts';
+import { index } from './schema.ts';
+import type { Dataset } from './dataset.ts';
+
+export class InvalidDataset extends Error {
+  constructor(detail: string) {
+    super(detail);
+    this.name = 'InvalidDataset';
+  }
+}
+
+export function decodeDataset(value: unknown): Dataset {
+  if (!dataset(value)) throw new InvalidDataset('Unsupported schema version or malformed dataset');
+  const ids = new Set<string>();
+  for (const key of Object.keys(collections) as (keyof typeof collections)[]) {
+    for (const record of value[key]) {
+      if (ids.has(record.id) || record.updatedAt < record.createdAt ||
+          (record.deletedAt !== null && (record.deletedAt < record.createdAt || record.deletedAt > record.updatedAt))) {
+        throw new InvalidDataset('Invalid ID or timestamps in ' + key);
+      }
+      ids.add(record.id);
+    }
+  }
+
+  const check = (valid: unknown, detail: string): asserts valid => {
+    if (!valid) throw new InvalidDataset(detail);
+  };
+  validateCatalog(value, check);
+  validateConversation(value, check);
+  return value;
+}
+
+export type Check = (valid: unknown, detail: string) => void;
+function validateCatalog(data: Dataset, check: Check): void {
+  const worlds = index(data.worlds);
+  const characters = index(data.characters);
+  const variants = index(data.variants);
+  const scenarios = index(data.scenarios);
+  const episodes = index(data.episodes);
+  const books = index(data.loreBooks);
+  const rooms = index(data.rooms);
+  for (const variant of data.variants) {
+    check(worlds.has(variant.worldId) && characters.has(variant.characterId), 'Invalid variant reference');
+  }
+  for (const scenario of data.scenarios) check(worlds.has(scenario.worldId), 'Unknown scenario world');
+  for (const episode of data.episodes) check(scenarios.has(episode.scenarioId), 'Unknown episode scenario');
+  const castSlots = new Set<string>();
+  for (const cast of data.casts) {
+    const worldId = scenarios.get(cast.scenarioId)?.worldId;
+    check(worldId && characters.has(cast.characterId), 'Invalid scenario cast');
+    const slot = cast.scenarioId + ':' + cast.characterId;
+    if (cast.deletedAt === null) {
+      check(!castSlots.has(slot), 'Duplicate character in scenario cast');
+      castSlots.add(slot);
+    }
+    const variant = cast.variantId === null ? undefined : variants.get(cast.variantId);
+    check(cast.variantId === null || (variant?.worldId === worldId && variant?.characterId === cast.characterId),
+      'Scenario cast variant belongs to a different AU or character');
+  }
+  for (const room of data.rooms) {
+    const { world, scenario, episode, cast } = room.snapshot;
+    check(scenarios.get(scenario.id)?.worldId === world.id, 'Room scenario belongs to a different AU');
+    check(episode === null || episodes.get(episode.id)?.scenarioId === scenario.id, 'Room episode belongs to a different scenario');
+    check(new Set(cast.map(member => member.characterId)).size === cast.length, 'Duplicate character in room');
+    for (const member of cast) {
+      const variant = member.variantId === null ? undefined : variants.get(member.variantId);
+      check(characters.has(member.characterId), 'Unknown character in room');
+      check(member.variantId === null || (variant?.worldId === world.id && variant.characterId === member.characterId),
+        'Room variant belongs to a different AU or character');
+    }
+  }
+  for (const book of data.loreBooks) check(worlds.has(book.worldId), 'Unknown lore book world');
+  for (const entry of data.loreEntries) check(books.has(entry.loreBookId) && entry.keywords.length > 0, 'Invalid lore entry');
+  const files = new Set<string>();
+  for (const asset of data.assets) {
+    check(isAssetFileName(asset.fileName) && !files.has(asset.fileName), 'Invalid or duplicate asset file name');
+    files.add(asset.fileName);
+    check(asset.roomId === null || rooms.has(asset.roomId), 'Unknown asset room');
+  }
+  check(data.preferences.filter(record => record.deletedAt === null).length <= 1, 'Multiple active preferences');
+}
