@@ -20,16 +20,12 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
   const list = element('div', undefined, 'room-list');
   const side = element('aside');
   side.hidden = true;
-  let selection: string | undefined;
   let busy = false;
-  let creating = false;
   let formDirty = false;
   let listKey = '';
   const retry = action('保存を再試行', () => void run(() => service.retry()));
   const allows = () => !busy && (!formDirty || window.confirm('未保存のルーム設定を破棄しますか？'));
   function close() {
-    selection = undefined;
-    creating = false;
     formDirty = false;
     side.hidden = true;
     side.replaceChildren();
@@ -52,7 +48,6 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
   function openCreate(initial?: string) {
     if (!allows()) return;
     close();
-    creating = true;
     const form = element('form', undefined, 'character-editor');
     const initialValues = scenarios.list();
     const names = element('select');
@@ -109,9 +104,7 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
   function show(id: string) {
     const result = service.detail(id);
     if (!result) return;
-    creating = false;
     formDirty = false;
-    selection = id;
     const { room, changes } = result;
     const data = room.snapshot;
     const view = element('div', undefined, 'character-editor');
@@ -154,6 +147,7 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
     void run(() => service.change(id, value.updatedAt, { kind: 'open' }), () => show(id));
   }
   function draw() {
+    if (panel.hidden) return;
     const unavailable = service.state === 'unloaded';
     create.disabled = unavailable || !scenarios.list().length;
     create.title = create.disabled ? 'Laylaへの接続と、保存済みシナリオが必要です。' : '';
@@ -183,5 +177,5 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
     if (formDirty) { event.preventDefault(); event.returnValue = ''; }
   });
   draw();
-  return { panel, openCreate, resume, close, allows, selected: () => selection, creating: () => creating };
+  return { panel, openCreate, resume, close, allows, refresh: draw };
 }

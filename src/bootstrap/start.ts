@@ -1,3 +1,5 @@
+import { renderHome } from '../ui/home-view.ts';
+import type { ScreenId } from '../ui/startup-view.ts';
 import { ScenarioTransfer } from '../application/scenario-transfer.ts';
 import { renderScenarioTransfer } from '../ui/scenario-transfer-view.ts';
 import { Rooms } from '../application/rooms.ts';
@@ -36,7 +38,6 @@ export function start(root: HTMLElement): void {
   const saves = new Saves(measureStorage(services.storage, metric => log.record(metric)));
   const generation = new Generate(services.llm, saves, { report });
   const session = new DiagnosticSession(saves, generation, log, hasLaylaBridge() ? services.exportText : undefined);
-  renderStartup(root, view);
   const catalog = new Characters(saves);
   const images = new CharacterImages(saves, services.images, resizeRaster);
   const characters = renderCharacterCatalog(catalog, session, new Variants(saves),
@@ -48,12 +49,70 @@ export function start(root: HTMLElement): void {
   const casts = new ScenarioCasts(saves, catalog);
   const episodes = new Episodes(saves);
   const scenarioService = new Scenarios(saves);
-  const rooms = renderRooms(new Rooms(saves), scenarioService, session);
+  const roomService = new Rooms(saves);
+  const rooms = renderRooms(roomService, scenarioService, session);
   const scenarios = renderScenarios(scenarioService, session, images, {
     transfer: renderScenarioTransfer(new ScenarioTransfer(saves, scenarioService, catalog), session),
-    start: id => { rooms.openCreate(id); rooms.panel.scrollIntoView({ block: 'start' }); },
+    start: id => go('scenarios', () => showRooms(() => rooms.openCreate(id))),
     sections: (base, rebase) => [renderScenarioCast(casts, base, session, rebase), renderEpisodes(episodes, base, session, rebase)],
   });
-  root.append(characters, scenarios.panel, rooms.panel, renderWorlds(new Worlds(saves), session).panel, diagnostics, data);
+  const worlds = renderWorlds(new Worlds(saves), session);
+  const storyScreen = document.createElement('div');
+  const toolbar = document.createElement('div');
+  toolbar.className = 'story-tabs';
+  const editTab = document.createElement('button');
+  editTab.type = 'button';
+  editTab.textContent = 'シナリオ設定';
+  editTab.onclick = () => showScenarios();
+  const roomsTab = document.createElement('button');
+  roomsTab.type = 'button';
+  roomsTab.textContent = '物語のルーム';
+  roomsTab.onclick = () => showRooms();
+  toolbar.append(editTab, roomsTab);
+  storyScreen.append(toolbar, scenarios.panel, rooms.panel);
+  rooms.panel.hidden = true;
+  editTab.setAttribute('aria-pressed', 'true');
+  roomsTab.setAttribute('aria-pressed', 'false');
+  function showRooms(after?: () => void) {
+    if (!scenarios.panel.hidden && !scenarios.canLeave()) return;
+    if (!scenarios.panel.hidden) scenarios.close();
+    scenarios.panel.hidden = true;
+    rooms.panel.hidden = false;
+    editTab.setAttribute('aria-pressed', 'false');
+    roomsTab.setAttribute('aria-pressed', 'true');
+    rooms.refresh();
+    after?.();
+  }
+  function showScenarios(after?: () => void) {
+    if (!rooms.panel.hidden && !rooms.allows()) return;
+    if (!rooms.panel.hidden) rooms.close();
+    scenarios.panel.hidden = false;
+    rooms.panel.hidden = true;
+    editTab.setAttribute('aria-pressed', 'true');
+    roomsTab.setAttribute('aria-pressed', 'false');
+    scenarios.refresh();
+    after?.();
+  }
+  function refreshStories() { if (rooms.panel.hidden) scenarios.refresh(); else rooms.refresh(); }
+  const settings = document.createElement('div');
+  settings.append(diagnostics, data);
+  let go: (id: ScreenId, after?: () => void) => boolean;
+  const home = renderHome(roomService, scenarioService, session, {
+    scenarios: id => go('scenarios', () => showScenarios(id ? () => scenarios.open(id) : undefined)),
+    makeScenario: () => go('scenarios', () => showScenarios(() => scenarios.open())),
+    rooms: id => go('scenarios', () => showRooms(id ? () => rooms.resume(id) : undefined)),
+    makeRoom: () => go('scenarios', () => showRooms(() => rooms.openCreate())),
+    characters: () => go('characters'),
+    worlds: () => go('worlds'),
+    settings: target => go('settings', () => { if (target) document.getElementById(target)?.scrollIntoView(); }),
+  });
+  go = renderStartup(root, view, {
+    home,
+    characters: { node: characters.panel, leave: characters.canLeave, close: characters.close, refresh: characters.refresh },
+    scenarios: { node: storyScreen, leave: () => rooms.panel.hidden ? scenarios.canLeave() : rooms.allows(),
+      close: () => { scenarios.close(); rooms.close(); }, refresh: refreshStories },
+    worlds: { node: worlds.panel, leave: worlds.canLeave, close: worlds.close, refresh: worlds.refresh },
+    settings: { node: settings },
+  });
   document.title = view.title;
 }

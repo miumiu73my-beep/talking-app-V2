@@ -12,7 +12,7 @@ import type { Variants } from '../application/variants.ts';
 import { renderVariants } from './variant-editor.ts';
 import { renderCharacterEditor } from './character-editor.ts';
 
-export function renderCharacterCatalog(service: Characters, session: DiagnosticSession, variants: Variants, images: CharacterImages, transfer: CharacterTransfer): HTMLElement {
+export function renderCharacterCatalog(service: Characters, session: DiagnosticSession, variants: Variants, images: CharacterImages, transfer: CharacterTransfer) {
   const section = element('section', undefined, 'character-workspace');
   section.id = 'characters';
   const header = element('div', undefined, 'character-heading');
@@ -63,6 +63,7 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
   section.append(header, layout, renderCharacterTransfer(transfer, session));
 
   function redraw() {
+    if (section.hidden) return;
     const state = service.state;
     const available = state !== 'unloaded';
     storage.textContent = running ? '処理中…' : available ? ({
@@ -177,5 +178,6 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
   for (const filter of [tags, sort, favorites, deleted]) filter.onchange = redraw;
   session.onChange(redraw);
   redraw();
-  return section;
+  return { panel: section, open: edit, refresh: redraw, close,
+    canLeave: () => !running && (currentEditor?.requestClose() ?? true) };
 }

@@ -45,6 +45,7 @@ export function renderWorlds(service: Worlds, session: DiagnosticSession) {
     finally { busy = false; draw(); }
   }
   function draw() {
+    if (panel.hidden) return;
     create.disabled = service.state === 'unloaded' || busy;
     retry.hidden = service.state !== 'failed';
     const rows = service.list(search.value, deleted.checked);
@@ -146,5 +147,5 @@ export function renderWorlds(service: Worlds, session: DiagnosticSession) {
     event.returnValue = '';
   });
   draw();
-  return { panel, canLeave: allowed, close };
+  return { panel, canLeave: allowed, close, refresh: draw };
 }

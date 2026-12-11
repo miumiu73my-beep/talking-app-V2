@@ -50,6 +50,7 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
   let busy = false;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let drawn = '';
+  const cards = new Map<string, { key: string; element: HTMLElement }>();
   const canLeave = () => !busy && (current?.allowed() ?? true);
 
   function close() {
@@ -154,6 +155,7 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
     input.dataset.key = key;
   }
   function draw() {
+    if (panel.hidden) return;
     const unavailable = service.state === 'unloaded';
     create.disabled = unavailable || !service.worlds().length || busy;
     create.title = unavailable ? 'Laylaの保存先への接続が必要です。' : create.disabled ? '世界観の登録または処理の完了が必要です。' : '';
@@ -167,8 +169,28 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
     const key = JSON.stringify([unavailable, service.worlds().length, rows]);
     if (drawn === key) return;
     drawn = key;
-    thumbs.reset();
-    list.replaceChildren(...rows.map(card));
+    const visible = new Set(rows.map(item => item.id));
+    const discard = (node: HTMLElement) => {
+      for (const thumbnail of node.querySelectorAll<HTMLElement>('.character-visual')) thumbs.forget(thumbnail);
+      node.remove();
+    };
+    for (const [id, item] of cards) {
+      if (visible.has(id)) continue;
+      discard(item.element);
+      cards.delete(id);
+    }
+    list.querySelector('.character-empty')?.remove();
+    rows.forEach((row, index) => {
+      const key = JSON.stringify(row);
+      let item = cards.get(row.id);
+      if (item?.key !== key) {
+        if (item) discard(item.element);
+        item = { key, element: card(row) };
+        cards.set(row.id, item);
+      }
+      const next = list.children.item(index);
+      if (next !== item.element) list.insertBefore(item.element, next);
+    });
     if (!rows.length) list.append(element('p', unavailable ? 'LaylaでSQLiteに接続してください。'
       : !service.worlds().length ? '世界観を登録してから、シナリオを作成できます。'
       : '条件に合うシナリオはありません。', 'character-empty'));
@@ -183,5 +205,5 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
   if (options.transfer) panel.append(options.transfer);
   session.onChange(draw);
   draw();
-  return { panel, open, close, canLeave };
+  return { panel, open, close, canLeave, refresh: draw };
 }

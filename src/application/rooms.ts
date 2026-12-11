@@ -11,6 +11,8 @@ type MetadataEdit = { kind: 'rename'; name: string } | { kind: 'open' | 'favorit
 
 export class Rooms {
   private readonly saves: Saves;
+  private cached = -1;
+  private rows: RoomRow[] = [];
   private readonly creating = new Map<string, Promise<string>>();
 
   constructor(saves: Saves) { this.saves = saves; }
@@ -27,8 +29,11 @@ export class Rooms {
   }
 
   list(deleted = false): RoomRow[] {
-    return this.saves.storyRoomRows().filter(item => (item.deletedAt !== null) === deleted)
-      .sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt) || a.id.localeCompare(b.id));
+    if (this.cached !== this.version) {
+      this.rows = this.saves.storyRoomRows().sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt) || a.id.localeCompare(b.id));
+      this.cached = this.version;
+    }
+    return this.rows.filter(item => (item.deletedAt !== null) === deleted).map(item => ({ ...item }));
   }
   detail(id: string) {
     const room = this.saves.roomRecord(id);
