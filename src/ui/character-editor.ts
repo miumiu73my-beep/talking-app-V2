@@ -1,39 +1,178 @@
 import type { CharacterInput } from '../application/characters.ts';
 import type { Character } from '../core/domain/catalog.ts';
-import { blankProfile } from '../core/domain/profile.ts';
+import { blankProfile, detailGroups } from '../core/domain/profile.ts';
+import type { Profile } from '../core/domain/profile.ts';
+import { charCount, profilePreview } from '../core/domain/profile-preview.ts';
 import { action, element, label } from './character-dom.ts';
 
 export type EditorActions = {
   save: (input: CharacterInput) => Promise<void>;
   retry: () => Promise<void>;
+  hasPending: () => boolean;
+  archive: (content: string) => Promise<void>;
   close: () => void;
 };
 
-export function renderCharacterEditor(base: Character | undefined, events: EditorActions): HTMLElement {
-  const profile = base?.profile ?? blankProfile();
-  const editor = element('form', undefined, 'character-editor');
-  const name = element('input');
-  name.value = profile.name;
-  name.required = true;
-  const desc = element('textarea');
-  desc.value = profile.description;
-  const report = element('p');
-  report.setAttribute('role', 'status');
-  const save = action('保存', () => editor.requestSubmit(), 'character-primary');
-  const retry = action('保存を再試行', () => {
-    void events.retry().then(events.close, () => { report.textContent = '保存できませんでした。'; });
-  });
-  retry.hidden = true;
-  editor.onsubmit = event => {
-    event.preventDefault();
-    save.disabled = true;
-    void events.save({ profile: { ...profile, name: name.value, description: desc.value },
-      tags: base?.tags ?? [], favorite: base?.favorite ?? false }).catch((error: unknown) => {
-      report.textContent = error instanceof Error ? error.message : '保存できませんでした。';
-      retry.hidden = false;
-    }).finally(() => { save.disabled = false; });
+export function renderCharacterEditor(base: Character | undefined, events: EditorActions) {
+  const initial: CharacterInput = {
+    profile: base?.profile ?? blankProfile(), tags: base?.tags ?? [], favorite: base?.favorite ?? false,
   };
-  editor.append(element('h3', base ? 'プロフィールを編集' : 'キャラクターを作成'),
-    label('名前', name), label('紹介', desc), report, save, retry, action('閉じる', events.close));
-  return editor;
+  const profile = { ...initial.profile };
+  const editor = element('form', undefined, 'character-editor');
+  const inputs = element('fieldset', undefined, 'character-edit-inputs');
+  const report = element('p', undefined, 'character-status');
+  report.setAttribute('role', 'status');
+  const name = element('input');
+  name.required = true;
+  name.value = profile.name;
+  const tags = element('input');
+  tags.value = initial.tags.join('、');
+  const favorite = element('input');
+  favorite.type = 'checkbox';
+  favorite.checked = initial.favorite;
+  const mode = element('select');
+  mode.add(new Option('詳細入力', 'detail'));
+  mode.add(new Option('自由記述', 'free'));
+  const preview = element('details', undefined, 'character-preview');
+  const output = element('pre');
+  const copyArea = element('textarea');
+  copyArea.readOnly = true;
+  copyArea.hidden = true;
+  copyArea.setAttribute('aria-label', 'コピー用人物設定');
+  const count = element('p', undefined, 'character-muted');
+  let dirty = false;
+  let busy = false;
+  let pending = false;
+  let previewFrame = 0;
+
+  const read = (): CharacterInput => ({
+    profile: { ...profile, name: name.value },
+    tags: tags.value.split(/[、,\n]/).map(tag => tag.trim()).filter(Boolean),
+    favorite: favorite.checked,
+  });
+  const unload = (event: BeforeUnloadEvent) => {
+    event.preventDefault();
+    event.returnValue = '';
+  };
+  const renderPreview = () => {
+    const summary = profilePreview(read().profile);
+    count.textContent = summary.characters + '文字・推定 ' + summary.estimatedTokens + 'トークン（UTF-8バイト数÷4）';
+    if (preview.open) output.textContent = summary.text;
+  };
+  const changed = () => {
+    const next = JSON.stringify(read()) !== JSON.stringify(initial);
+    if (next !== dirty) {
+      dirty = next;
+      if (dirty) window.addEventListener('beforeunload', unload);
+      else window.removeEventListener('beforeunload', unload);
+      report.textContent = dirty ? '未保存の変更があります。' : '';
+    }
+    cancelAnimationFrame(previewFrame);
+    previewFrame = requestAnimationFrame(renderPreview);
+  };
+  const assign = (key: keyof Profile, textarea: HTMLTextAreaElement, metric: HTMLElement) => {
+    profile[key] = textarea.value;
+    metric.textContent = charCount(textarea.value) + '文字';
+    changed();
+  };
+
+  const sections: { title: string; node: HTMLDetailsElement }[] = [];
+  for (const [title, fields] of detailGroups) {
+    const part = element('details', undefined, 'character-edit-group');
+    part.open = title === '基本情報' || title === '自由記述';
+    part.append(element('summary', title));
+    if (title === '基本情報') part.append(label('キャラクター名（必須）', name),
+      label('タグ（読点・カンマで区切る）', tags), label('お気に入り', favorite));
+    for (const [key, title] of fields) {
+      const field = element('textarea');
+      field.value = profile[key];
+      const metric = element('small', charCount(field.value) + '文字', 'character-muted');
+      const titled = label(title, field);
+      titled.append(metric);
+      part.append(titled);
+      field.oninput = () => assign(key, field, metric);
+    }
+    sections.push({ title, node: part });
+    inputs.append(part);
+  }
+  mode.onchange = () => {
+    for (const { title, node } of sections) {
+      node.hidden = mode.value === 'free' && title !== '基本情報' && title !== '自由記述';
+    }
+  };
+  for (const field of [name, tags, favorite]) field.oninput = changed;
+  if (base) {
+    for (const [title, text] of [['AU設定', 'AU差分は次の工程で編集できます。'], ['画像・カラー', 'ファイル登録と吹き出し色は次の工程で編集できます。']]) {
+      const group = element('details', undefined, 'character-edit-group');
+      group.append(element('summary', title), element('p', text));
+      inputs.append(group);
+    }
+  }
+  preview.append(element('summary', 'LLM送信用の人物設定'), count, output);
+  preview.ontoggle = renderPreview;
+  renderPreview();
+
+  function dispose() {
+    window.removeEventListener('beforeunload', unload);
+    cancelAnimationFrame(previewFrame);
+  }
+  function requestClose(): boolean {
+    if (busy) return false;
+    if (dirty && !window.confirm(pending
+      ? '保存できなかった変更はメモリに残ります。編集画面を閉じますか？'
+      : '未保存の入力を破棄して編集画面を閉じますか？')) return false;
+    dispose();
+    return true;
+  }
+  const finish = () => { dispose(); events.close(); };
+  const save = action('保存', () => editor.requestSubmit(), 'character-primary');
+  const retry = action('保存を再試行', () => void submit(true));
+  retry.hidden = true;
+  const cancel = action('閉じる', () => { if (requestClose()) events.close(); });
+  const copy = action('入力をコピー', () => {
+    copyArea.value = profilePreview(read().profile).text;
+    void (async () => {
+      try {
+        await navigator.clipboard.writeText(copyArea.value);
+        report.textContent = '入力をコピーしました。';
+      } catch {
+        copyArea.hidden = false;
+        copyArea.focus();
+        copyArea.select();
+      }
+    })();
+  });
+  const rescue = action('未保存入力を退避', () => {
+    void events.archive(JSON.stringify({ format: 'talking-novel-v2-character-draft', ...read() }, null, 2)).then(
+      () => { report.textContent = '共有先で退避ファイルを確認してください。'; },
+      () => { report.textContent = '共有できませんでした。入力のコピーを試してください。'; });
+  });
+  const toolbar = element('div', undefined, 'character-editor-actions');
+  toolbar.append(save, retry, cancel, copy, rescue);
+
+  async function submit(isRetry: boolean) {
+    if (busy || (!isRetry && pending)) return;
+    busy = true;
+    inputs.disabled = true;
+    name.disabled = true;
+    save.disabled = retry.disabled = true;
+    report.textContent = '保存中…';
+    try {
+      if (isRetry) await events.retry();
+      else await events.save(read());
+      finish();
+    } catch (error) {
+      pending = events.hasPending();
+      retry.hidden = !pending;
+      report.textContent = error instanceof Error ? error.message : '保存できませんでした。';
+    } finally {
+      busy = false;
+      inputs.disabled = name.disabled = save.disabled = pending;
+      retry.disabled = false;
+    }
+  }
+  editor.onsubmit = event => { event.preventDefault(); void submit(false); };
+  editor.append(element('h3', base ? 'プロフィールを編集' : 'キャラクターを作成'), label('入力モード', mode),
+    inputs, preview, report, copyArea, toolbar);
+  return { element: editor, requestClose };
 }

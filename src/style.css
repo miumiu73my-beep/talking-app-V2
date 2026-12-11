@@ -61,3 +61,9 @@ section { border-color: var(--stroke); background: var(--surface); }
 @media (prefers-color-scheme: dark) {
   :root { --ink: #f2ecfc; --muted: #c3b8d2; --surface: #231d2d; --panel: #332744; --stroke: #4c3d61; --accent: #d3bafa; --on-accent: #211235; background: #17121e; }
 }
+.character-edit-inputs { padding: 0; border: none; }
+.character-edit-group, .character-preview { border: 1px solid var(--stroke); border-radius: 10px; padding: 10px; margin: 10px 0; background: var(--surface); }
+.character-edit-group summary, .character-preview summary { margin-bottom: 5px; }
+.character-edit-group textarea { min-height: 4.5rem; resize: vertical; }
+.character-edit-group textarea[aria-label], .character-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.character-editor-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; }

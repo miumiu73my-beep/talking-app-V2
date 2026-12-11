@@ -25,6 +25,7 @@ export class Characters {
     this.now = options.now ?? (() => new Date().toISOString());
   }
 
+  get dataVersion(): number { return this.saves.dataVersion; }
   get state() { return this.saves.state; }
   detail(id: string): Character | undefined { return this.saves.readCharacter(id); }
 

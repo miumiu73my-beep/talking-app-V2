@@ -36,6 +36,7 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
   toggle.setAttribute('aria-pressed', 'false');
   const editor = element('aside');
   editor.hidden = true;
+  let currentEditor: ReturnType<typeof renderCharacterEditor> | undefined;
   const storage = element('p', undefined, 'character-muted');
   const report = element('p', undefined, 'character-status');
   report.setAttribute('role', 'status');
@@ -82,6 +83,7 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
   }
 
   function close() {
+    currentEditor = undefined;
     editor.replaceChildren();
     editor.hidden = true;
     layout.classList.remove('editing-character');
@@ -89,23 +91,31 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
   }
 
   function edit(id?: string) {
+    if (currentEditor && !currentEditor.requestClose()) return;
     const base = id ? service.detail(id) : undefined;
     if (id && !base) return;
+    let versionBeforeSave = service.dataVersion;
     const form = renderCharacterEditor(base, {
       async save(input) {
+        versionBeforeSave = service.dataVersion;
         await session.exclusive(async () => {
           if (base) await service.update(base.id, base.updatedAt, input);
           else await service.create(input);
         });
-        close();
       },
+      hasPending: () => service.state === 'failed' && service.dataVersion !== versionBeforeSave,
+      archive: content => session.exclusive(() => session.share({
+        name: 'talking-novel-v2-character-draft.json', mime: 'application/json', content,
+      })),
       retry: () => session.exclusive(() => service.retry()), close,
     });
-    editor.replaceChildren(form);
+    currentEditor = form;
+    editor.replaceChildren(form.element);
     editor.hidden = false;
     layout.classList.add('editing-character');
-    form.querySelector('input')?.focus();
+    form.element.querySelector('input')?.focus();
   }
+
   search.oninput = redraw;
   for (const filter of [tags, sort, favorites, deleted]) filter.onchange = redraw;
   session.onChange(redraw);
