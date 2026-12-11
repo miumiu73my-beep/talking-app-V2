@@ -1,3 +1,4 @@
+import { defaultWorld } from '../core/domain/scenario-settings.ts';
 import { searchKey, editTime } from '../characters/catalog.ts';
 import { portableJson, portableText, readCharacters } from '../characters/transfer.ts';
 import type { PortableCharacter } from '../characters/transfer.ts';
@@ -68,7 +69,7 @@ export class CharacterTransfer {
           if (!worldId) {
             worldId = crypto.randomUUID();
             worldIds.set(variant.worldKey, worldId);
-            data.worlds.push({ ...meta, id: worldId, name: variant.worldName, description: '' });
+            data.worlds.push({ details: defaultWorld(), ...meta, id: worldId, name: variant.worldName, description: '' });
           }
           data.variants.push({ ...meta, id: crypto.randomUUID(), characterId, worldId, overrides: variant.overrides,
             appearance: { ...inheritAppearance(), bubbleColor: variant.bubbleColor } });

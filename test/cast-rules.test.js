@@ -1,3 +1,4 @@
+import { defaultWorld } from '../src/core/domain/scenario-settings.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateCastSelection, aiSpeakers, aiCanControl } from '../src/core/domain/cast-rules.ts';
@@ -21,7 +22,7 @@ test('same character can take a different role per scenario; AI selects only ass
 
 test('selection rejects deleted character, foreign AU variant and invalid role', () => {
   const data = story();
-  data.worlds.push({ ...meta('other-au'), name: '別世界', description: '' });
+  data.worlds.push({ details: defaultWorld(), ...meta('other-au'), name: '別世界', description: '' });
   const selection = { characterId: 'hero', variantId: 'au-hero', control: 'ai-main' };
   assert.throws(() => validateCastSelection(data, 'other-au', selection), /同じ/);
   assert.throws(() => validateCastSelection(data, 'world', { ...selection, control: 'moderator' }), /操作権/);

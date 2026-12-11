@@ -8,8 +8,21 @@ import { decodeBackup, exportBackup, sha256 } from '../src/core/domain/backup.ts
 import { decodeDataset } from '../src/core/domain/validate.ts';
 import { story, meta, now } from './domain-fixture.js';
 
-function v1() {
+function v2() {
   const data = story();
+  return { ...data, schemaVersion: 2,
+    worlds: data.worlds.map(({ details, ...record }) => record),
+    scenarios: data.scenarios.map(({ listing, story, roleplay, starting, display, defaultEpisodeId, loreIds, importSource, ...record }) => record),
+    casts: data.casts.map(({ order, notes, ...record }) => record),
+    rooms: data.rooms.map(({ favorite, lastUsedAt, snapshot, ...record }) => {
+      const { world: { details, ...world }, scenario: { story, roleplay, starting, display, loreIds, coverId, ...scenario }, cast } = snapshot;
+      return { ...record, snapshot: { world, scenario, episode: null, cast: cast.map(({ notes, ...member }) => member) } };
+    }),
+  };
+}
+
+function v1() {
+  const data = v2();
   const short = ({ name, description, voice }) => ({ name, description, voice });
   return { ...data, schemaVersion: 1,
     characters: data.characters.map(({ appearance, favorite, tags, profile, ...rest }) => ({ ...rest, profile: short(profile) })),
@@ -28,7 +41,7 @@ test('STEP 2 text backup and room snapshot upgrade without touching original tex
   const old = v1();
   const json = await backupV1(old);
   const result = await decodeBackup(json);
-  assert.equal(result.dataset.schemaVersion, 2);
+  assert.equal(result.dataset.schemaVersion, 3);
   assert.equal(result.dataset.characters[0].profile.description, '共通');
   assert.equal(result.dataset.characters[0].profile.voice, '穏やか');
   assert.equal(result.dataset.characters[0].profile.age, '');
@@ -47,6 +60,9 @@ test('mixed SQLite journal upgrades historical revisions and rolls back safely',
     .flatMap(([collection, values]) => values.map(record => ({ collection, id: record.id, record })));
   const raw = JSON.stringify(rows);
   db.prepare('INSERT INTO tnv2_journal VALUES (1, ?, ?)').run('step-2', raw);
+  const oldWorld = { ...v2().worlds[0], description: '更新した現在の世界' };
+  const rawV2 = JSON.stringify({ schemaVersion: 2, changes: [{ collection: 'worlds', id: oldWorld.id, record: oldWorld }] });
+  db.prepare('INSERT INTO tnv2_journal VALUES (2, ?, ?)').run('step-3', rawV2);
   const port = new SQLiteStorage(async (query, params = []) => {
     const statement = db.prepare(query);
     if (/^SELECT|^PRAGMA user_version$/.test(query)) return statement.all(...params);
@@ -55,6 +71,10 @@ test('mixed SQLite journal upgrades historical revisions and rolls back safely',
   });
   const saves = new Saves(port);
   await saves.open();
+  assert.equal(saves.snapshot().worlds[0].description, '更新した現在の世界');
+  assert.equal(saves.snapshot().rooms[0].snapshot.world.description, '日本語');
+  const old = await decodeBackup(await backupV1(v2()));
+  assert.equal(old.dataset.scenarios[0].roleplay.preset, 'standard');
   saves.edit(data => { data.characters[0].profile.age = '数百歳'; });
   await saves.flush();
   assert.equal((await port.load()).data.characters[0].profile.age, '数百歳');
@@ -63,7 +83,8 @@ test('mixed SQLite journal upgrades historical revisions and rolls back safely',
   await recovery.restoreRevision(1, preview.expectedRevision, 'before-restore', now);
   assert.equal((await port.load()).data.characters[0].profile.age, '');
   assert.equal(db.prepare('SELECT payload FROM tnv2_journal WHERE revision=1').get().payload, raw);
-  db.prepare('INSERT INTO tnv2_journal VALUES (5, ?, ?)').run('bad', '{"schemaVersion":77,"changes":[]}');
+  db.prepare('INSERT INTO tnv2_journal VALUES (6, ?, ?)').run('bad', '{"schemaVersion":77,"changes":[]}');
+  assert.equal(db.prepare('SELECT payload FROM tnv2_journal WHERE revision=2').get().payload, rawV2);
   await assert.rejects(port.load(), /unsupported/);
   assert.equal((await port.load(1)).data.characters[0].profile.name, '花');
 });
@@ -75,10 +96,14 @@ test('text backup strips image references from base, variant and historical cast
   }
   assert.throws(() => decodeDataset(data), /reference/);
   data.assets.push({ ...meta('icon'), mime: 'image/png', fileName: 'icon.png', bytes: 8, roomId: null });
+  data.scenarios[0].display.backgroundId = 'icon';
+  data.rooms[0].snapshot.scenario.coverId = 'icon';
   decodeDataset(data);
   const { dataset, omittedAssets } = await decodeBackup(await exportBackup(data, now));
   assert.equal(dataset.assets.length, 0);
   assert.equal(omittedAssets, 1);
+  assert.equal(dataset.scenarios[0].display.backgroundId, null);
+  assert.equal(dataset.rooms[0].snapshot.scenario.coverId, null);
   assert.equal(dataset.rooms[0].snapshot.cast[0].appearance.iconId, null);
   assert.equal(data.characters[0].appearance.iconId, 'icon');
 });

@@ -1,3 +1,4 @@
+import { defaultWorld, scenarioDefaults } from './scenario-settings.ts';
 import { sha256 } from './backup.ts';
 import { emptyDataset } from './dataset.ts';
 import type { Dataset, LegacyImport } from './dataset.ts';
@@ -43,9 +44,9 @@ export async function convertLegacy(json: string, time: string): Promise<{ data:
       const value = field(story, fieldName);
       return value ? '【' + label + '】\n' + value : '';
     }).filter(Boolean).join('\n\n');
-    data.worlds.push({ ...meta('world'), name: title, description: field(story, 'world') });
-    data.scenarios.push({ ...meta('scenario'), worldId, name: title, premise: field(story, 'synopsis'), goal: field(story, 'goal'), rules });
-    data.rooms.push({ ...meta('room'), name, activeBranchId: branchId, snapshot: createRoomSnapshot(data, scenarioId, null) });
+    data.worlds.push({ details: defaultWorld(), ...meta('world'), name: title, description: field(story, 'world') });
+    data.scenarios.push({ ...scenarioDefaults(), ...meta('scenario'), worldId, name: title, premise: field(story, 'synopsis'), goal: field(story, 'goal'), rules });
+    data.rooms.push({ favorite: false, lastUsedAt: sourceTime, ...meta('room'), name, activeBranchId: branchId, snapshot: createRoomSnapshot(data, scenarioId, null) });
     data.branches.push({ ...meta('branch'), roomId, name, fork: null });
     mappings.push({ sourceId: branch.id, parentId: typeof branch.parentId === 'string' && branch.parentId.trim() ? branch.parentId : null,
       forkTurn: integer(branch.forkTurn) ? branch.forkTurn : null, roomId });

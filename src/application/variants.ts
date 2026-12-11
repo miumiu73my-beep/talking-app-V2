@@ -1,3 +1,4 @@
+import { defaultWorld } from '../core/domain/scenario-settings.ts';
 import { editTime } from '../characters/catalog.ts';
 import { resolveProfile } from '../core/domain/catalog.ts';
 import type { CharacterVariant } from '../core/domain/catalog.ts';
@@ -25,7 +26,7 @@ export class Variants {
   async createWorld(name: string): Promise<string> {
     if (!name.trim()) throw new Error('AU名を入力してください。');
     const meta = this.metadata();
-    this.saves.edit(data => data.worlds.push({ ...meta, name: name.trim(), description: '' }));
+    this.saves.edit(data => data.worlds.push({ details: defaultWorld(), ...meta, name: name.trim(), description: '' }));
     await this.retry();
     return meta.id;
   }

@@ -37,7 +37,15 @@ export async function exportBackup(
     for (const variant of copy.variants) {
       variant.appearance = { ...omitImages(variant.appearance), iconId: variant.appearance.iconId === null ? null : '' };
     }
+    for (const scenario of copy.scenarios) {
+      scenario.listing.coverId = null;
+      scenario.display.backgroundId = null;
+    }
+    for (const episode of copy.episodes) episode.details.backgroundId = null;
     for (const room of copy.rooms) {
+      room.snapshot.scenario.coverId = null;
+      room.snapshot.scenario.display.backgroundId = null;
+      if (room.snapshot.episode) room.snapshot.episode.details.backgroundId = null;
       for (const member of room.snapshot.cast) member.appearance = omitImages(member.appearance);
     }
   }

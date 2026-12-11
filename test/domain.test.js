@@ -1,3 +1,4 @@
+import { defaultWorld } from '../src/core/domain/scenario-settings.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { blankProfile } from '../src/core/domain/profile.ts';
@@ -19,7 +20,7 @@ test('AU fields override individually and room snapshots survive catalog edits',
 });
 
 for (const [name, mutate] of [
-  ['foreign AU', d => { d.worlds.push({ ...meta('other-world'), name: '別', description: '' }); d.variants[0].worldId = 'other-world'; }],
+  ['foreign AU', d => { d.worlds.push({ details: defaultWorld(), ...meta('other-world'), name: '別', description: '' }); d.variants[0].worldId = 'other-world'; }],
   ['foreign character', d => { d.messages[0].display[0].speakerId = 'stranger'; }],
   ['foreign branch', d => { d.messages[0].branchId = 'other-root'; }],
   ['foreign memory', d => { d.memories.push({ ...meta('memory'), roomId: 'room', branchId: 'other-root', kind: 'important', body: '事実', author: 'user', userConfirmed: true }); }],

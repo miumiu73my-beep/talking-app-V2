@@ -1,10 +1,10 @@
-import { metadata, asset, character, legacyCharacter, legacyVariant, episode, loreBook, loreEntry, preferences, scenario, scenarioCast, variant, world } from './catalog.ts';
-import { branch, chatRoom, legacyRoom, checkpoint, draft, generation, memory, message } from './conversation.ts';
+import { metadata, asset, character, legacyCharacter, legacyVariant, episode, loreBook, loreEntry, preferences, scenario, scenarioCast, scenarioV2, scenarioCastV2, episodeV2, worldV2, variant, world } from './catalog.ts';
+import { branch, chatRoom, roomV2, legacyRoom, checkpoint, draft, generation, memory, message } from './conversation.ts';
 import { array, id, integer, nullable, object, oneOf, text } from './schema.ts';
 import type { Shape } from './schema.ts';
 
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 const legacyImport = object({
   ...metadata, fingerprint: text, raw: text, warnings: array(text),
   branches: array(object({ sourceId: text, parentId: nullable(text), forkTurn: nullable(integer), roomId: id })),
@@ -17,7 +17,9 @@ export const collections = {
   loreEntries: array(loreEntry), assets: array(asset), preferences: array(preferences),
   checkpoints: array(checkpoint), drafts: array(draft), legacyImports: array(legacyImport),
 };
-export const legacyCollections = { ...collections, characters: array(legacyCharacter), variants: array(legacyVariant), rooms: array(legacyRoom) };
+export const collectionsV2 = { ...collections, worlds: array(worldV2), scenarios: array(scenarioV2), casts: array(scenarioCastV2), episodes: array(episodeV2), rooms: array(roomV2) };
+export const datasetV2 = object({ schemaVersion: oneOf(2), ...collectionsV2 });
+export const legacyCollections = { ...collectionsV2, characters: array(legacyCharacter), variants: array(legacyVariant), rooms: array(legacyRoom) };
 export const legacyDataset = object({ schemaVersion: oneOf(1), ...legacyCollections });
 export const dataset = object({ schemaVersion: oneOf(SCHEMA_VERSION), ...collections });
 export type Dataset = Shape<typeof dataset>;

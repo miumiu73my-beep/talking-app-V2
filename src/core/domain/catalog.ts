@@ -1,3 +1,4 @@
+import { castNotes, episodeDetails, roleplay, scenarioDisplay, scenarioListing, starting, storyDetails, worldDetails } from './scenario-settings.ts';
 import { id, instant, integer, boolean, object, string, text, oneOf, nullable, array } from './schema.ts';
 import type { Rule, Shape } from './schema.ts';
 import { appearance, appearanceOverrides, applyAppearance, applyProfile, legacyOverrides, legacyProfile, profile, profileOverrides } from './profile.ts';
@@ -9,26 +10,40 @@ const ordinaryCharacter = object(characterFields);
 const importedCharacter = object({ ...characterFields, importSource: string });
 export const character: Rule<Shape<typeof importedCharacter> | (Shape<typeof ordinaryCharacter> & { importSource?: never })> =
   (value): value is Shape<typeof character> => ordinaryCharacter(value) || importedCharacter(value);
-export const world = object({ ...metadata, name: text, description: string });
+const worldFields = { name: text, description: string };
+export const worldV2 = object({ ...metadata, ...worldFields });
+export const world = object({ ...metadata, ...worldFields, details: worldDetails });
 const variantFields = { ...metadata, characterId: id, worldId: id };
 export const legacyVariant = object({ ...variantFields, overrides: legacyOverrides });
 export const variant = object({ ...variantFields, overrides: profileOverrides, appearance: appearanceOverrides });
-export const scenario = object({
-  ...metadata, worldId: id, name: text, premise: string, goal: string, rules: string,
-});
+const scenarioFields = { name: text, premise: string, goal: string, rules: string };
+const fixedScenario = { story: storyDetails, roleplay, starting, display: scenarioDisplay, loreIds: array(id) };
+export const scenarioV2 = object({ ...metadata, worldId: id, ...scenarioFields });
+export const scenario = object({ ...metadata, worldId: id, ...scenarioFields, ...fixedScenario,
+  listing: scenarioListing, defaultEpisodeId: nullable(id), importSource: string });
 export const controlRoles = ['ai-main', 'ai-sub', 'user-only', 'forbidden'] as const;
 export const control = oneOf(...controlRoles);
 export type Control = Shape<typeof control>;
 const castFields = { characterId: id, variantId: nullable(id), control };
-export const scenarioCast = object({ ...metadata, ...castFields, scenarioId: id });
-export const episode = object({ ...metadata, scenarioId: id, name: text, opening: string });
-const snapshotFields = {
-  world: object({ id, name: text, description: string }),
-  scenario: object({ id, name: text, premise: string, goal: string, rules: string }),
-  episode: nullable(object({ id, name: text, opening: string })),
+const assignment = { ...metadata, ...castFields, scenarioId: id };
+export const scenarioCastV2 = object(assignment);
+export const scenarioCast = object({ ...assignment, order: integer, notes: castNotes });
+const episodeFields = { name: text, opening: string };
+export const episodeV2 = object({ ...metadata, scenarioId: id, ...episodeFields });
+export const episode = object({ ...metadata, scenarioId: id, ...episodeFields, order: integer, details: episodeDetails });
+const snapshotV2Fields = {
+  world: object({ id, ...worldFields }),
+  scenario: object({ id, ...scenarioFields }),
+  episode: nullable(object({ id, ...episodeFields })),
 };
-export const legacySnapshot = object({ ...snapshotFields, cast: array(object({ ...castFields, profile: legacyProfile })) });
-export const snapshot = object({ ...snapshotFields, cast: array(object({ ...castFields, profile, appearance })) });
+export const legacySnapshot = object({ ...snapshotV2Fields, cast: array(object({ ...castFields, profile: legacyProfile })) });
+export const snapshotV2 = object({ ...snapshotV2Fields, cast: array(object({ ...castFields, profile, appearance })) });
+export const snapshot = object({
+  world: object({ id, ...worldFields, details: worldDetails }),
+  scenario: object({ id, ...scenarioFields, ...fixedScenario, coverId: nullable(id) }),
+  episode: nullable(object({ id, ...episodeFields, details: episodeDetails })),
+  cast: array(object({ ...castFields, profile, appearance, notes: castNotes })),
+});
 export const loreBook = object({ ...metadata, worldId: id, name: text });
 export const loreEntry = object({ ...metadata, loreBookId: id, keywords: array(text), body: text });
 export const asset = object({

@@ -1,10 +1,12 @@
-import { legacyCharacter, legacyVariant } from './catalog.ts';
-import { legacyRoom } from './conversation.ts';
-import { legacyCollections, legacyDataset, SCHEMA_VERSION } from './dataset.ts';
-import type { Collection, Dataset } from './dataset.ts';
+import { legacyCharacter, legacyVariant, worldV2, scenarioV2, episodeV2, scenarioCastV2 } from './catalog.ts';
+import { legacyRoom, roomV2 } from './conversation.ts';
+import { legacyCollections, legacyDataset, collectionsV2, datasetV2, SCHEMA_VERSION } from './dataset.ts';
+import type { Collection } from './dataset.ts';
 import { blankAppearance, blankProfile, inheritAppearance, inheritProfile } from './profile.ts';
 
-export function upgradeRecord(key: Collection, record: unknown): unknown {
+import { defaultCast, defaultEpisode, defaultWorld, scenarioDefaults } from './scenario-settings.ts';
+
+function upgradeV1(key: Collection, record: unknown): unknown {
   if (!legacyCollections[key]([record])) throw new Error('Malformed schema 1 storage record');
   if (key === 'characters' && legacyCharacter(record)) {
     return { ...record, profile: { ...blankProfile(), ...record.profile },
@@ -21,10 +23,30 @@ export function upgradeRecord(key: Collection, record: unknown): unknown {
   return record;
 }
 
+export function upgradeRecord(version: 1 | 2, key: Collection, value: unknown): unknown {
+  const record = version === 1 ? upgradeV1(key, value) : value;
+  if (!collectionsV2[key]([record])) throw new Error('Malformed schema 2 storage record');
+  if (key === 'worlds' && worldV2(record)) return { ...record, details: defaultWorld() };
+  if (key === 'scenarios' && scenarioV2(record)) return { ...record, ...scenarioDefaults() };
+  if (key === 'casts' && scenarioCastV2(record)) return { ...record, order: 0, notes: defaultCast() };
+  if (key === 'episodes' && episodeV2(record)) return { ...record, order: 0, details: defaultEpisode() };
+  if (key === 'rooms' && roomV2(record)) {
+    const { story, roleplay, starting, display, loreIds } = scenarioDefaults();
+    const { world, scenario, episode, cast } = record.snapshot;
+    return { ...record, favorite: false, lastUsedAt: record.updatedAt, snapshot: {
+      world: { ...world, details: defaultWorld() },
+      scenario: { ...scenario, story, roleplay, starting, display, loreIds, coverId: null },
+      episode: episode && { ...episode, details: defaultEpisode() },
+      cast: cast.map(member => ({ ...member, notes: defaultCast() })),
+    } };
+  }
+  return record;
+}
+
 export function upgradeDataset(value: unknown): unknown {
-  if (!legacyDataset(value)) return value;
-  const upgrade = <K extends 'characters' | 'variants' | 'rooms'>(key: K) =>
-    value[key].map(record => upgradeRecord(key, record)) as Dataset[K];
-  return { ...value, schemaVersion: SCHEMA_VERSION,
-    characters: upgrade('characters'), variants: upgrade('variants'), rooms: upgrade('rooms') };
+  if (!legacyDataset(value) && !datasetV2(value)) return value;
+  return { schemaVersion: SCHEMA_VERSION, ...Object.fromEntries(
+    (Object.keys(collectionsV2) as Collection[]).map(key =>
+      [key, value[key].map(record => upgradeRecord(value.schemaVersion, key, record))]),
+  ) };
 }

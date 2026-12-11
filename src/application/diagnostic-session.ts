@@ -1,3 +1,4 @@
+import { defaultWorld, scenarioDefaults } from '../core/domain/scenario-settings.ts';
 import { createRoomSnapshot } from '../core/domain/snapshot.ts';
 import type { DiagnosticsLog } from '../diagnostics/log.ts';
 import type { Generate } from './generate.ts';
@@ -66,9 +67,9 @@ export class DiagnosticSession {
       const now = new Date().toISOString();
       const meta = { createdAt: now, updatedAt: now, deletedAt: null };
       this.saves.edit(data => {
-        data.worlds.push({ ...meta, id: worldId, name: '合成診断', description: '' });
-        data.scenarios.push({ ...meta, id: scenarioId, worldId, name: '合成診断', premise: '', goal: '', rules: '' });
-        data.rooms.push({ ...meta, id: roomId, name: '合成診断', activeBranchId: branchId,
+        data.worlds.push({ details: defaultWorld(), ...meta, id: worldId, name: '合成診断', description: '' });
+        data.scenarios.push({ ...scenarioDefaults(), ...meta, id: scenarioId, worldId, name: '合成診断', premise: '', goal: '', rules: '' });
+        data.rooms.push({ favorite: false, lastUsedAt: now, ...meta, id: roomId, name: '合成診断', activeBranchId: branchId,
           snapshot: createRoomSnapshot(data, scenarioId, null) });
         data.branches.push({ ...meta, id: branchId, roomId, name: '診断', fork: null });
       });

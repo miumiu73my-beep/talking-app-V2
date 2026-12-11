@@ -1,3 +1,4 @@
+import { defaultWorld } from '../src/core/domain/scenario-settings.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -48,7 +49,7 @@ for (const [name, setup] of [['memory', () => new MemoryStorage()], ['SQLite', t
     const second = new Saves(port);
     await Promise.all([first.open(), second.open()]);
     first.edit(data => Object.assign(data, story()));
-    second.edit(data => data.worlds.push({ ...meta('other'), name: '別', description: '' }));
+    second.edit(data => data.worlds.push({ details: defaultWorld(), ...meta('other'), name: '別', description: '' }));
     await first.flush();
     await assert.rejects(second.flush(), StorageConflict);
     assert.equal(second.state, 'failed');
