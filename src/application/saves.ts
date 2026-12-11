@@ -157,6 +157,11 @@ export class Saves {
     });
   }
 
+  imageOptions() {
+    return this.current.assets.filter(item => item.roomId === null && item.deletedAt === null)
+      .map(({ id, mime }) => ({ id, mime }));
+  }
+
   readAsset(id: string): Asset | undefined {
     const asset = this.current.assets.find(item => item.id === id && item.roomId === null && item.deletedAt === null);
     return asset ? { ...asset } : undefined;

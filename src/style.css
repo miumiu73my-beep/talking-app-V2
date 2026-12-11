@@ -99,3 +99,7 @@ section { border-color: var(--stroke); background: var(--surface); }
   .character-editor-actions .character-primary { flex: 1; }
 }
 @media (max-height: 430px) { .character-editor-actions { position: static; } }
+.scenario-card .character-visual { background: linear-gradient(135deg, var(--panel), var(--stroke)); }
+.scenario-avatars { display: flex; gap: 5px; margin: 5px 0; }
+.scenario-avatars .character-visual { width: 28px; height: 28px; border-radius: 50%; font-size: 1rem; }
+.scenario-form textarea { white-space: pre-wrap; }

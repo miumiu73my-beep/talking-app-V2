@@ -29,6 +29,8 @@ export class Scenarios {
   get state() { return this.saves.state; }
   get version() { return this.saves.dataVersion; }
   worlds() { return this.saves.worldOptions(); }
+  world(id: string) { return this.saves.worldRecord(id); }
+  images() { return this.saves.imageOptions(); }
   detail(id: string) { return this.saves.scenarioRecord(id); }
   relatedLore(worldId: string) { return this.saves.worldLinks(worldId).lore; }
   retry() { return this.saves.flush(); }

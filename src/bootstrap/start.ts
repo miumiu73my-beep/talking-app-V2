@@ -1,3 +1,5 @@
+import { Scenarios } from '../application/scenarios.ts';
+import { renderScenarios } from '../ui/scenario-catalog.ts';
 import { Worlds } from '../application/worlds.ts';
 import { renderWorlds } from '../ui/world-catalog.ts';
 import { CharacterTransfer } from '../application/character-transfer.ts';
@@ -28,12 +30,13 @@ export function start(root: HTMLElement): void {
   const session = new DiagnosticSession(saves, generation, log, hasLaylaBridge() ? services.exportText : undefined);
   renderStartup(root, view);
   const catalog = new Characters(saves);
+  const images = new CharacterImages(saves, services.images, resizeRaster);
   const characters = renderCharacterCatalog(catalog, session, new Variants(saves),
-    new CharacterImages(saves, services.images, resizeRaster), new CharacterTransfer(saves, catalog));
+    images, new CharacterTransfer(saves, catalog));
   const diagnostics = renderDiagnostics(session);
   diagnostics.id = 'diagnostics';
   const data = renderDataTransfer(new DataTransfer(saves), session);
   data.id = 'data';
-  root.append(characters, renderWorlds(new Worlds(saves), session).panel, diagnostics, data);
+  root.append(characters, renderScenarios(new Scenarios(saves), session, images).panel, renderWorlds(new Worlds(saves), session).panel, diagnostics, data);
   document.title = view.title;
 }
