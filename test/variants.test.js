@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Saves } from '../src/application/saves.ts';
+import { Variants } from '../src/application/variants.ts';
+import { MemoryStorage } from '../src/storage/memory-storage.ts';
+import { inheritProfile } from '../src/core/domain/profile.ts';
+import { createRoomSnapshot } from '../src/core/domain/snapshot.ts';
+import { now, story } from './domain-fixture.js';
+
+test('AU changes, inheritance and copies retain isolated profiles and old rooms', async () => {
+  const saves = new Saves(new MemoryStorage());
+  await saves.open();
+  saves.edit(data => Object.assign(data, story()));
+  await saves.flush();
+  let n = 0;
+  const service = new Variants(saves, () => 'au-' + ++n, () => now);
+  const original = service.list('hero')[0];
+  const overrides = { ...inheritProfile(), age: '不詳', voice: '' };
+  await service.update(original, overrides);
+  const updated = service.list('hero')[0];
+  assert.equal(service.preview('hero', updated.overrides).voice, '');
+  assert.equal(createRoomSnapshot(saves.snapshot(), 'story', null).cast[0].profile.age, '不詳');
+  assert.equal(saves.snapshot().rooms[0].snapshot.cast[0].profile.age, '');
+  const world = await service.createWorld('学園');
+  const copy = await service.duplicate(updated, world);
+  await service.update(updated, inheritProfile());
+  assert.equal(service.preview('hero', service.list('hero')[0].overrides).voice, '穏やか');
+  assert.equal(service.list('hero').find(value => value.id === copy).overrides.age, '不詳');
+  await service.delete(service.list('hero').find(value => value.id === copy));
+  assert.equal(service.list('hero').length, 1);
+  await assert.rejects(service.update(original, overrides), /最新/);
+  await assert.rejects(service.create('hero', 'absent', overrides), /利用できません/);
+  await assert.rejects(service.create('hero', world, { ...overrides, name: '' }), /空欄/);
+});

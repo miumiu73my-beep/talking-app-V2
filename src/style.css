@@ -67,3 +67,5 @@ section { border-color: var(--stroke); background: var(--surface); }
 .character-edit-group textarea { min-height: 4.5rem; resize: vertical; }
 .character-edit-group textarea[aria-label], .character-preview pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .character-editor-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; }
+.character-variant-field { border-block-start: 1px solid var(--stroke); margin-top: 8px; padding-top: 6px; }
+.character-edit-group pre { white-space: pre-wrap; overflow-wrap: anywhere; }

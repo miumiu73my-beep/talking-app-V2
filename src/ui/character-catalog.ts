@@ -2,9 +2,11 @@ import type { CharacterRow, Characters } from '../application/characters.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { renderCard } from './character-card.ts';
 import { action, element, label } from './character-dom.ts';
+import type { Variants } from '../application/variants.ts';
+import { renderVariants } from './variant-editor.ts';
 import { renderCharacterEditor } from './character-editor.ts';
 
-export function renderCharacterCatalog(service: Characters, session: DiagnosticSession): HTMLElement {
+export function renderCharacterCatalog(service: Characters, session: DiagnosticSession, variants: Variants): HTMLElement {
   const section = element('section', undefined, 'character-workspace');
   section.id = 'characters';
   const header = element('div', undefined, 'character-heading');
@@ -108,7 +110,7 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
         name: 'talking-novel-v2-character-draft.json', mime: 'application/json', content,
       })),
       retry: () => session.exclusive(() => service.retry()), close,
-    });
+    }, base ? [renderVariants(variants, session, base.id)] : []);
     currentEditor = form;
     editor.replaceChildren(form.element);
     editor.hidden = false;

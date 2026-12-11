@@ -1,3 +1,4 @@
+import { Variants } from '../application/variants.ts';
 import { Characters } from '../application/characters.ts';
 import { renderCharacterCatalog } from '../ui/character-catalog.ts';
 import { hasLaylaBridge } from '../adapters/layla-llm.ts';
@@ -21,7 +22,7 @@ export function start(root: HTMLElement): void {
   const generation = new Generate(services.llm, saves, { report });
   const session = new DiagnosticSession(saves, generation, log, hasLaylaBridge() ? services.exportText : undefined);
   renderStartup(root, view);
-  const characters = renderCharacterCatalog(new Characters(saves), session);
+  const characters = renderCharacterCatalog(new Characters(saves), session, new Variants(saves));
   const diagnostics = renderDiagnostics(session);
   diagnostics.id = 'diagnostics';
   const data = renderDataTransfer(new DataTransfer(saves), session);

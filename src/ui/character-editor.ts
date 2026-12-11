@@ -13,7 +13,9 @@ export type EditorActions = {
   close: () => void;
 };
 
-export function renderCharacterEditor(base: Character | undefined, events: EditorActions) {
+export type EditorSection = { title: string; element: HTMLElement; unsaved?: () => boolean };
+
+export function renderCharacterEditor(base: Character | undefined, events: EditorActions, extras: EditorSection[] = []) {
   const initial: CharacterInput = {
     profile: base?.profile ?? blankProfile(), tags: base?.tags ?? [], favorite: base?.favorite ?? false,
   };
@@ -51,6 +53,7 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
     favorite: favorite.checked,
   });
   const unload = (event: BeforeUnloadEvent) => {
+    if (!dirty && !extras.some(extra => extra.unsaved?.())) return;
     event.preventDefault();
     event.returnValue = '';
   };
@@ -63,8 +66,6 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
     const next = JSON.stringify(read()) !== JSON.stringify(initial);
     if (next !== dirty) {
       dirty = next;
-      if (dirty) window.addEventListener('beforeunload', unload);
-      else window.removeEventListener('beforeunload', unload);
       report.textContent = dirty ? '未保存の変更があります。' : '';
     }
     cancelAnimationFrame(previewFrame);
@@ -101,13 +102,12 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
     }
   };
   for (const field of [name, tags, favorite]) field.oninput = changed;
-  if (base) {
-    for (const [title, text] of [['AU設定', 'AU差分は次の工程で編集できます。'], ['画像・カラー', 'ファイル登録と吹き出し色は次の工程で編集できます。']]) {
-      const group = element('details', undefined, 'character-edit-group');
-      group.append(element('summary', title), element('p', text));
-      inputs.append(group);
-    }
+  for (const extra of extras) {
+    const group = element('details', undefined, 'character-edit-group');
+    group.append(element('summary', extra.title), extra.element);
+    inputs.append(group);
   }
+  window.addEventListener('beforeunload', unload);
   preview.append(element('summary', 'LLM送信用の人物設定'), count, output);
   preview.ontoggle = renderPreview;
   renderPreview();
@@ -118,7 +118,7 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
   }
   function requestClose(): boolean {
     if (busy) return false;
-    if (dirty && !window.confirm(pending
+    if ((dirty || extras.some(extra => extra.unsaved?.())) && !window.confirm(pending
       ? '保存できなかった変更はメモリに残ります。編集画面を閉じますか？'
       : '未保存の入力を破棄して編集画面を閉じますか？')) return false;
     dispose();
@@ -152,6 +152,10 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
 
   async function submit(isRetry: boolean) {
     if (busy || (!isRetry && pending)) return;
+    if (extras.some(extra => extra.unsaved?.())) {
+      report.textContent = 'AU・表示設定の編集を保存または取り消してから、プロフィールを保存してください。';
+      return;
+    }
     busy = true;
     inputs.disabled = true;
     name.disabled = true;

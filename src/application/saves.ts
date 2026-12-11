@@ -71,6 +71,14 @@ export class Saves {
     }));
   }
 
+  variantsFor(characterId: string): Dataset['variants'] {
+    return structuredClone(this.current.variants.filter(variant => variant.characterId === characterId));
+  }
+
+  worldOptions() {
+    return this.current.worlds.filter(world => world.deletedAt === null).map(({ id, name }) => ({ id, name }));
+  }
+
   async open(): Promise<void> {
     if (this.status !== 'unloaded' || this.active) throw new Error('Storage already opened or opening');
     this.active = this.port.load().then(saved => {
