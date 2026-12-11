@@ -37,6 +37,12 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
   deleted.type = 'checkbox';
   const list = element('div', undefined, 'character-grid');
   const thumbnails = thumbnailView(id => session.background(() => images.display(id)));
+  const cards = new Map<string, { key: string; node: HTMLElement; visual: HTMLElement | undefined }>();
+  let tagOptions = '';
+  let running = false;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let opener: HTMLElement | null = null;
+  const empty = element('p', undefined, 'character-empty');
   const toggle = action('リスト表示', () => {
     const isList = list.classList.toggle('character-list');
     toggle.textContent = isList ? 'カード表示' : 'リスト表示';
@@ -59,31 +65,62 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
   function redraw() {
     const state = service.state;
     const available = state !== 'unloaded';
-    storage.textContent = available ? ({
+    storage.textContent = running ? '処理中…' : available ? ({
       saved: '保存済み', saving: '保存中', dirty: '未保存の変更があります', failed: '保存失敗。変更はこの画面に保持されています。',
     })[state] : '保存先に接続できません。LaylaでSQLiteを読み込むと編集できます。';
-    create.disabled = !available || state === 'saving';
+    create.disabled = !available || state === 'saving' || running;
+    create.title = !available ? 'Laylaの保存先への接続が必要です。' : running ? '別の処理を実行中です。' : '';
     filters.hidden = !available;
     retry.hidden = state !== 'failed';
     const availableTags = [...new Set(service.list({ deleted: deleted.checked }).flatMap(row => row.tags))].sort();
-    const selected = tags.value;
-    tags.replaceChildren(new Option('すべて', ''), ...availableTags.map(tag => new Option(tag, tag)));
-    tags.value = availableTags.includes(selected) ? selected : '';
+    const key = JSON.stringify(availableTags);
+    if (key !== tagOptions) {
+      const selected = tags.value;
+      tags.replaceChildren(new Option('すべて', ''), ...availableTags.map(tag => new Option(tag, tag)));
+      tags.value = availableTags.includes(selected) ? selected : '';
+      tagOptions = key;
+    }
     const rows = service.list({ query: search.value, tag: tags.value, sort: sort.value === 'recent' ? 'recent' : 'name',
       favorites: favorites.checked, deleted: deleted.checked });
-    const none = deleted.checked ? '削除済みのキャラクターはありません。' :
+    const visible = new Set(rows.map(row => row.id));
+    for (const [id, card] of cards) {
+      if (visible.has(id)) continue;
+      if (card.visual) thumbnails.forget(card.visual);
+      card.node.remove();
+      cards.delete(id);
+    }
+    empty.textContent = deleted.checked ? '削除済みのキャラクターはありません。' :
       search.value || tags.value || favorites.checked ? '条件に合うキャラクターがありません。' : '「新規作成」から最初のキャラクターを登録できます。';
-    thumbnails.reset();
-    list.replaceChildren(...(rows.length ? rows.map(row =>
-      renderCard(row, kind => handle(row, kind), () => void run(() => service.favorite(row.id, row.updatedAt, !row.favorite)), thumbnails.watch))
-      : available ? [element('p', none, 'character-empty')] : []));
+    if (rows.length || !available) empty.remove();
+    else if (!empty.isConnected) list.append(empty);
+    rows.forEach((row, index) => {
+      const stamp = JSON.stringify(row);
+      let card = cards.get(row.id);
+      if (card?.key !== stamp) {
+        if (card?.visual) thumbnails.forget(card.visual);
+        card?.node.remove();
+        let visual: HTMLElement | undefined;
+        const node = renderCard(row, kind => handle(row, kind),
+          () => void run(() => service.favorite(row.id, row.updatedAt, !row.favorite)), (target, id) => {
+            visual = target;
+            thumbnails.watch(target, id);
+          });
+        card = { key: stamp, node, visual };
+        cards.set(row.id, card);
+      }
+      const before = list.children.item(index);
+      if (before !== card.node) list.insertBefore(card.node, before);
+    });
   }
 
   async function run(work: () => Promise<unknown>): Promise<void> {
+    if (running) return;
+    running = true;
     report.textContent = '';
+    redraw();
     try { await session.exclusive(async () => { await work(); }); }
     catch (error) { report.textContent = error instanceof Error ? error.message : '操作に失敗しました。'; }
-    finally { redraw(); }
+    finally { running = false; redraw(); }
   }
 
   function handle(row: CharacterRow, kind: 'edit' | 'duplicate' | 'delete' | 'restore'): void {
@@ -98,10 +135,14 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
     editor.hidden = true;
     layout.classList.remove('editing-character');
     redraw();
+    if (opener?.isConnected) opener.focus({ preventScroll: true });
+    else create.focus({ preventScroll: true });
+    opener = null;
   }
 
   function edit(id?: string) {
     if (currentEditor && !currentEditor.requestClose()) return;
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const base = id ? service.detail(id) : undefined;
     if (id && !base) return;
     let baseline = base;
@@ -128,10 +169,11 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
     editor.replaceChildren(form.element);
     editor.hidden = false;
     layout.classList.add('editing-character');
-    form.element.querySelector('input')?.focus();
+    form.element.querySelector('input')?.focus({ preventScroll: true });
+    if (matchMedia('(max-width: 759px)').matches) editor.scrollIntoView({ block: 'start' });
   }
 
-  search.oninput = redraw;
+  search.oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(redraw, 100); };
   for (const filter of [tags, sort, favorites, deleted]) filter.onchange = redraw;
   session.onChange(redraw);
   redraw();

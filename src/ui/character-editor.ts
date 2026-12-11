@@ -45,11 +45,13 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
   let dirty = false;
   let busy = false;
   let pending = false;
-  let previewFrame = 0;
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  const dirtyFields = new Set<string>();
+  const initialTagText = tags.value;
 
   const read = (): CharacterInput => ({
     profile: { ...profile, name: name.value },
-    tags: tags.value.split(/[、,\n]/).map(tag => tag.trim()).filter(Boolean),
+    tags: tags.value === initialTagText ? [...initial.tags] : tags.value.split(/[、,\n]/).map(tag => tag.trim()).filter(Boolean),
     favorite: favorite.checked,
   });
   const unload = (event: BeforeUnloadEvent) => {
@@ -62,19 +64,21 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
     count.textContent = summary.characters + '文字・推定 ' + summary.estimatedTokens + 'トークン（UTF-8バイト数÷4）';
     if (preview.open) output.textContent = summary.text;
   };
-  const changed = () => {
-    const next = JSON.stringify(read()) !== JSON.stringify(initial);
+  const changed = (key: string, different: boolean) => {
+    if (different) dirtyFields.add(key);
+    else dirtyFields.delete(key);
+    const next = dirtyFields.size > 0;
     if (next !== dirty) {
       dirty = next;
       report.textContent = dirty ? '未保存の変更があります。' : '';
     }
-    cancelAnimationFrame(previewFrame);
-    previewFrame = requestAnimationFrame(renderPreview);
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(renderPreview, 120);
   };
   const assign = (key: keyof Profile, textarea: HTMLTextAreaElement, metric: HTMLElement) => {
     profile[key] = textarea.value;
     metric.textContent = charCount(textarea.value) + '文字';
-    changed();
+    changed(key, textarea.value !== initial.profile[key]);
   };
 
   const sections: { title: string; node: HTMLDetailsElement }[] = [];
@@ -101,7 +105,14 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
       node.hidden = mode.value === 'free' && title !== '基本情報' && title !== '自由記述';
     }
   };
-  for (const field of [name, tags, favorite]) field.oninput = changed;
+  const nameLength = element('small', charCount(name.value) + '文字', 'character-muted');
+  name.parentElement?.append(nameLength);
+  name.oninput = () => {
+    nameLength.textContent = charCount(name.value) + '文字';
+    changed('name', name.value !== initial.profile.name);
+  };
+  tags.oninput = () => changed('tags', tags.value !== initialTagText);
+  favorite.oninput = () => changed('favorite', favorite.checked !== initial.favorite);
   for (const extra of extras) {
     const group = element('details', undefined, 'character-edit-group');
     group.append(element('summary', extra.title), extra.element);
@@ -112,10 +123,19 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
   preview.ontoggle = renderPreview;
   renderPreview();
 
+  const viewport = window.visualViewport;
+  const adjustToolbar = () => {
+    const inset = viewport?.scale === 1 ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+    editor.style.setProperty('--character-keyboard', inset + 'px');
+  };
+  viewport?.addEventListener('resize', adjustToolbar);
+  viewport?.addEventListener('scroll', adjustToolbar);
   function dispose() {
     window.removeEventListener('beforeunload', unload);
     for (const extra of extras) extra.dispose?.();
-    cancelAnimationFrame(previewFrame);
+    clearTimeout(previewTimer);
+    viewport?.removeEventListener('resize', adjustToolbar);
+    viewport?.removeEventListener('scroll', adjustToolbar);
   }
   function requestClose(): boolean {
     if (busy) return false;
@@ -169,7 +189,8 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
     } catch (error) {
       pending = events.hasPending();
       retry.hidden = !pending;
-      report.textContent = error instanceof Error ? error.message : '保存できませんでした。';
+      const message = error instanceof Error ? error.message : '保存できませんでした。';
+      report.textContent = pending ? '保存失敗。画面の入力を保持しています。 ' + message : message;
     } finally {
       busy = false;
       inputs.disabled = name.disabled = save.disabled = pending;

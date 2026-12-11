@@ -85,3 +85,17 @@ section { border-color: var(--stroke); background: var(--surface); }
 .character-transfer { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--stroke); }
 .character-transfer fieldset { border: none; padding: 0; }
 .character-transfer .character-field { margin-bottom: 8px; }
+.app-header h1 { margin: 0; }
+.character-workspace button, .character-workspace select, .character-menu summary { min-height: 44px; }
+.character-workspace :focus-visible, .app-header :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.character-editor :is(input, textarea, select) { scroll-margin-block-end: 8rem; font-size: 16px; }
+.character-editor-actions { position: sticky; bottom: var(--character-keyboard, 0px); z-index: 2; padding: 7px 0 max(7px, env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--stroke); }
+.character-editor .character-edit-group { content-visibility: auto; contain-intrinsic-size: auto 48px; }
+.character-layout > aside { min-width: 0; scroll-margin-block-start: 10px; }
+.character-intro { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+@media (max-width: 759px) {
+  .character-workspace:has(.editing-character) .character-transfer { display: none; }
+  .character-filters .character-field:has([type=search]) { flex: 1 1 100%; }
+  .character-editor-actions .character-primary { flex: 1; }
+}
+@media (max-height: 430px) { .character-editor-actions { position: static; } }
