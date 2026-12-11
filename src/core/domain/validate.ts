@@ -41,7 +41,16 @@ function validateCatalog(data: Dataset, check: Check): void {
   const episodes = index(data.episodes);
   const books = index(data.loreBooks);
   const rooms = index(data.rooms);
+  const images = new Set(data.assets.filter(asset => asset.roomId === null).map(asset => asset.id));
+  const validateImages = (appearance: { iconId: string | null; imageIds: string[] | null }) => {
+    const references = [...(appearance.imageIds ?? []), ...(appearance.iconId ? [appearance.iconId] : [])];
+    check(references.every(id => images.has(id)), 'Invalid character image reference');
+    const gallery = appearance.imageIds ?? [];
+    check(new Set(gallery).size === gallery.length, 'Duplicate gallery image');
+  };
+  for (const character of data.characters) validateImages(character.appearance);
   for (const variant of data.variants) {
+    validateImages(variant.appearance);
     check(worlds.has(variant.worldId) && characters.has(variant.characterId), 'Invalid variant reference');
   }
   for (const scenario of data.scenarios) check(worlds.has(scenario.worldId), 'Unknown scenario world');
@@ -65,6 +74,7 @@ function validateCatalog(data: Dataset, check: Check): void {
     check(episode === null || episodes.get(episode.id)?.scenarioId === scenario.id, 'Room episode belongs to a different scenario');
     check(new Set(cast.map(member => member.characterId)).size === cast.length, 'Duplicate character in room');
     for (const member of cast) {
+      validateImages(member.appearance);
       const variant = member.variantId === null ? undefined : variants.get(member.variantId);
       check(characters.has(member.characterId), 'Unknown character in room');
       check(member.variantId === null || (variant?.worldId === world.id && variant.characterId === member.characterId),

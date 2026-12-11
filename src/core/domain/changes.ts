@@ -1,5 +1,6 @@
-import { collections } from './dataset.ts';
+import { collections, SCHEMA_VERSION } from './dataset.ts';
 import { id, isRecord, index } from './schema.ts';
+import { upgradeRecord } from './upgrade.ts';
 import { decodeDataset } from './validate.ts';
 import type { Collection, Dataset } from './dataset.ts';
 
@@ -22,6 +23,10 @@ export function changesBetween(before: Dataset, after: Dataset): Change[] {
   return changes;
 }
 
+export function encodeJournal(changes: readonly Change[]): string {
+  return encode({ schemaVersion: SCHEMA_VERSION, changes });
+}
+
 export class JournalReplay {
   private readonly tables: Map<Collection, Map<string, unknown>>;
   private readonly schemaVersion: Dataset['schemaVersion'];
@@ -32,9 +37,11 @@ export class JournalReplay {
   }
 
   apply(batch: unknown): void {
-    if (!Array.isArray(batch)) throw new Error('Malformed storage batch');
+    const legacy = Array.isArray(batch);
+    const changes = legacy ? batch : isRecord(batch) && batch.schemaVersion === SCHEMA_VERSION ? batch.changes : undefined;
+    if (!Array.isArray(changes)) throw new Error('Malformed or unsupported storage batch');
     const seen = new Set<string>();
-    for (const change of batch as unknown[]) {
+    for (const change of changes as unknown[]) {
       if (!isRecord(change) || typeof change.collection !== 'string' || !id(change.id)) {
         throw new Error('Malformed storage change');
       }
@@ -46,9 +53,10 @@ export class JournalReplay {
         if (!table.delete(change.id)) throw new Error('Storage change references missing record');
       } else {
         if (!isRecord(change.record) || change.record.id !== change.id) throw new Error('Storage record ID mismatch');
-        const rule = collections[change.collection as Collection];
-        if (!rule([change.record])) throw new Error('Malformed storage record');
-        table.set(change.id, change.record);
+        const collection = change.collection as Collection;
+        const record = legacy ? upgradeRecord(collection, change.record) : change.record;
+        if (!collections[collection]([record])) throw new Error('Malformed storage record');
+        table.set(change.id, record);
       }
     }
   }

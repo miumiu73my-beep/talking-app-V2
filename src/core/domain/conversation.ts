@@ -1,8 +1,10 @@
-import { metadata, snapshot } from './catalog.ts';
+import { metadata, snapshot, legacySnapshot } from './catalog.ts';
 import { array, boolean, id, integer, nullable, object, oneOf, string, text } from './schema.ts';
 import type { Shape } from './schema.ts';
 
-export const chatRoom = object({ ...metadata, name: text, snapshot, activeBranchId: id });
+const roomFields = { ...metadata, name: text, activeBranchId: id };
+export const legacyRoom = object({ ...roomFields, snapshot: legacySnapshot });
+export const chatRoom = object({ ...roomFields, snapshot });
 export const branch = object({
   ...metadata, roomId: id, name: text,
   fork: nullable(object({ branchId: id, messageId: id })),

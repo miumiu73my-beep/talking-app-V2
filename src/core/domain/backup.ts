@@ -1,4 +1,6 @@
 import type { Dataset } from './dataset.ts';
+import { omitImages } from './profile.ts';
+import { upgradeDataset } from './upgrade.ts';
 import { decodeDataset } from './validate.ts';
 import { encode } from './changes.ts';
 import { instant, integer, object, oneOf, string, text } from './schema.ts';
@@ -29,7 +31,14 @@ export async function exportBackup(
 ): Promise<string> {
   const copy = structuredClone(dataset);
   const omittedAssets = images ? 0 : copy.assets.length;
-  if (!images) copy.assets = [];
+  if (!images) {
+    copy.assets = [];
+    for (const character of copy.characters) character.appearance = omitImages(character.appearance);
+    for (const variant of copy.variants) variant.appearance = omitImages(variant.appearance);
+    for (const room of copy.rooms) {
+      for (const member of room.snapshot.cast) member.appearance = omitImages(member.appearance);
+    }
+  }
   copy.checkpoints = [];
   const payload = encode({
     mode: images ? 'full' : 'text', createdAt, dataset: copy, omittedAssets,
@@ -46,7 +55,7 @@ export async function decodeBackup(json: string): Promise<Backup> {
   if (!envelope(file) || await sha256(file.payload) !== file.checksum) throw new Error('Invalid backup format or checksum');
   const payload: unknown = JSON.parse(file.payload);
   if (!body(payload)) throw new Error('Invalid backup payload');
-  const dataset = decodeDataset(payload.dataset);
+  const dataset = decodeDataset(upgradeDataset(payload.dataset));
   const images = payload.images;
   if (dataset.checkpoints.length > 0 || !Array.isArray(images)) throw new Error('Invalid portable backup');
   if (payload.mode === 'text' && (dataset.assets.length > 0 || images.length > 0)) throw new Error('Unexpected image in text backup');

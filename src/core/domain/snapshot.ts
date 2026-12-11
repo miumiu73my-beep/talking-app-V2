@@ -1,4 +1,4 @@
-import { resolveProfile } from './catalog.ts';
+import { resolveAppearance, resolveProfile } from './catalog.ts';
 import type { RoomSnapshot } from './catalog.ts';
 import type { Dataset } from './dataset.ts';
 
@@ -13,7 +13,7 @@ export function createRoomSnapshot(data: Dataset, scenarioId: string, episodeId:
       const variant = member.variantId === null ? null : active(data.variants, member.variantId);
       if (variant && variant.worldId !== world.id) throw new Error('Variant belongs to a different AU');
       return { characterId: base.id, variantId: member.variantId, control: member.control,
-        profile: resolveProfile(base, variant) };
+        profile: resolveProfile(base, variant), appearance: resolveAppearance(base, variant) };
     });
   return {
     world: { id: world.id, name: world.name, description: world.description },

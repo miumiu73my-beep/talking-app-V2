@@ -1,7 +1,7 @@
 import type { LaylaSDK } from '@layla-network/sdk';
 import { StorageConflict } from '../application/ports/storage.ts';
 import type { SaveBatch, SavedDataset, StoragePort } from '../application/ports/storage.ts';
-import { encode, JournalReplay } from '../core/domain/changes.ts';
+import { encodeJournal, JournalReplay } from '../core/domain/changes.ts';
 import { emptyDataset } from '../core/domain/dataset.ts';
 import { integer, object, text } from '../core/domain/schema.ts';
 
@@ -76,7 +76,7 @@ export class SQLiteStorage implements StoragePort {
   async commit(batch: SaveBatch): Promise<number> {
     await this.initialize();
     const revision = batch.expectedRevision + 1;
-    const payload = encode(batch.changes);
+    const payload = encodeJournal(batch.changes);
     await this.sql(`INSERT OR IGNORE INTO tnv2_journal (revision, operation_id, payload)
       SELECT ?, ?, ? WHERE (SELECT COALESCE(MAX(revision), 0) FROM tnv2_journal) = ?`,
     [revision, batch.operationId, payload, batch.expectedRevision]);

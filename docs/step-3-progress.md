@@ -1,0 +1,11 @@
+# STEP 3 開発進捗
+
+リモート `codex/step-2-foundation` の `81d2a176e12064c504a7667b32717635fb896073` を基点に `codex/step-3-characters` を作成。mainの最新先端は `34fcc085b2a95bdaebe1eb8418a858ed4804a95c`。初回のオフラインnpm ci、既存49テストと共通検査はNode.js 22.16.0で成功。
+
+共通検査は architecture、test、typecheck、build、verify、review。
+
+| STEP | 実装と検証 | コミット |
+|---|---|---|
+| [3-1](step-3-1.md) | モデル・スキーマ移行、共通検査 | この行を追加したコミット |
+
+次はSTEP 3-2のCRUD。未着手はSTEP 3-2〜3-10。実機での版1ジャーナル読込は未検証。

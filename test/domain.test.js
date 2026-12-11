@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { blankProfile } from '../src/core/domain/profile.ts';
 import { createRoomSnapshot } from '../src/core/domain/snapshot.ts';
 import { decodeDataset, InvalidDataset } from '../src/core/domain/validate.ts';
 import { story, meta } from './domain-fixture.js';
@@ -12,7 +13,7 @@ test('validated round trip preserves Japanese, emoji, display and sent content',
 test('AU fields override individually and room snapshots survive catalog edits', () => {
   const data = story();
   data.characters[0].profile.name = '新しい名前';
-  assert.deepEqual(data.rooms[0].snapshot.cast[0].profile, { name: '花', description: '別世界', voice: '' });
+  assert.deepEqual(data.rooms[0].snapshot.cast[0].profile, { ...blankProfile('花'), description: '別世界', voice: '' });
   assert.equal(createRoomSnapshot(data, 'story', null).cast[0].profile.name, '新しい名前');
   assert.equal(decodeDataset(data), data);
 });

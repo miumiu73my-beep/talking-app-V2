@@ -1,6 +1,6 @@
 import { StorageConflict } from '../application/ports/storage.ts';
 import type { SaveBatch, SavedDataset, StoragePort } from '../application/ports/storage.ts';
-import { encode, JournalReplay } from '../core/domain/changes.ts';
+import { encodeJournal, JournalReplay } from '../core/domain/changes.ts';
 import { emptyDataset } from '../core/domain/dataset.ts';
 
 export class MemoryStorage implements StoragePort {
@@ -16,7 +16,7 @@ export class MemoryStorage implements StoragePort {
   }
 
   async commit(batch: SaveBatch): Promise<number> {
-    const payload = encode(batch.changes);
+    const payload = encodeJournal(batch.changes);
     const previous = this.journal.findIndex(row => row.operationId === batch.operationId);
     if (previous >= 0 && this.journal[previous]?.payload === payload && previous === batch.expectedRevision) {
       return previous + 1;
