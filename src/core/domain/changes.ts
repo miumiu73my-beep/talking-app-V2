@@ -22,17 +22,23 @@ export function changesBetween(before: Dataset, after: Dataset): Change[] {
   return changes;
 }
 
-export function replayChanges(base: Dataset, batches: readonly unknown[]): Dataset {
-  const tables = new Map(collectionNames.map(key => [key, new Map<string, unknown>(index<Entity>(base[key]))]));
-  for (const batch of batches) {
+export class JournalReplay {
+  private readonly tables: Map<Collection, Map<string, unknown>>;
+  private readonly schemaVersion: Dataset['schemaVersion'];
+
+  constructor(base: Dataset) {
+    this.schemaVersion = base.schemaVersion;
+    this.tables = new Map(collectionNames.map(key => [key, new Map(index<Entity>(base[key]))]));
+  }
+
+  apply(batch: unknown): void {
     if (!Array.isArray(batch)) throw new Error('Malformed storage batch');
     const seen = new Set<string>();
-    for (const entry of batch) {
-      const change: unknown = entry;
+    for (const change of batch as unknown[]) {
       if (!isRecord(change) || typeof change.collection !== 'string' || !id(change.id)) {
         throw new Error('Malformed storage change');
       }
-      const table = tables.get(change.collection as Collection);
+      const table = this.tables.get(change.collection as Collection);
       const key = change.collection + ':' + change.id;
       if (!table || seen.has(key)) throw new Error('Invalid or repeated storage change');
       seen.add(key);
@@ -40,12 +46,17 @@ export function replayChanges(base: Dataset, batches: readonly unknown[]): Datas
         if (!table.delete(change.id)) throw new Error('Storage change references missing record');
       } else {
         if (!isRecord(change.record) || change.record.id !== change.id) throw new Error('Storage record ID mismatch');
+        const rule = collections[change.collection as Collection];
+        if (!rule([change.record])) throw new Error('Malformed storage record');
         table.set(change.id, change.record);
       }
     }
   }
-  return decodeDataset({
-    schemaVersion: base.schemaVersion,
-    ...Object.fromEntries([...tables].map(([key, table]) => [key, [...table.values()]])),
-  });
+
+  read(): Dataset {
+    return decodeDataset({
+      schemaVersion: this.schemaVersion,
+      ...Object.fromEntries([...this.tables].map(([key, table]) => [key, [...table.values()]])),
+    });
+  }
 }

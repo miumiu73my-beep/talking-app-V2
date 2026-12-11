@@ -1,6 +1,6 @@
 import { StorageConflict } from '../application/ports/storage.ts';
 import type { SaveBatch, SavedDataset, StoragePort } from '../application/ports/storage.ts';
-import { encode, replayChanges } from '../core/domain/changes.ts';
+import { encode, JournalReplay } from '../core/domain/changes.ts';
 import { emptyDataset } from '../core/domain/dataset.ts';
 
 export class MemoryStorage implements StoragePort {
@@ -10,8 +10,9 @@ export class MemoryStorage implements StoragePort {
     if (!Number.isSafeInteger(revision) || revision < 0 || revision > this.journal.length) {
       throw new Error('Revision unavailable');
     }
-    return { revision, data: replayChanges(emptyDataset(),
-      this.journal.slice(0, revision).map(row => JSON.parse(row.payload) as unknown)) };
+    const replay = new JournalReplay(emptyDataset());
+    for (const row of this.journal.slice(0, revision)) replay.apply(JSON.parse(row.payload) as unknown);
+    return { revision, data: replay.read() };
   }
 
   async commit(batch: SaveBatch): Promise<number> {

@@ -36,11 +36,20 @@ jobs:
         run: npm run build
       - name: Verify Layla package
         run: npm run verify
+      - name: Create and verify Layla ZIP
+        run: npm run package:layla
       - name: Upload importable files
         uses: actions/upload-artifact@v4
         with:
           name: talking-novel-v2
           path: dist/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload verified Layla ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: talking-novel-v2-layla-zip
+          path: review/talking-novel-v2-layla.zip
           if-no-files-found: error
           retention-days: 14
       - name: Generate review TXT

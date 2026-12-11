@@ -14,6 +14,8 @@ const prompts = {
 };
 
 export class DiagnosticSession {
+  private busy = false;
+  private readonly refreshers: (() => void)[] = [];
   private readonly saves: Saves;
   private readonly generator: Generate;
   private readonly log: DiagnosticsLog;
@@ -26,6 +28,18 @@ export class DiagnosticSession {
     this.fileExporter = fileExporter;
   }
 
+  async exclusive(action: () => Promise<void>): Promise<void> {
+    if (this.busy) throw new Error('別の操作を実行中です');
+    this.busy = true;
+    try { await action(); }
+    finally {
+      this.busy = false;
+      for (const refresh of this.refreshers) refresh();
+    }
+  }
+
+  onChange(refresh: () => void): void { this.refreshers.push(refresh); }
+
   async open(): Promise<void> {
     if (this.generator.connection === 'layla-bridge') await this.saves.open();
   }
@@ -34,14 +48,14 @@ export class DiagnosticSession {
     const connection = this.generator.connection;
     return {
       connection, storage: this.saves.state, hostExport: this.fileExporter !== undefined,
-      blocked: this.saves.snapshot().generations.some(candidate => candidate.nativeEnd === 'unknown'),
+      blocked: this.saves.nativeEndUnknown,
       ...this.log.snapshot(),
     };
   }
 
   async run(kind: keyof typeof prompts, localConfirmed: boolean) {
     if (!localConfirmed || this.generator.connection !== 'layla-bridge') throw new Error('ローカル推論の確認が必要です');
-    if (!this.saves.snapshot().rooms.some(room => room.id === roomId)) {
+    if (!this.saves.roomOptions().some(room => room.id === roomId)) {
       const now = new Date().toISOString();
       const meta = { createdAt: now, updatedAt: now, deletedAt: null };
       this.saves.edit(data => {
@@ -64,6 +78,7 @@ export class DiagnosticSession {
 
   stop(): void { this.generator.stop(); }
   async hostRestarted(): Promise<void> { await this.generator.hostRestarted(); }
+  retrySave(): Promise<void> { return this.saves.flush(); }
   clear(): void { this.log.clear(); }
   file(format: 'txt' | 'json'): TextFile {
     return {

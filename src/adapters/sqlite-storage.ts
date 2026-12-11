@@ -1,7 +1,7 @@
 import type { LaylaSDK } from '@layla-network/sdk';
 import { StorageConflict } from '../application/ports/storage.ts';
 import type { SaveBatch, SavedDataset, StoragePort } from '../application/ports/storage.ts';
-import { encode, replayChanges } from '../core/domain/changes.ts';
+import { encode, JournalReplay } from '../core/domain/changes.ts';
 import { emptyDataset } from '../core/domain/dataset.ts';
 import { integer, object, text } from '../core/domain/schema.ts';
 
@@ -11,7 +11,7 @@ const journalRow = object({ revision: integer, payload: text });
 const PAGE_SIZE = 64;
 
 export function laylaSql(db: LaylaSDK['db']): SqlExecutor {
-  return async (query, params) => {
+  return async (query, params = []) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15_000);
     try {
@@ -55,20 +55,22 @@ export class SQLiteStorage implements StoragePort {
     if (!revisionRow(head)) throw new Error('Missing storage head');
     const revision = requested ?? head.revision;
     if (!integer(revision) || revision > head.revision) throw new Error('Revision unavailable');
-    const batches: unknown[] = [];
-    while (batches.length < revision) {
+    const replay = new JournalReplay(emptyDataset());
+    let cursor = 0;
+    while (cursor < revision) {
       const rows = await this.sql(
         'SELECT revision, payload FROM tnv2_journal WHERE revision > ? AND revision <= ? ORDER BY revision LIMIT ?',
-        [batches.length, revision, PAGE_SIZE]);
+        [cursor, revision, PAGE_SIZE]);
       if (rows.length === 0) throw new Error('Incomplete storage journal');
       for (const row of rows) {
-        if (!journalRow(row) || row.revision !== batches.length + 1 || row.revision > revision) {
+        if (!journalRow(row) || row.revision !== cursor + 1 || row.revision > revision) {
           throw new Error('Invalid storage revision sequence');
         }
-        batches.push(JSON.parse(row.payload) as unknown);
+        replay.apply(JSON.parse(row.payload) as unknown);
+        cursor = row.revision;
       }
     }
-    return { revision, data: replayChanges(emptyDataset(), batches) };
+    return { revision, data: replay.read() };
   }
 
   async commit(batch: SaveBatch): Promise<number> {

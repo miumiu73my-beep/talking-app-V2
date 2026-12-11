@@ -9,7 +9,7 @@ const body = object({
   mode: oneOf('text', 'full'), createdAt: instant, dataset: objectUnknown,
   omittedAssets: integer, images: objectUnknown,
 });
-const MAX_JSON_LENGTH = 64 * 1024 * 1024;
+const MAX_JSON_BYTES = 64 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 
 function objectUnknown(value: unknown): value is unknown { return value !== undefined; }
@@ -41,7 +41,7 @@ export async function exportBackup(
 }
 
 export async function decodeBackup(json: string): Promise<Backup> {
-  if (json.length > MAX_JSON_LENGTH) throw new Error('Backup exceeds supported size');
+  if (json.length > MAX_JSON_BYTES || new TextEncoder().encode(json).length > MAX_JSON_BYTES) throw new Error('Backup exceeds supported size');
   const file: unknown = JSON.parse(json);
   if (!envelope(file) || await sha256(file.payload) !== file.checksum) throw new Error('Invalid backup format or checksum');
   const payload: unknown = JSON.parse(file.payload);

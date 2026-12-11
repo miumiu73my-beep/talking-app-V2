@@ -29,6 +29,28 @@ export class Saves {
   get revision(): number { return this.durable.revision; }
   snapshot(): Dataset { return structuredClone(this.current); }
 
+  get nativeEndUnknown(): boolean {
+    return this.current.generations.some(generation => generation.nativeEnd === 'unknown');
+  }
+
+  priorRequest(roomId: string, branchId: string): Dataset['generations'][number]['request'] | undefined {
+    for (let i = this.current.generations.length - 1; i >= 0; i--) {
+      const candidate = this.current.generations[i];
+      if (candidate?.roomId === roomId && candidate.branchId === branchId && candidate.state === 'completed' &&
+          candidate.nativeEnd === 'confirmed') return structuredClone(candidate.request);
+    }
+    return undefined;
+  }
+
+  roomOptions() {
+    return this.current.rooms.filter(room => room.deletedAt === null).map(({ id, name }) => ({ id, name }));
+  }
+
+  checkpointOptions() {
+    return this.current.checkpoints.filter(point => point.deletedAt === null)
+      .map(({ id, label, revision }) => ({ id, label, revision }));
+  }
+
   async open(): Promise<void> {
     if (this.status !== 'unloaded' || this.active) throw new Error('Storage already opened or opening');
     this.active = this.port.load().then(saved => {
@@ -63,7 +85,8 @@ export class Saves {
 
   async restore(replacement: Dataset, expectedRevision: number, checkpointId: string, time: string): Promise<void> {
     const validated = decodeDataset(structuredClone(replacement));
-    if (this.replacing || this.generating || this.needsReopen || this.revision !== expectedRevision) throw new Error('Restore preview is stale');
+    if (this.status === 'unloaded' || this.replacing || this.generating || this.needsReopen || this.revision !== expectedRevision) throw new Error('Restore preview is stale');
+    if (this.nativeEndUnknown) throw new Error('Confirm host restart before restoring data');
     this.replacing = true;
     try {
       await this.flushPending();

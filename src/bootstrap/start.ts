@@ -1,5 +1,7 @@
 import { hasLaylaBridge } from '../adapters/layla-llm.ts';
 import { openLaylaSession } from '../adapters/layla-services.ts';
+import { DataTransfer } from '../application/data-transfer.ts';
+import { renderDataTransfer } from '../ui/data-transfer-view.ts';
 import { getStartupView } from '../application/startup.ts';
 import { Generate } from '../application/generate.ts';
 import { DiagnosticSession } from '../application/diagnostic-session.ts';
@@ -17,6 +19,6 @@ export function start(root: HTMLElement): void {
   const generation = new Generate(services.llm, saves, { report });
   const session = new DiagnosticSession(saves, generation, log, hasLaylaBridge() ? services.exportText : undefined);
   renderStartup(root, view);
-  root.append(renderDiagnostics(session));
+  root.append(renderDiagnostics(session), renderDataTransfer(new DataTransfer(saves), session));
   document.title = view.title;
 }

@@ -62,12 +62,10 @@ export class Generate {
     if (!Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 2_147_483_647) {
       throw new Error('Invalid generation timeout');
     }
-    const previous = this.saves.snapshot().generations;
-    if (previous.some(generation => generation.nativeEnd === 'unknown')) {
+    if (this.saves.nativeEndUnknown) {
       throw new Error('Native inference end is unconfirmed. Restart Layla before continuing');
     }
-    const prior = previous.reverse().find(generation => generation.roomId === input.roomId &&
-      generation.branchId === input.branchId && generation.state === 'completed' && generation.nativeEnd === 'confirmed')?.request;
+    const prior = this.saves.priorRequest(input.roomId, input.branchId);
     const request = assembleRequest(input.prompt);
     const time = this.date();
     const generation: Generation = {

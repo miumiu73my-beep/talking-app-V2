@@ -13,3 +13,7 @@ button, select { font: inherit; padding: 6px 10px; }
 dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 3px 12px; }
 dd { margin: 0; overflow-wrap: anywhere; }
 textarea { width: 100%; min-height: 9rem; font: 0.9rem ui-monospace, monospace; }
+fieldset { min-width: 0; margin: 0; border: 1px solid currentColor; border-radius: 8px; }
+fieldset input[type=file], select { min-width: 0; max-width: 100%; }
+summary { cursor: pointer; font-weight: 600; }
+.transfer-status { white-space: pre-wrap; overflow-wrap: anywhere; }

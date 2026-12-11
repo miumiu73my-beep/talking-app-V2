@@ -105,3 +105,16 @@ test('text export omits assets and full envelope validates image identity, signa
   await assert.rejects(new Recovery(saves).restorePortable(full, 0, 'guard', now), /Image file restoration/);
   assert.equal((await store.load()).revision, 0);
 });
+
+test('a portable restore cannot clear the native generation gate', async () => {
+  const store = new MemoryStorage();
+  const saves = new Saves(store);
+  await saves.open();
+  const seeded = source();
+  seeded.generations[0].nativeEnd = 'unknown';
+  saves.edit(data => Object.assign(data, seeded));
+  await saves.flush();
+  const recovery = new Recovery(saves);
+  await assert.rejects(recovery.restorePortable(await exportBackup(story(), now), 1, 'guard', now), /Confirm host restart/);
+  assert.equal((await store.load()).data.generations[0].nativeEnd, 'unknown');
+});

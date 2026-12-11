@@ -3,25 +3,28 @@
 Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 ## 現在の段階
-STEP 2-3: 内部構造・依存関係の設計。現時点の本体は起動確認用の画面のみ。生成・シナリオ管理・保存・移行は今後実装します。
 
-- 本体: リポジトリ直下の `src/`、`public/`、`test/`
-- SDK診断: `diagnostics/`（独立した既存Mini-App）
-- 旧版: https://github.com/miumiu73my-beep/layla-talking-story-mini-app
+STEP 2-10の基盤実装とCloudでの統合検証が完了。開発版では合成入力のローカル推論診断と、テキストバックアップ・復元・Ver.1移行を確認できます。通常のロールプレイ画面は今後の工程です。
 
-## Codespaces
-Node.js 22.16.0推奨（Viteには22.12以上が必要）。
+- [STEP 2の進捗・コミット](docs/step-2-progress.md)
+- [統合検証・自己レビュー・残課題](docs/step-2-10.md)
+- [iPad・iPhoneでの確認手順](docs/layla-device-verification.md)
+- [内部構造と依存関係](docs/step-2-3.md)
+- [開発環境とSTEP 2-1bの測定値](docs/step-2-2.md)
+
+本体は `src/`、`public/`、`test/`。独立したSDK診断Mini-Appは `diagnostics/`。 [Ver.1リポジトリ](https://github.com/miumiu73my-beep/layla-talking-story-mini-app)
+
+## ビルドと配布
+
+Node.js 22.16.0推奨。配布ZIPの作成には `zip` と `unzip` を使用します。
+
 ```sh
 npm ci
 npm run check
-npm run dev
+npm run package:layla
+npm run review
 ```
-ポート5173をプレビュー。ブラウザでは起動確認のみで、Laylaの推論を実行しません。
-`npm run review` でレビュー用UTF-8 TXTを生成。
 
-GitHub Actions「Build Talking Novel V2」で本体ZIPとレビューTXTを生成。SDK診断用のZIPとは別です。ZIP直下に index.html / app.json / icon.jpg があることを検証します。
+`review/talking-novel-v2-layla.zip` 内の直下に `index.html`、`app.json`、`icon.jpg` があることを照合します。`review/talking-novel-v2-source-review.txt` はUTF-8形式です。GitHub Actions「Build Talking Novel V2」でも両方を生成します。
 
-詳細: [開発環境と検証結果](docs/step-2-2.md)
-
-- [内部構造・依存関係](docs/step-2-3.md)
-- `npm run architecture` でソースの依存方向と循環を検査。
+`npm run dev` はポート5173で起動します。通常ブラウザの診断画面ではLayla未接続と表示します。Chromiumを利用できる場合は、ビルド後に `node scripts/check-offline.mjs` でヘッドレスのオフライン確認を実行できます。

@@ -21,6 +21,7 @@ export function renderDiagnostics(session: DiagnosticSession): HTMLElement {
   const stop = button('停止要求');
   const restart = button('Laylaの完全再起動を確認');
   const retry = button('保存先を再確認');
+  const flush = button('保存を再試行');
   const txt = button('TXT出力');
   const json = button('JSON出力');
   const clear = button('診断ログを消去');
@@ -31,7 +32,7 @@ export function renderDiagnostics(session: DiagnosticSession): HTMLElement {
   exportArea.hidden = true;
   exportArea.readOnly = true;
   exportArea.setAttribute('aria-label', '診断の出力内容');
-  controls.append(preset, run, stop, restart, retry, txt, json, clear);
+  controls.append(preset, run, stop, restart, retry, flush, txt, json, clear);
   section.append(heading, status, details, localLabel, controls, metrics, note, exportArea);
   let busy = false;
   let generating = false;
@@ -48,6 +49,8 @@ export function renderDiagnostics(session: DiagnosticSession): HTMLElement {
     restart.disabled = busy || !connected || storage === 'unloaded';
     retry.hidden = !connected || storage !== 'unloaded';
     retry.disabled = busy;
+    flush.hidden = !connected || storage !== 'failed';
+    flush.disabled = busy;
     txt.disabled = busy;
     json.disabled = busy;
     clear.disabled = busy || rows.length === 0;
@@ -83,7 +86,7 @@ export function renderDiagnostics(session: DiagnosticSession): HTMLElement {
     if (busy) return;
     busy = true;
     refresh();
-    try { await action(); }
+    try { await session.exclusive(action); }
     catch { status.textContent = failure; }
     finally { busy = false; generating = false; refresh(); }
   };
@@ -92,6 +95,10 @@ export function renderDiagnostics(session: DiagnosticSession): HTMLElement {
     status.textContent = session.state().blocked ? '推論の終了を確認できません。Laylaを完全終了してから再起動してください。' : '';
   }, 'SQLiteを読み込めませんでした。Laylaで保存先を確認してください。');
   retry.onclick = open;
+  flush.onclick = () => void perform(async () => {
+    await session.retrySave();
+    status.textContent = '保存を確認しました。';
+  }, '保存を確認できませんでした。データ確認からバックアップを作成できます。');
   local.onchange = refresh;
   run.onclick = () => {
     generating = true;
@@ -143,6 +150,7 @@ export function renderDiagnostics(session: DiagnosticSession): HTMLElement {
     status.textContent = '';
     refresh();
   };
+  session.onChange(refresh);
   refresh();
   open();
   return section;
