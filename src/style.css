@@ -103,3 +103,4 @@ section { border-color: var(--stroke); background: var(--surface); }
 .scenario-avatars { display: flex; gap: 5px; margin: 5px 0; }
 .scenario-avatars .character-visual { width: 28px; height: 28px; border-radius: 50%; font-size: 1rem; }
 .scenario-form textarea { white-space: pre-wrap; }
+.room-list { display: grid; gap: 8px; margin-top: 10px; }

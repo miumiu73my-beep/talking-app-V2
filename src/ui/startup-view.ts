@@ -7,7 +7,7 @@ export function renderStartup(root: HTMLElement, view: StartupView): void {
   title.textContent = view.title;
   const navigation = document.createElement('nav');
   navigation.setAttribute('aria-label', 'アプリ内メニュー');
-  for (const [target, text] of [['characters', 'キャラクター'], ['scenarios', 'シナリオ'], ['worlds', '世界観'], ['diagnostics', '診断'], ['data', 'データ確認']]) {
+  for (const [target, text] of [['characters', 'キャラクター'], ['scenarios', 'シナリオ'], ['rooms', 'ルーム'], ['worlds', '世界観'], ['diagnostics', '診断'], ['data', 'データ確認']]) {
     const link = document.createElement('a');
     link.href = '#' + target;
     link.textContent = text ?? '';

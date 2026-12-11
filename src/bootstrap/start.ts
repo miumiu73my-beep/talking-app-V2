@@ -1,3 +1,5 @@
+import { Rooms } from '../application/rooms.ts';
+import { renderRooms } from '../ui/rooms-view.ts';
 import { Episodes } from '../application/episodes.ts';
 import { renderEpisodes } from '../ui/episode-editor.ts';
 import { ScenarioCasts } from '../application/scenario-cast.ts';
@@ -43,9 +45,12 @@ export function start(root: HTMLElement): void {
   data.id = 'data';
   const casts = new ScenarioCasts(saves, catalog);
   const episodes = new Episodes(saves);
-  const scenarios = renderScenarios(new Scenarios(saves), session, images, {
+  const scenarioService = new Scenarios(saves);
+  const rooms = renderRooms(new Rooms(saves), scenarioService, session);
+  const scenarios = renderScenarios(scenarioService, session, images, {
+    start: id => { rooms.openCreate(id); rooms.panel.scrollIntoView({ block: 'start' }); },
     sections: (base, rebase) => [renderScenarioCast(casts, base, session, rebase), renderEpisodes(episodes, base, session, rebase)],
   });
-  root.append(characters, scenarios.panel, renderWorlds(new Worlds(saves), session).panel, diagnostics, data);
+  root.append(characters, scenarios.panel, rooms.panel, renderWorlds(new Worlds(saves), session).panel, diagnostics, data);
   document.title = view.title;
 }

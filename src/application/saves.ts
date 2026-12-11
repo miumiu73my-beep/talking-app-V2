@@ -49,6 +49,23 @@ export class Saves {
     return this.current.rooms.filter(room => room.deletedAt === null).map(({ id, name }) => ({ id, name }));
   }
 
+  roomRecord(id: string) {
+    const value = this.current.rooms.find(item => item.id === id && id !== diagnosticIds.room);
+    return value ? structuredClone(value) : undefined;
+  }
+
+  storyRoomRows() {
+    return this.current.rooms.filter(item => item.id !== diagnosticIds.room).map(item => ({
+      id: item.id, name: item.name, lastUsedAt: item.lastUsedAt, deletedAt: item.deletedAt, favorite: item.favorite,
+      scenarioId: item.snapshot.scenario.id, scenario: item.snapshot.scenario.name, world: item.snapshot.world.name,
+      episode: item.snapshot.episode?.name ?? null, coverId: item.snapshot.scenario.coverId,
+    }));
+  }
+
+  roomDestructionBlocked(id: string): boolean {
+    return this.generating || this.current.generations.some(item => item.roomId === id && item.nativeEnd === 'unknown');
+  }
+
   checkpointOptions() {
     return this.current.checkpoints.filter(point => point.deletedAt === null)
       .map(({ id, label, revision }) => ({ id, label, revision }));

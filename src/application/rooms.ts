@@ -1,0 +1,100 @@
+import { createRoomSnapshot } from '../core/domain/snapshot.ts';
+import { diagnosticIds } from '../core/domain/system-ids.ts';
+import { snapshotDifferences } from '../scenarios/snapshot-difference.ts';
+import { startIssues } from '../scenarios/readiness.ts';
+import { expectedRecord, recordMeta, touch } from './catalog-record.ts';
+import type { Saves } from './saves.ts';
+
+export type RoomRequest = { id: string; scenarioId: string; episodeId: string | null; name: string };
+export type RoomRow = ReturnType<Saves['storyRoomRows']>[number];
+type MetadataEdit = { kind: 'rename'; name: string } | { kind: 'open' | 'favorite' | 'remove' | 'restore' };
+
+export class Rooms {
+  private readonly saves: Saves;
+  private readonly creating = new Map<string, Promise<string>>();
+
+  constructor(saves: Saves) { this.saves = saves; }
+  get state() { return this.saves.state; }
+  get version() { return this.saves.dataVersion; }
+  retry() { return this.saves.flush(); }
+  episodes(scenarioId: string) {
+    return this.saves.scenarioContext(scenarioId).episodes.filter(item => !item.deletedAt)
+      .sort((a, b) => a.order - b.order).map(({ id, name }) => ({ id, name }));
+  }
+  scenario(id: string) { return this.saves.scenarioRecord(id); }
+  readiness(id: string, episodeId: string | null) {
+    return startIssues(this.saves.scenarioContext(id), id, episodeId);
+  }
+
+  list(deleted = false): RoomRow[] {
+    return this.saves.storyRoomRows().filter(item => (item.deletedAt !== null) === deleted)
+      .sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt) || a.id.localeCompare(b.id));
+  }
+  detail(id: string) {
+    const room = this.saves.roomRecord(id);
+    if (!room) return undefined;
+    let changes: string[];
+    try {
+      const latest = createRoomSnapshot(this.saves.scenarioContext(room.snapshot.scenario.id),
+        room.snapshot.scenario.id, room.snapshot.episode?.id ?? null);
+      changes = snapshotDifferences(room.snapshot, latest);
+    } catch {
+      changes = ['現在の設定から同じ開始条件を再現できません。保存当時の設定を使用します。'];
+    }
+    return { room, changes };
+  }
+
+  create(request: RoomRequest): Promise<string> {
+    const active = this.creating.get(request.id);
+    if (active) return active;
+    const result = this.createOnce({ ...request }).finally(() => this.creating.delete(request.id));
+    this.creating.set(request.id, result);
+    return result;
+  }
+
+  private async createOnce(request: RoomRequest): Promise<string> {
+    const name = requireName(request.name);
+    const prior = this.saves.roomRecord(request.id);
+    if (!prior) {
+      this.saves.edit(data => {
+        const issues = startIssues(data, request.scenarioId, request.episodeId);
+        if (issues.length) throw new Error(issues.join(' '));
+        const snapshot = createRoomSnapshot(data, request.scenarioId, request.episodeId);
+        const time = new Date().toISOString();
+        const branch = recordMeta(crypto.randomUUID(), time);
+        data.rooms.push({ ...recordMeta(request.id, time), snapshot, activeBranchId: branch.id, name, favorite: false, lastUsedAt: time });
+        data.branches.push({ ...branch, roomId: request.id, name: '本編', fork: null });
+      });
+    } else if (prior.deletedAt || prior.name !== name || prior.snapshot.scenario.id !== request.scenarioId ||
+        (prior.snapshot.episode?.id ?? null) !== request.episodeId) {
+      throw new Error('このルーム作成要求は既に使用されています。');
+    }
+    await this.retry();
+    return request.id;
+  }
+
+  async change(id: string, expected: string, operation: MetadataEdit): Promise<void> {
+    if (id === diagnosticIds.room) throw new Error('診断用ルームは物語一覧から操作できません。');
+    this.saves.edit(data => {
+      const room = expectedRecord(data.rooms, id, expected);
+      if (operation.kind === 'remove' && this.saves.roomDestructionBlocked(id)) {
+        throw new Error('推論の終了を確認してからルームをアーカイブしてください。');
+      }
+      if (room.deletedAt && operation.kind !== 'restore') throw new Error('アーカイブ済みです。復元してから開いてください。');
+      const timestamp = touch(room.updatedAt, new Date().toISOString());
+      room.updatedAt = timestamp;
+      switch (operation.kind) {
+        case 'rename': room.name = requireName(operation.name); break;
+        case 'open': room.lastUsedAt = timestamp; break;
+        case 'favorite': room.favorite = !room.favorite; break;
+        case 'remove': room.deletedAt = timestamp; break;
+        case 'restore': room.deletedAt = null; break;
+      }
+    });
+    await this.retry();
+  }
+}
+function requireName(name: string): string {
+  if (!name.trim()) throw new Error('ルーム名を入力してください。');
+  return name.trim();
+}

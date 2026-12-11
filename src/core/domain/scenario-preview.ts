@@ -17,16 +17,20 @@ export function scenarioSettingText(world: WorldInput | undefined, scenario: Sce
       situation: settings.situation, relationships: settings.relationships, background: settings.background,
       direction: settings.direction, prohibitions: settings.prohibitions, notes: settings.notes, supplement: settings.supplement,
       fixedRelationships: settings.fixedRelationships },
-    cast: cast.map(({ control, profile, notes }) => ({
-      control, profile: JSON.parse(formatProfile(profile)) as unknown,
-      relation: notes.relation, address: notes.address, past: notes.past, distance: notes.distance,
-      fixed: notes.fixed, forbidden: notes.forbidden, supplement: notes.supplement,
-    })),
+    cast: fixedCast(cast),
     start: { time: starting.time, place: starting.place, state: starting.state, relationships: starting.relationships, notes: starting.notes },
     style: { viewpoint: style.viewpoint, tense: style.tense, style: style.style, pace: style.pace, preset: style.preset,
       initiative: style.initiative, styleText: style.styleText, replySize: style.replySize, proportions: style.proportions,
       allowExtras: style.allowExtras, choices: style.choices },
   }, null, 2);
+}
+
+export function fixedCast(cast: readonly RoomSnapshot['cast'][number][]) {
+  return cast.map(({ control, profile, notes }) => ({
+    control, profile: JSON.parse(formatProfile(profile)) as unknown,
+    relation: notes.relation, address: notes.address, past: notes.past, distance: notes.distance,
+    fixed: notes.fixed, forbidden: notes.forbidden, supplement: notes.supplement,
+  }));
 }
 
 export function scenarioSettingPreview(world: WorldInput | undefined, scenario: ScenarioInput) {
