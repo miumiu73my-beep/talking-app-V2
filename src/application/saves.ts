@@ -1,6 +1,7 @@
 import type { SavedDataset, SaveBatch, StoragePort } from './ports/storage.ts';
 import { changesBetween, encode } from '../core/domain/changes.ts';
 import { emptyDataset } from '../core/domain/dataset.ts';
+import type { Character } from '../core/domain/catalog.ts';
 import type { Dataset } from '../core/domain/dataset.ts';
 import { index } from '../core/domain/schema.ts';
 import { decodeDataset } from '../core/domain/validate.ts';
@@ -12,6 +13,7 @@ export class Saves {
   private durable: SavedDataset = { revision: 0, data: emptyDataset() };
   private current: Dataset = this.durable.data;
   private replacing = false;
+  private revisionInMemory = 0;
   private generating = false;
   private needsReopen = false;
   private pending: Pending | undefined;
@@ -51,11 +53,30 @@ export class Saves {
       .map(({ id, label, revision }) => ({ id, label, revision }));
   }
 
+  get dataVersion(): number { return this.revisionInMemory; }
+
+  readCharacter(id: string): Character | undefined {
+    const value = this.current.characters.find(character => character.id === id);
+    return value ? structuredClone(value) : undefined;
+  }
+
+  characterRows() {
+    const counts = new Map<string, number>();
+    for (const variant of this.current.variants) {
+      if (variant.deletedAt === null) counts.set(variant.characterId, (counts.get(variant.characterId) ?? 0) + 1);
+    }
+    return this.current.characters.map(({ id, profile, tags, favorite, appearance, updatedAt, deletedAt }) => ({
+      id, name: profile.name, aliases: profile.aliases, intro: Array.from(profile.description.slice(0, 480)).slice(0, 120).join(''),
+      iconId: appearance.iconId, tags: [...tags], favorite, updatedAt, deletedAt, variants: counts.get(id) ?? 0,
+    }));
+  }
+
   async open(): Promise<void> {
     if (this.status !== 'unloaded' || this.active) throw new Error('Storage already opened or opening');
     this.active = this.port.load().then(saved => {
       this.durable = saved;
       this.current = saved.data;
+      this.revisionInMemory++;
       this.status = 'saved';
     });
     try { await this.active; } finally { this.active = undefined; }
@@ -68,6 +89,7 @@ export class Saves {
     decodeDataset(draft);
     this.validateEdit(draft, actor);
     this.current = structuredClone(draft);
+    this.revisionInMemory++;
     if (!this.active) this.status = 'dirty';
   }
 
@@ -111,6 +133,7 @@ export class Saves {
       });
       this.durable = { revision, data: finalData };
       this.current = finalData;
+      this.revisionInMemory++;
       this.status = 'saved';
     } catch (error) {
       this.status = 'failed';
