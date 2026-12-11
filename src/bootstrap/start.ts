@@ -1,3 +1,5 @@
+import { Characters } from '../application/characters.ts';
+import { renderCharacterCatalog } from '../ui/character-catalog.ts';
 import { hasLaylaBridge } from '../adapters/layla-llm.ts';
 import { openLaylaSession } from '../adapters/layla-services.ts';
 import { DataTransfer } from '../application/data-transfer.ts';
@@ -19,6 +21,11 @@ export function start(root: HTMLElement): void {
   const generation = new Generate(services.llm, saves, { report });
   const session = new DiagnosticSession(saves, generation, log, hasLaylaBridge() ? services.exportText : undefined);
   renderStartup(root, view);
-  root.append(renderDiagnostics(session), renderDataTransfer(new DataTransfer(saves), session));
+  const characters = renderCharacterCatalog(new Characters(saves), session);
+  const diagnostics = renderDiagnostics(session);
+  diagnostics.id = 'diagnostics';
+  const data = renderDataTransfer(new DataTransfer(saves), session);
+  data.id = 'data';
+  root.append(characters, diagnostics, data);
   document.title = view.title;
 }

@@ -17,3 +17,47 @@ fieldset { min-width: 0; margin: 0; border: 1px solid currentColor; border-radiu
 fieldset input[type=file], select { min-width: 0; max-width: 100%; }
 summary { cursor: pointer; font-weight: 600; }
 .transfer-status { white-space: pre-wrap; overflow-wrap: anywhere; }
+:root { --ink: #25213a; --muted: #625d73; --surface: #fff; --panel: #f4f1fa; --stroke: #ded8ec; --accent: #5934a6; --on-accent: #fff; background: #f8f6fb; color: var(--ink); }
+main { max-width: 1240px; }
+section { border-color: var(--stroke); background: var(--surface); }
+.app-header { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 4px 24px; margin-bottom: 16px; }
+.app-header nav { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.app-header a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 4px; padding-block: 8px; }
+.character-workspace { padding: clamp(14px, 3vw, 26px); }
+.character-heading { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: 8px 16px; }
+.character-heading h2 { font-size: 1.55rem; margin: 0; }
+.character-muted { color: var(--muted); margin: 0.25rem 0; font-size: 0.9rem; }
+.character-workspace button, .character-workspace input:not([type=checkbox]), .character-workspace select, .character-workspace textarea { background: var(--surface); color: var(--ink); border: 1px solid var(--stroke); border-radius: 8px; padding: 7px 10px; font: inherit; }
+.character-workspace button { min-height: 40px; cursor: pointer; }
+.character-workspace button:disabled { opacity: 0.55; cursor: default; }
+.character-workspace .character-primary { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 650; }
+.character-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 1rem 0; }
+.character-filters[hidden] { display: none; }
+.character-field { display: grid; gap: 3px; min-width: 0; font-size: .9rem; }
+.character-field > span { font-weight: 600; }
+.character-field:has(input[type=checkbox]) { display: flex; align-items: center; min-height: 42px; gap: 4px; }
+.character-field input, .character-field select { min-width: 0; max-width: 100%; }
+.character-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 205px), 1fr)); gap: 12px; margin-top: 12px; }
+.character-list { grid-template-columns: 1fr; }
+.character-card { border: 1px solid var(--stroke); border-radius: 12px; min-width: 0; overflow: hidden; }
+.character-card-body { padding: 12px; min-width: 0; overflow-wrap: anywhere; }
+.character-card h3, .character-card p { margin: 0 0 6px; }
+.character-visual { display: grid; place-items: center; aspect-ratio: 2.3; background: linear-gradient(125deg, var(--panel), var(--stroke)); color: var(--accent); font-size: 2.25rem; font-weight: 700; }
+.character-list .character-card { display: grid; grid-template-columns: minmax(64px, 16%) 1fr; }
+.character-list .character-visual { aspect-ratio: auto; }
+.character-tags, .character-card-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: start; }
+.character-tags span { font-size: .8rem; padding: 1px 7px; border-radius: 20px; background: var(--panel); overflow-wrap: anywhere; }
+.character-card-tools { justify-content: space-between; }
+.character-menu summary { padding: 7px; }
+.character-menu button { margin: 2px; }
+.character-empty { grid-column: 1 / -1; padding: 14px; border: 1px dashed var(--stroke); border-radius: 10px; color: var(--muted); }
+.character-editor { padding: 14px; min-width: 0; background: var(--panel); border-radius: 12px; }
+.character-editor h3 { margin-top: 0; }
+.character-editor .character-field { margin-bottom: 10px; }
+.character-status { white-space: pre-wrap; overflow-wrap: anywhere; }
+.character-status:empty { display: none; }
+@media (min-width: 760px) { .editing-character { display: grid; grid-template-columns: minmax(270px, 2fr) minmax(320px, 3fr); gap: 18px; } }
+@media (max-width: 759px) { .editing-character .character-catalog { display: none; } }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #f2ecfc; --muted: #c3b8d2; --surface: #231d2d; --panel: #332744; --stroke: #4c3d61; --accent: #d3bafa; --on-accent: #211235; background: #17121e; }
+}

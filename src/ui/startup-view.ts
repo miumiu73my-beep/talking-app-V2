@@ -1,15 +1,18 @@
 import type { StartupView } from '../application/startup.ts';
 
 export function renderStartup(root: HTMLElement, view: StartupView): void {
-  const h = (tag: 'h1' | 'h2' | 'p', text: string): HTMLElement => {
-    const element = document.createElement(tag);
-    element.textContent = text;
-    return element;
-  };
   const header = document.createElement('header');
-  header.append(h('h1', view.title), h('p', view.subtitle));
-  const section = document.createElement('section');
-  section.append(h('h2', view.heading), h('p', view.detail),
-    h('p', view.environment), h('p', view.limitations));
-  root.replaceChildren(header, section);
+  header.className = 'app-header';
+  const title = document.createElement('h1');
+  title.textContent = view.title;
+  const navigation = document.createElement('nav');
+  navigation.setAttribute('aria-label', 'アプリ内メニュー');
+  for (const [target, text] of [['characters', 'キャラクター'], ['diagnostics', '診断'], ['data', 'データ確認']]) {
+    const link = document.createElement('a');
+    link.href = '#' + target;
+    link.textContent = text ?? '';
+    navigation.append(link);
+  }
+  header.append(title, navigation);
+  root.replaceChildren(header);
 }
