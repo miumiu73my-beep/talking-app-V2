@@ -1,0 +1,98 @@
+import type { LlmMessage } from '../core/domain/conversation.ts';
+
+export type SaveMetric = { kind: 'storage'; operation: 'load' | 'commit'; ms: number; success: boolean };
+export type Timing = { sentAt: number | null; firstEventAt: number | null; firstTextAt: number | null; endedAt: number };
+export type GenerationMetric = {
+  kind: 'generation'; outcome: 'completed' | 'stopped' | 'timeout' | 'error';
+  ttftMs: number | null; firstEventMs: number | null; totalMs: number | null;
+  inputChars: number; outputChars: number; estimatedInputTokens: number;
+  exactInputTokens: number | null; exactOutputTokens: number | null;
+  charsPerSecond: number | null; tokensPerSecond: number | null;
+  commonPrefixChars: number | null; commonWholeMessages: number | null;
+};
+export type Metric = SaveMetric | GenerationMetric;
+type Input = {
+  outcome: GenerationMetric['outcome']; request: readonly LlmMessage[]; prior: readonly LlmMessage[] | undefined;
+  output: string; timing: Timing; exactTokens: { input: number; output: number } | undefined;
+};
+
+function chars(value: string): number {
+  let count = 0;
+  for (const _ of value) count++;
+  return count;
+}
+
+function prefix(previous: readonly LlmMessage[], current: readonly LlmMessage[]) {
+  let commonPrefixChars = 0;
+  let commonWholeMessages = 0;
+  for (let i = 0; i < Math.min(previous.length, current.length); i++) {
+    const a = previous[i];
+    const b = current[i];
+    if (!a || !b || a.role !== b.role) break;
+    if (a.content === b.content) {
+      commonPrefixChars += chars(a.content);
+      commonWholeMessages++;
+      continue;
+    }
+    const other = b.content[Symbol.iterator]();
+    for (const character of a.content) {
+      if (other.next().value !== character) break;
+      commonPrefixChars++;
+    }
+    break;
+  }
+  return { commonPrefixChars, commonWholeMessages };
+}
+
+function elapsed(start: number | null, end: number | null): number | null {
+  return start === null || end === null || !Number.isFinite(end - start) || end < start ? null : end - start;
+}
+
+function tokenCount(value: number | undefined): number | null {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+export function generationMetric(input: Input): GenerationMetric {
+  const { timing, request, outcome } = input;
+  const inputChars = request.reduce((sum, message) => sum + chars(message.content), 0);
+  const inputBytes = request.reduce((sum, message) => sum + new TextEncoder().encode(message.content).length, 0);
+  const outputChars = chars(input.output);
+  const decodeMs = elapsed(timing.firstTextAt, timing.endedAt);
+  const exactInputTokens = tokenCount(input.exactTokens?.input);
+  const exactOutputTokens = tokenCount(input.exactTokens?.output);
+  return {
+    kind: 'generation', outcome,
+    ttftMs: elapsed(timing.sentAt, timing.firstTextAt), firstEventMs: elapsed(timing.sentAt, timing.firstEventAt),
+    totalMs: elapsed(timing.sentAt, timing.endedAt), inputChars, outputChars,
+    estimatedInputTokens: Math.ceil(inputBytes / 4), exactInputTokens, exactOutputTokens,
+    charsPerSecond: decodeMs ? outputChars * 1000 / decodeMs : null,
+    tokensPerSecond: decodeMs && exactOutputTokens !== null ? exactOutputTokens * 1000 / decodeMs : null,
+    ...(input.prior ? prefix(input.prior, request) : { commonPrefixChars: null, commonWholeMessages: null }),
+  };
+}
+
+function median(values: (number | null)[]): number | null {
+  const sorted = values.filter((value): value is number => value !== null).sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[middle] ?? null;
+  const a = sorted[middle - 1];
+  const b = sorted[middle];
+  return a === undefined || b === undefined ? null : (a + b) / 2;
+}
+
+export function summarize(rows: readonly Metric[]) {
+  const generations = rows.filter(row => row.kind === 'generation');
+  const stores = rows.filter(row => row.kind === 'storage');
+  const completed = generations.filter(row => row.outcome === 'completed');
+  const writes = stores.filter(row => row.operation === 'commit' && row.success);
+  return {
+    generations: generations.length, completed: completed.length,
+    stopped: generations.filter(row => row.outcome === 'stopped').length,
+    timeouts: generations.filter(row => row.outcome === 'timeout').length,
+    errors: generations.filter(row => row.outcome === 'error').length,
+    storageFailures: stores.filter(row => !row.success).length,
+    medianTtftMs: median(completed.map(row => row.ttftMs)),
+    medianTotalMs: median(completed.map(row => row.totalMs)),
+    medianSaveMs: median(writes.map(row => row.ms)),
+  };
+}

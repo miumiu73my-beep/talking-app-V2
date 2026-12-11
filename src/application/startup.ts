@@ -14,9 +14,9 @@ export function getStartupView(): StartupView {
   return Object.freeze({
     title: buildInfo.name,
     subtitle: buildInfo.stage + ' · v' + buildInfo.version,
-    heading: '内部構造の起動確認',
-    detail: 'Mini-Appの画面を正常に読み込めました。',
-    environment: 'TypeScript / Vite / SDK ' + buildInfo.sdkVersion + '（依存関係のみ）',
-    limitations: '内部構造の確認専用です。LLM接続・保存・チャットなどの本体機能は未実装です。',
+    heading: '開発版',
+    detail: 'ローカル推論と保存の基盤を診断できます。',
+    environment: 'TypeScript / Vite / SDK ' + buildInfo.sdkVersion + '',
+    limitations: 'ロールプレイ画面は未実装です。',
   });
 }

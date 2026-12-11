@@ -8,6 +8,7 @@ type Outcome = 'completed' | 'stopped' | 'timeout' | 'error';
 export type GenerationReport = {
   outcome: Outcome; generation: Generation;
   timing: { sentAt: number | null; firstEventAt: number | null; firstTextAt: number | null; endedAt: number };
+  prior: readonly Generation['request'][number][] | undefined;
   exactTokens: StreamResult['exactTokens'];
 };
 
@@ -61,9 +62,12 @@ export class Generate {
     if (!Number.isSafeInteger(input.timeoutMs) || input.timeoutMs < 1 || input.timeoutMs > 2_147_483_647) {
       throw new Error('Invalid generation timeout');
     }
-    if (this.saves.snapshot().generations.some(generation => generation.nativeEnd === 'unknown')) {
+    const previous = this.saves.snapshot().generations;
+    if (previous.some(generation => generation.nativeEnd === 'unknown')) {
       throw new Error('Native inference end is unconfirmed. Restart Layla before continuing');
     }
+    const prior = previous.reverse().find(generation => generation.roomId === input.roomId &&
+      generation.branchId === input.branchId && generation.state === 'completed' && generation.nativeEnd === 'confirmed')?.request;
     const request = assembleRequest(input.prompt);
     const time = this.date();
     const generation: Generation = {
@@ -137,7 +141,7 @@ export class Generate {
         data.generations[index] = generation;
       }, 'ai');
       try {
-        this.report?.({ outcome, generation: structuredClone(generation),
+        this.report?.({ outcome, prior, generation: structuredClone(generation),
           timing: { sentAt, firstEventAt, firstTextAt, endedAt }, exactTokens: result?.exactTokens });
       } catch { /* An observer failure must not prevent saving the candidate. */ }
       await this.saves.flush();

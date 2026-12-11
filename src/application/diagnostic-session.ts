@@ -1,0 +1,78 @@
+import { createRoomSnapshot } from '../core/domain/snapshot.ts';
+import type { DiagnosticsLog } from '../diagnostics/log.ts';
+import type { Generate } from './generate.ts';
+import type { TextExport, TextFile } from './ports/text-export.ts';
+import type { Saves } from './saves.ts';
+
+const roomId = 'tnv2-system-diagnostic-room';
+const branchId = 'tnv2-system-diagnostic-branch';
+const scenarioId = 'tnv2-system-diagnostic-scenario';
+const worldId = 'tnv2-system-diagnostic-world';
+const prompts = {
+  flower: '桜の風景を日本語で一文だけ描写してください。🌸',
+  rain: '雨の風景を日本語で一文だけ描写してください。☔',
+};
+
+export class DiagnosticSession {
+  private readonly saves: Saves;
+  private readonly generator: Generate;
+  private readonly log: DiagnosticsLog;
+  private readonly fileExporter: TextExport | undefined;
+
+  constructor(saves: Saves, generator: Generate, log: DiagnosticsLog, fileExporter?: TextExport) {
+    this.saves = saves;
+    this.generator = generator;
+    this.log = log;
+    this.fileExporter = fileExporter;
+  }
+
+  async open(): Promise<void> {
+    if (this.generator.connection === 'layla-bridge') await this.saves.open();
+  }
+
+  state() {
+    const connection = this.generator.connection;
+    return {
+      connection, storage: this.saves.state, hostExport: this.fileExporter !== undefined,
+      blocked: this.saves.snapshot().generations.some(candidate => candidate.nativeEnd === 'unknown'),
+      ...this.log.snapshot(),
+    };
+  }
+
+  async run(kind: keyof typeof prompts, localConfirmed: boolean) {
+    if (!localConfirmed || this.generator.connection !== 'layla-bridge') throw new Error('ローカル推論の確認が必要です');
+    if (!this.saves.snapshot().rooms.some(room => room.id === roomId)) {
+      const now = new Date().toISOString();
+      const meta = { createdAt: now, updatedAt: now, deletedAt: null };
+      this.saves.edit(data => {
+        data.worlds.push({ ...meta, id: worldId, name: '合成診断', description: '' });
+        data.scenarios.push({ ...meta, id: scenarioId, worldId, name: '合成診断', premise: '', goal: '', rules: '' });
+        data.rooms.push({ ...meta, id: roomId, name: '合成診断', activeBranchId: branchId,
+          snapshot: createRoomSnapshot(data, scenarioId, null) });
+        data.branches.push({ ...meta, id: branchId, roomId, name: '診断', fork: null });
+      });
+    }
+    const candidate = await this.generator.start({
+      id: crypto.randomUUID(), roomId, branchId, localConfirmed, timeoutMs: 180_000,
+      prompt: {
+        fixed: [{ role: 'system', content: 'あなたは日本語の文章を短く書きます。' }],
+        confirmed: [], variable: [], input: { role: 'user', content: prompts[kind] },
+      },
+    });
+    return candidate.state;
+  }
+
+  stop(): void { this.generator.stop(); }
+  async hostRestarted(): Promise<void> { await this.generator.hostRestarted(); }
+  clear(): void { this.log.clear(); }
+  file(format: 'txt' | 'json'): TextFile {
+    return {
+      name: 'talking-novel-v2-diagnostics.' + format, content: this.log.export(format),
+      mime: format === 'txt' ? 'text/plain' : 'application/json',
+    };
+  }
+  async share(file: TextFile): Promise<void> {
+    if (!this.fileExporter) throw new Error('Laylaファイル共有は未接続です');
+    await this.fileExporter(file);
+  }
+}

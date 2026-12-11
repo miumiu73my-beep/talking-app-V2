@@ -1,9 +1,22 @@
+import { hasLaylaBridge } from '../adapters/layla-llm.ts';
+import { openLaylaSession } from '../adapters/layla-services.ts';
 import { getStartupView } from '../application/startup.ts';
+import { Generate } from '../application/generate.ts';
+import { DiagnosticSession } from '../application/diagnostic-session.ts';
+import { measureStorage } from '../application/measured-storage.ts';
+import { Saves } from '../application/saves.ts';
 import { renderStartup } from '../ui/startup-view.ts';
+import { renderDiagnostics } from '../ui/diagnostics-view.ts';
+import { createMetrics } from '../application/diagnostic-metrics.ts';
 
-// 将来、SDK・保存アダプタの構築と依存注入もここに集約する。
 export function start(root: HTMLElement): void {
   const view = getStartupView();
+  const services = openLaylaSession();
+  const { log, report } = createMetrics();
+  const saves = new Saves(measureStorage(services.storage, metric => log.record(metric)));
+  const generation = new Generate(services.llm, saves, { report });
+  const session = new DiagnosticSession(saves, generation, log, hasLaylaBridge() ? services.exportText : undefined);
   renderStartup(root, view);
+  root.append(renderDiagnostics(session));
   document.title = view.title;
 }

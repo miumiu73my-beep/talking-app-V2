@@ -7,3 +7,9 @@ h2 { font-size: 1.12rem; margin-top: 0; }
 header p { color: #52617a; margin-top: 0; }
 section { border: 1px solid #d4dbe6; border-radius: 14px; padding: 18px; background: #fff; }
 @media (prefers-color-scheme: dark) { :root { background: #141923; color: #e9eef9; } header p { color: #b8c4d9; } section { background: #202938; border-color: #46546b; } }
+section + section { margin-top: 14px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+button, select { font: inherit; padding: 6px 10px; }
+dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 3px 12px; }
+dd { margin: 0; overflow-wrap: anywhere; }
+textarea { width: 100%; min-height: 9rem; font: 0.9rem ui-monospace, monospace; }

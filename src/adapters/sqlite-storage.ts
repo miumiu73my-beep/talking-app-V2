@@ -12,9 +12,15 @@ const PAGE_SIZE = 64;
 
 export function laylaSql(db: LaylaSDK['db']): SqlExecutor {
   return async (query, params) => {
-    const result = await db.executeSql(query, params);
-    if (!Array.isArray(result.rows)) throw new Error('Invalid SQLite response');
-    return result.rows;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const result = await db.executeSql(query, params, { signal: controller.signal });
+      if (!Array.isArray(result.rows)) throw new Error('Invalid SQLite response');
+      return result.rows;
+    } finally {
+      clearTimeout(timer);
+    }
   };
 }
 
