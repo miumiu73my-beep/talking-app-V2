@@ -12,7 +12,9 @@ export const variant = object({ ...variantFields, overrides: profileOverrides, a
 export const scenario = object({
   ...metadata, worldId: id, name: text, premise: string, goal: string, rules: string,
 });
-export const control = oneOf('ai-main', 'ai-sub', 'user-only', 'forbidden');
+export const controlRoles = ['ai-main', 'ai-sub', 'user-only', 'forbidden'] as const;
+export const control = oneOf(...controlRoles);
+export type Control = Shape<typeof control>;
 const castFields = { characterId: id, variantId: nullable(id), control };
 export const scenarioCast = object({ ...metadata, ...castFields, scenarioId: id });
 export const episode = object({ ...metadata, scenarioId: id, name: text, opening: string });

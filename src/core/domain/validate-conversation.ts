@@ -1,3 +1,4 @@
+import { aiCanControl } from './cast-rules.ts';
 import { index } from './schema.ts';
 import type { Dataset } from './dataset.ts';
 
@@ -53,7 +54,7 @@ export function validateConversation(data: Dataset, check: (valid: unknown, deta
       }
       const role = segment.speakerId === null ? undefined : controls.get(message.roomId)?.get(segment.speakerId);
       check(role && role !== 'forbidden', 'Unknown or forbidden speaker');
-      if (message.origin === 'ai' || generated) check(role === 'ai-main' || role === 'ai-sub', 'AI cannot control a user-only character');
+      if (message.origin === 'ai' || generated) check(aiCanControl(role), 'AI cannot control a user-only character');
     }
   }
   for (const generation of data.generations) check(scope(generation), 'Invalid generation scope');

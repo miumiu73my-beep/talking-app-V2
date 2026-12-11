@@ -1,3 +1,4 @@
+import { renderCastPreview } from './cast-chooser.ts';
 import type { CharacterImages } from '../application/character-images.ts';
 import { renderAppearance } from './character-appearance.ts';
 import { thumbnailView } from './character-thumbnails.ts';
@@ -105,7 +106,7 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
     const extras = base ? [renderVariants(variants, session, base.id), renderAppearance(base, service, session, images, latest => {
       if (baseline && JSON.stringify([baseline.profile, baseline.tags, baseline.favorite, baseline.deletedAt]) ===
           JSON.stringify([latest.profile, latest.tags, latest.favorite, latest.deletedAt])) baseline = latest;
-    })] : [];
+    }), renderCastPreview(base.id, base.profile.name)] : [];
     let versionBeforeSave = service.dataVersion;
     const form = renderCharacterEditor(base, {
       async save(input) {
