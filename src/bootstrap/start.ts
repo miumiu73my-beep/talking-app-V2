@@ -113,7 +113,7 @@ export function start(root: HTMLElement): void {
   });
   go = renderStartup(root, view, {
     home,
-    chat: { node: chat.node, close: chat.close },
+    chat: { node: chat.node, close: chat.close, leave: chat.leave },
     characters: { node: characters.panel, leave: characters.canLeave, close: characters.close, refresh: characters.refresh },
     scenarios: { node: storyScreen, leave: () => rooms.panel.hidden ? scenarios.canLeave() : rooms.allows(),
       close: () => { scenarios.close(); rooms.close(); }, refresh: refreshStories },

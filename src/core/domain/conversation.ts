@@ -1,6 +1,6 @@
 import { metadata, snapshot, legacySnapshot, snapshotV2 } from './catalog.ts';
 import { array, boolean, id, instant, integer, nullable, object, oneOf, string, text } from './schema.ts';
-import type { Shape } from './schema.ts';
+import type { Rule, Shape } from './schema.ts';
 
 const roomFields = { ...metadata, name: text, activeBranchId: id };
 export const legacyRoom = object({ ...roomFields, snapshot: legacySnapshot });
@@ -11,7 +11,19 @@ export const branch = object({
   fork: nullable(object({ branchId: id, messageId: id })),
 });
 const scope = { roomId: id, branchId: id };
-export const draft = object({ ...metadata, ...scope, input: string });
+export const inputModes = ['dialogue', 'action', 'thought', 'free', 'direction'] as const;
+const inputMode = oneOf(...inputModes);
+const composition = object({ mode: inputMode, actorId: nullable(id) });
+export type InputMode = Shape<typeof inputMode>;
+export type Composition = Shape<typeof composition>;
+const draftFields = { ...metadata, ...scope, input: string };
+export const draftV3 = object(draftFields);
+const composedDraft = object({ ...draftFields, composer: object({
+  mode: inputMode, actorId: nullable(id), position: nullable(object({ messageId: id, offset: integer })),
+}) });
+export const draft: Rule<Shape<typeof composedDraft> | (Shape<typeof draftV3> & { composer?: never })> =
+  (value): value is Shape<typeof draft> => draftV3(value) || composedDraft(value);
+export type DraftComposer = Shape<typeof composedDraft>['composer'];
 export const llmMessage = object({ role: oneOf('system', 'user', 'assistant'), content: string });
 const segment = object({
   kind: oneOf('dialogue', 'action', 'thought', 'narration'), speakerId: nullable(id), text,
@@ -21,11 +33,15 @@ export const generation = object({
   nativeEnd: oneOf('not-started', 'unknown', 'confirmed', 'host-restarted'),
   raw: string, error: nullable(text), request: array(llmMessage),
 });
-export const message = object({
+const messageFields = {
   ...metadata, ...scope, sequence: integer, state: oneOf('confirmed'),
   origin: oneOf('user', 'ai', 'legacy'), generationId: nullable(id), editedFromId: nullable(id),
   display: array(segment), sent: nullable(llmMessage),
-});
+};
+export const messageV3 = object(messageFields);
+const composedMessage = object({ ...messageFields, composition });
+export const message: Rule<Shape<typeof composedMessage> | (Shape<typeof messageV3> & { composition?: never })> =
+  (value): value is Shape<typeof message> => messageV3(value) || composedMessage(value);
 export const memory = object({
   ...metadata, ...scope, kind: oneOf('fixed', 'important', 'scene', 'summary'), body: text,
   author: oneOf('user', 'ai', 'legacy'), userConfirmed: boolean,

@@ -1,3 +1,5 @@
+import { prepareInput } from '../chat/composer.ts';
+import type { InputMode } from '../core/domain/conversation.ts';
 import type { ConversationScope, HistoryPage } from '../chat/history.ts';
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
 import type { Message } from '../core/domain/conversation.ts';
@@ -7,13 +9,14 @@ import type { Saves } from './saves.ts';
 
 export type { ConversationScope, HistoryPage };
 export type Speaker = RoomSnapshot['cast'][number];
-export type ConfirmInput = ConversationScope & { id: string; text: string };
+export type ConfirmInput = ConversationScope & { id: string; text: string; mode?: InputMode; actorId?: string | null };
 
 export class Chat {
   private readonly saves: Saves;
   private confirming: { input: ConfirmInput; result: Promise<void> } | undefined;
 
   constructor(saves: Saves) { this.saves = saves; }
+  get version() { return this.saves.dataVersion; }
   get state() { return this.saves.state; }
   retry() { return this.saves.flush(); }
 
@@ -35,7 +38,8 @@ export class Chat {
   confirm(input: ConfirmInput): Promise<void> {
     if (this.confirming) {
       const prior = this.confirming.input;
-      if (prior.id === input.id && prior.roomId === input.roomId && prior.branchId === input.branchId && prior.text === input.text) {
+      if (prior.id === input.id && prior.roomId === input.roomId && prior.branchId === input.branchId && prior.text === input.text &&
+          prior.mode === input.mode && prior.actorId === input.actorId) {
         return this.confirming.result;
       }
       return Promise.reject(new Error('別の入力を保存中です。'));
@@ -51,19 +55,21 @@ export class Chat {
     const scope = opened.scope;
     if (scope.roomId === diagnosticIds.room) throw new Error('診断用ルームです。');
     const sequence = this.saves.chatNextSequence(scope);
-    const text = input.text;
+    const prepared = prepareInput(opened.room.snapshot, input.text, input.mode ?? 'free', input.actorId ?? null);
+    const expected = prepared.display[0];
     this.saves.edit(data => {
       const prior = data.messages.find(message => message.id === input.id);
       if (prior) {
         if (prior.roomId !== scope.roomId || prior.branchId !== scope.branchId || prior.deletedAt || prior.origin !== 'user' ||
-            prior.display.length !== 1 || prior.display[0]?.kind !== 'narration' || prior.display[0].text !== text) {
+            prior.display.length !== 1 || prior.display[0]?.kind !== expected?.kind || prior.display[0]?.text !== expected?.text ||
+            prior.composition?.mode !== prepared.composition.mode || prior.composition.actorId !== prepared.composition.actorId) {
           throw new Error('入力の確定IDが既に使用されています。');
         }
         return;
       }
       const time = new Date().toISOString();
       const message: Message = { ...recordMeta(input.id, time), ...scope, sequence, state: 'confirmed', origin: 'user',
-        display: [{ kind: 'narration', speakerId: null, text }], sent: null, generationId: null, editedFromId: null };
+        ...prepared, sent: null, generationId: null, editedFromId: null };
       data.messages.push(message);
     });
     await this.retry();

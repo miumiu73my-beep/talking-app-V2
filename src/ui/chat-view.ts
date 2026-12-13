@@ -1,3 +1,5 @@
+import { renderComposer } from './chat-composer.ts';
+import type { ComposerValue } from './chat-composer.ts';
 import { applyDisplay, displayControls, displayImages, initialDisplay } from './chat-display.ts';
 import type { ChatDisplay } from './chat-display.ts';
 import type { Chat } from '../application/chat.ts';
@@ -13,11 +15,14 @@ import { renderOpening } from './chat-opening.ts';
 
 export function renderChat(service: Chat, images: CharacterImages, session: DiagnosticSession, back: () => void) {
   const panel = element('section', undefined, 'chat-screen');
+  const drafts = new Map<string, ComposerValue>();
+  let inputBusy = () => false;
   const preferences = new Map<string, ChatDisplay>();
   let dispose: (() => void) | undefined;
   function close() {
     dispose?.();
     dispose = undefined;
+    inputBusy = () => false;
     panel.replaceChildren();
   }
   function open(roomId: string) {
@@ -95,21 +100,29 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       log.append(older, list);
       const count = service.candidates(scope).length;
       if (count) log.append(element('p', '未確定の生成候補が ' + count + ' 件あります。', 'character-muted'));
-      const footer = element('footer', undefined, 'chat-composer');
-      footer.append(element('p', userActors.length ? '担当　' + userActors.map(actor => actor.profile.name).join('、') : 'ユーザー担当なし', 'character-muted'),
-        element('p', '入力・ロールプレイ生成は準備中です。', 'character-muted'));
-      const send = action('送信', () => {});
-      send.disabled = true;
-      send.title = '入力・ロールプレイ生成は準備中です。';
-      footer.append(send);
+      const draftKey = scope.roomId + ':' + scope.branchId;
+      const initial = drafts.get(draftKey) ?? { input: service.draft(scope)?.input ?? '',
+        mode: userActors.length === 1 ? 'dialogue' : 'free', actorId: userActors.length === 1 ? userActors[0]?.characterId ?? null : null };
+      let last = first.rows[first.rows.length - 1]?.sequence;
+      const composer = renderComposer(service, session, scope, userActors, initial, {
+        changed(value) { drafts.set(draftKey, value); },
+        confirmed() {
+          const next = service.page(scope, last === undefined ? {} : { after: last });
+          last = next.rows[next.rows.length - 1]?.sequence ?? last;
+          list.querySelector('.chat-empty')?.remove();
+          list.append(...next.rows.map(messageNode));
+          log.scrollTop = log.scrollHeight;
+        },
+      });
+      inputBusy = composer.busy;
       const conversation = element('div', undefined, 'chat-conversation');
       conversation.append(background, log);
       if (backgroundId && displayImages(prefs).background) thumbs.watch(background, backgroundId);
-      panel.append(header, conversation, footer);
+      panel.append(header, conversation, composer.node);
     } catch (error) {
       panel.append(element('p', error instanceof Error ? error.message : 'ルームを開けませんでした。'),
         action('ルーム一覧へ戻る', back));
     }
   }
-  return { node: panel, open, close };
+  return { node: panel, open, close, leave: () => !inputBusy() };
 }

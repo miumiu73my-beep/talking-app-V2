@@ -177,3 +177,10 @@ section { border-color: var(--stroke); background: var(--surface); }
 .chat-screen[data-chat-avatars=false] .chat-avatar,
 .chat-screen[data-chat-background=false] .chat-background,
 .chat-screen[data-chat-labels=false] .chat-kind-label { display: none; }
+.chat-composer-options, .chat-composer-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 10px; }
+.chat-composer-options select { max-width: 100%; }
+.chat-composer textarea { margin-top: 3px; width: 100%; min-height: 3.6rem; max-height: 35vh; resize: vertical; font: inherit; font-size: max(16px, 1em); background: var(--surface); color: var(--ink); border: 1px solid var(--stroke); border-radius: 8px; padding: 7px; }
+.chat-composer button { min-height: 44px; }
+.chat-composer .character-primary { background: var(--accent); color: var(--on-accent); border: 1px solid transparent; border-radius: 9px; }
+.chat-composer button:disabled { opacity: .58; }
+.chat-save-state { min-height: 1.3em; }

@@ -41,7 +41,7 @@ test('STEP 2 text backup and room snapshot upgrade without touching original tex
   const old = v1();
   const json = await backupV1(old);
   const result = await decodeBackup(json);
-  assert.equal(result.dataset.schemaVersion, 3);
+  assert.equal(result.dataset.schemaVersion, 4);
   assert.equal(result.dataset.characters[0].profile.description, '共通');
   assert.equal(result.dataset.characters[0].profile.voice, '穏やか');
   assert.equal(result.dataset.characters[0].profile.age, '');
@@ -63,6 +63,9 @@ test('mixed SQLite journal upgrades historical revisions and rolls back safely',
   const oldWorld = { ...v2().worlds[0], description: '更新した現在の世界' };
   const rawV2 = JSON.stringify({ schemaVersion: 2, changes: [{ collection: 'worlds', id: oldWorld.id, record: oldWorld }] });
   db.prepare('INSERT INTO tnv2_journal VALUES (2, ?, ?)').run('step-3', rawV2);
+  const priorV3 = { ...story().messages[0], sent: { role: 'user', content: '送信履歴は維持' } };
+  const v3 = JSON.stringify({ schemaVersion: 3, changes: [{ collection: 'messages', id: priorV3.id, record: priorV3 }] });
+  db.prepare('INSERT INTO tnv2_journal VALUES (3, ?, ?)').run('step-4', v3);
   const port = new SQLiteStorage(async (query, params = []) => {
     const statement = db.prepare(query);
     if (/^SELECT|^PRAGMA user_version$/.test(query)) return statement.all(...params);
@@ -71,6 +74,9 @@ test('mixed SQLite journal upgrades historical revisions and rolls back safely',
   });
   const saves = new Saves(port);
   await saves.open();
+  assert.equal(saves.snapshot().messages[0].sent.content, '送信履歴は維持');
+  const backup3 = await decodeBackup(await backupV1({ ...story(), schemaVersion: 3 }));
+  assert.equal(backup3.dataset.schemaVersion, 4);
   assert.equal(saves.snapshot().worlds[0].description, '更新した現在の世界');
   assert.equal(saves.snapshot().rooms[0].snapshot.world.description, '日本語');
   const old = await decodeBackup(await backupV1(v2()));
@@ -83,7 +89,7 @@ test('mixed SQLite journal upgrades historical revisions and rolls back safely',
   await recovery.restoreRevision(1, preview.expectedRevision, 'before-restore', now);
   assert.equal((await port.load()).data.characters[0].profile.age, '');
   assert.equal(db.prepare('SELECT payload FROM tnv2_journal WHERE revision=1').get().payload, raw);
-  db.prepare('INSERT INTO tnv2_journal VALUES (6, ?, ?)').run('bad', '{"schemaVersion":77,"changes":[]}');
+  db.prepare('INSERT INTO tnv2_journal VALUES (7, ?, ?)').run('bad', '{"schemaVersion":77,"changes":[]}');
   assert.equal(db.prepare('SELECT payload FROM tnv2_journal WHERE revision=2').get().payload, rawV2);
   await assert.rejects(port.load(), /unsupported/);
   assert.equal((await port.load(1)).data.characters[0].profile.name, '花');

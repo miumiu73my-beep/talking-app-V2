@@ -47,6 +47,14 @@ export function validateConversation(data: Dataset, check: (valid: unknown, deta
     check(message.sent === null || (message.sent.role !== 'system' &&
       (message.origin === 'legacy' || message.sent.role === (message.origin === 'ai' ? 'assistant' : 'user'))),
     'Invalid outbound role for message origin');
+    if (message.composition) {
+      const { mode, actorId } = message.composition;
+      const characterMode = mode !== 'free' && mode !== 'direction';
+      const part = message.display[0];
+      check(message.origin === 'user' && message.generationId === null && message.display.length === 1 &&
+        (characterMode ? actorId !== null && controls.get(message.roomId)?.get(actorId) === 'user-only' : actorId === null) &&
+        part?.kind === (characterMode ? mode : 'narration') && part?.speakerId === actorId, 'Invalid user composition');
+    }
     for (const segment of message.display) {
       if (segment.kind === 'narration') {
         check(segment.speakerId === null, 'Narration has no speaker');
@@ -64,6 +72,11 @@ export function validateConversation(data: Dataset, check: (valid: unknown, deta
   const draftBranches = new Set<string>();
   for (const draft of data.drafts) {
     check(scope(draft) && (draft.deletedAt !== null || !draftBranches.has(draft.branchId)), 'Invalid draft scope or duplicate draft');
+    if (draft.composer) {
+      const { actorId, position } = draft.composer;
+      check(actorId === null || controls.get(draft.roomId)?.get(actorId) === 'user-only', 'Invalid draft actor');
+      check(position === null || messages.get(position.messageId)?.roomId === draft.roomId, 'Invalid draft reading position');
+    }
     if (draft.deletedAt === null) draftBranches.add(draft.branchId);
   }
 }
