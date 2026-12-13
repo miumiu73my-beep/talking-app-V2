@@ -2,7 +2,8 @@ import type { LlmPort, StreamResult } from './ports/llm.ts';
 import type { Saves } from './saves.ts';
 import { assembleRequest } from '../llm/request.ts';
 import type { PromptParts } from '../llm/request.ts';
-import type { Generation } from '../core/domain/conversation.ts';
+import { planTurn } from '../chat/turns.ts';
+import type { Generation, RoleplayTurn } from '../core/domain/conversation.ts';
 
 type Outcome = 'completed' | 'stopped' | 'timeout' | 'error';
 export type GenerationReport = {
@@ -15,7 +16,8 @@ export type GenerationReport = {
 export type LiveGeneration = { id: string; roomId: string; branchId: string; raw: string;
   phase: 'preparing' | 'waiting' | 'streaming' | 'stopping' | 'saving' };
 type Active = LiveGeneration & { cancel: (reason: 'stopped' | 'timeout') => void; stopReason: 'stopped' | 'timeout' | null };
-type Start = { id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number };
+type Start = { id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number;
+  links?: RoleplayTurn['inputs']; retryId?: string };
 type Events = { clock?: () => number; date?: () => string; report?: (report: GenerationReport) => void };
 
 export class Generate {
@@ -89,11 +91,23 @@ export class Generate {
     }
     const prior = this.saves.priorRequest(input.roomId, input.branchId);
     const request = assembleRequest(input.prompt);
+    if (input.links) {
+      const { messages, attempts } = this.saves.roleplayContext(input);
+      const last = input.links[input.links.length - 1];
+      const plan = planTurn(messages, attempts, input.branchId, last?.messageId ?? '', input.retryId);
+      if (plan.inputs.length !== input.links.length || plan.inputs.some(({ message, prior }, index) => {
+        const link = input.links?.[index];
+        return link?.messageId !== message.id || (prior && request[link.requestIndex]?.content !== prior.content);
+      })) throw new Error('入力一覧が変わりました。送信内容を確認してください。');
+    }
     const time = this.date();
     const generation: Generation = {
       id: input.id, roomId: input.roomId, branchId: input.branchId,
       createdAt: time, updatedAt: time, deletedAt: null, state: 'streaming',
       nativeEnd: 'unknown', raw: '', error: null, request,
+      ...(input.links ? { state: 'pending' as const, nativeEnd: 'not-started' as const,
+        turn: { inputs: structuredClone(input.links), dispatch: 'prepared' as const, resolution: 'open' as const,
+          acceptedId: null, format: 1 as const } } : {}),
     };
     const controller = new AbortController();
     let notifyStop: (reason: 'stopped' | 'timeout') => void = () => {};
@@ -126,6 +140,12 @@ export class Generate {
       let firstTextAt: number | null = null;
       let outcome: Outcome = active.stopReason ?? 'error';
       let result: StreamResult | undefined;
+      if (generation.turn && active.stopReason === null) {
+        generation.turn.dispatch = 'attempted';
+        generation.state = 'streaming';
+        generation.nativeEnd = 'unknown';
+        await this.persistResult(generation);
+      }
       if (active.stopReason === null) {
         sentAt = this.clock();
         active.phase = 'waiting';
@@ -162,23 +182,28 @@ export class Generate {
       generation.raw = active.raw;
       generation.nativeEnd = sentAt === null ? 'not-started' : result?.terminal ?? 'unknown';
       generation.state = outcome === 'completed' ? 'completed' : outcome === 'stopped' ? 'stopped' : 'failed';
+      if (generation.turn && result?.terminal === 'confirmed') generation.turn.dispatch = 'responded';
       generation.error = outcome === 'timeout' ? 'timeout' : outcome === 'error' ? 'generation-error' : null;
       generation.updatedAt = this.date();
-      this.saves.edit(data => {
-        const index = data.generations.findIndex(candidate => candidate.id === generation.id);
-        if (index < 0) throw new Error('Generation candidate is missing');
-        data.generations[index] = generation;
-      }, 'ai');
       try {
         this.report?.({ outcome, prior, generation: structuredClone(generation),
           timing: { sentAt, firstEventAt, firstTextAt, endedAt }, exactTokens: result?.exactTokens });
       } catch { /* An observer failure must not prevent saving the candidate. */ }
-      await this.saves.flush();
+      await this.persistResult(generation);
       return generation;
     } finally {
       this.active = null;
       release();
       this.publish();
     }
+  }
+
+  private async persistResult(generation: Generation) {
+    this.saves.edit(data => {
+      const index = data.generations.findIndex(candidate => candidate.id === generation.id);
+      if (index < 0) throw new Error('Generation candidate is missing');
+      data.generations[index] = generation;
+    }, 'ai');
+    await this.saves.flush();
   }
 }

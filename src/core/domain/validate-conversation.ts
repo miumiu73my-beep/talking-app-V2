@@ -28,6 +28,7 @@ export function validateConversation(data: Dataset, check: (valid: unknown, deta
   rejectCycles(data.branches, item => item.fork?.branchId, check);
   const scope = (record: { roomId: string; branchId: string }) => branches.get(record.branchId)?.roomId === record.roomId;
   const sequences = new Set<string>();
+  const replyCounts = new Map<string, number>();
   for (const message of data.messages) {
     check(scope(message) && message.display.length > 0, 'Invalid message scope or content');
     const sequence = message.branchId + ':' + message.sequence;
@@ -37,6 +38,7 @@ export function validateConversation(data: Dataset, check: (valid: unknown, deta
     if (fork) check(message.sequence > (messages.get(fork.messageId)?.sequence ?? -1), 'Message precedes branch fork');
     const generated = message.generationId === null ? undefined : generations.get(message.generationId);
     if (message.generationId !== null) {
+      replyCounts.set(message.generationId, (replyCounts.get(message.generationId) ?? 0) + 1);
       check(generated?.roomId === message.roomId && generated.branchId === message.branchId &&
         !['pending', 'streaming'].includes(generated.state), 'Invalid message generation reference');
     }
@@ -65,7 +67,38 @@ export function validateConversation(data: Dataset, check: (valid: unknown, deta
       if (message.origin === 'ai' || generated) check(aiCanControl(role), 'AI cannot control a user-only character');
     }
   }
-  for (const generation of data.generations) check(scope(generation), 'Invalid generation scope');
+  const accepted = new Set<string>();
+  for (const generation of data.generations) {
+    check(scope(generation), 'Invalid generation scope');
+    const { turn } = generation;
+    if (!turn) continue;
+    const last = turn.inputs[turn.inputs.length - 1];
+    check(last && last.requestIndex === generation.request.length - 1, 'Missing current input in generation request');
+    let sequence = -1;
+    let requestIndex = -1;
+    for (const input of turn.inputs) {
+      const message = messages.get(input.messageId);
+      check(message?.roomId === generation.roomId && message.branchId === generation.branchId &&
+        message.origin === 'user' && message.sent === null && message.sequence > sequence &&
+        input.requestIndex > requestIndex && generation.request[input.requestIndex]?.role === 'user',
+        'Invalid generation input link');
+      sequence = message?.sequence ?? sequence;
+      requestIndex = input.requestIndex;
+    }
+    check(turn.dispatch !== 'prepared' || (generation.nativeEnd === 'not-started' && turn.resolution !== 'accepted'),
+      'Prepared generation could not have reached native inference');
+    check(turn.dispatch !== 'responded' || ['confirmed', 'host-restarted'].includes(generation.nativeEnd),
+      'Invalid generation response status');
+    const reply = turn.acceptedId === null ? undefined : messages.get(turn.acceptedId);
+    const replies = replyCounts.get(generation.id) ?? 0;
+    if (turn.resolution === 'accepted') {
+      const target = last?.messageId ?? '';
+      check(turn.dispatch === 'responded' && generation.state === 'completed' &&
+        reply?.generationId === generation.id && reply.origin === 'ai' && reply.sequence > sequence &&
+        reply.sent?.role === 'assistant' && replies === 1 && !accepted.has(target), 'Invalid or duplicate accepted generation');
+      accepted.add(target);
+    } else check(turn.acceptedId === null && replies === 0, 'Unaccepted generation cannot have a confirmed reply');
+  }
   for (const memory of data.memories) {
     check(scope(memory) && (!memory.userConfirmed || memory.author === 'user'), 'Invalid memory scope or confirmation');
   }

@@ -1,0 +1,10 @@
+# STEP 6 開発記録
+
+基点はGitHub codex/step-5-chat の 3d950af0f2b29e58e062ca8aca0bd7dc0767ff1e。STEP 2〜4が祖先。作業ブランチは codex/step-6-generation。Node.js 22.16.0。npm ciはオフラインキャッシュに未取得の依存があり、ロック済み依存を通常取得して成功。基点99件と共通検査に成功。
+
+共通検査は architecture、全テスト、typecheck、build、verify、review。Layla実機は未検証。
+| STEP | 内容と検証 | コミット |
+|---|---|---|
+| [6-1](step-6-1.md) | 送信記録と版5、共通検査・101件通過 | この行の追加コミット |
+
+次はSTEP 6-2。

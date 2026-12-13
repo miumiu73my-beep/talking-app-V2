@@ -1,6 +1,6 @@
 import { legacyCharacter, legacyVariant, worldV2, scenarioV2, episodeV2, scenarioCastV2 } from './catalog.ts';
 import { legacyRoom, roomV2 } from './conversation.ts';
-import { legacyCollections, legacyDataset, collectionsV2, datasetV2, collectionsV3, datasetV3, SCHEMA_VERSION } from './dataset.ts';
+import { legacyCollections, legacyDataset, collectionsV2, datasetV2, collectionsV3, datasetV3, collectionsV4, datasetV4, SCHEMA_VERSION } from './dataset.ts';
 import type { Collection } from './dataset.ts';
 import { blankAppearance, blankProfile, inheritAppearance, inheritProfile } from './profile.ts';
 
@@ -23,9 +23,9 @@ function upgradeV1(key: Collection, record: unknown): unknown {
   return record;
 }
 
-export function upgradeRecord(version: 1 | 2 | 3, key: Collection, value: unknown): unknown {
-  if (version === 3) {
-    if (!collectionsV3[key]([value])) throw new Error('Malformed schema 3 storage record');
+export function upgradeRecord(version: 1 | 2 | 3 | 4, key: Collection, value: unknown): unknown {
+  if (version === 3 || version === 4) {
+    if (!(version === 3 ? collectionsV3 : collectionsV4)[key]([value])) throw new Error('Malformed storage record at schema ' + version);
     return value;
   }
   const record = version === 1 ? upgradeV1(key, value) : value;
@@ -48,7 +48,7 @@ export function upgradeRecord(version: 1 | 2 | 3, key: Collection, value: unknow
 }
 
 export function upgradeDataset(value: unknown): unknown {
-  if (!legacyDataset(value) && !datasetV2(value) && !datasetV3(value)) return value;
+  if (!legacyDataset(value) && !datasetV2(value) && !datasetV3(value) && !datasetV4(value)) return value;
   return { schemaVersion: SCHEMA_VERSION, ...Object.fromEntries(
     (Object.keys(collectionsV2) as Collection[]).map(key =>
       [key, value[key].map(record => upgradeRecord(value.schemaVersion, key, record))]),

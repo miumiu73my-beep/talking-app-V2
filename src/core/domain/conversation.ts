@@ -28,11 +28,23 @@ export const llmMessage = object({ role: oneOf('system', 'user', 'assistant'), c
 const segment = object({
   kind: oneOf('dialogue', 'action', 'thought', 'narration'), speakerId: nullable(id), text,
 });
-export const generation = object({
+const generationFields = {
   ...metadata, ...scope, state: oneOf('pending', 'streaming', 'completed', 'stopped', 'failed', 'interrupted'),
   nativeEnd: oneOf('not-started', 'unknown', 'confirmed', 'host-restarted'),
   raw: string, error: nullable(text), request: array(llmMessage),
+};
+export const generationV4 = object(generationFields);
+const turn = object({
+  inputs: array(object({ messageId: id, requestIndex: integer })),
+  dispatch: oneOf('prepared', 'attempted', 'responded'),
+  resolution: oneOf('open', 'accepted', 'discarded'),
+  acceptedId: nullable(id),
+  format: oneOf(1),
 });
+const roleplayGeneration = object({ ...generationFields, turn });
+export type RoleplayTurn = Shape<typeof turn>;
+export const generation: Rule<Shape<typeof roleplayGeneration> | (Shape<typeof generationV4> & { turn?: never })> =
+  (value): value is Shape<typeof generation> => generationV4(value) || roleplayGeneration(value);
 const messageFields = {
   ...metadata, ...scope, sequence: integer, state: oneOf('confirmed'),
   origin: oneOf('user', 'ai', 'legacy'), generationId: nullable(id), editedFromId: nullable(id),

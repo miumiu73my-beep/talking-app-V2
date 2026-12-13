@@ -35,6 +35,8 @@ export class HistoryIndex {
       before: min > 0 ? rows[min]?.sequence ?? null : null, after: end < rows.length ? rows[end - 1]?.sequence ?? null : null };
   }
 
+  confirmed(scope: ConversationScope): readonly Message[] { return this.timeline(scope); }
+
   sent(scope: ConversationScope): LlmMessage[] {
     return this.timeline(scope).flatMap(message => message.sent === null ? [] : [{ ...message.sent }]);
   }

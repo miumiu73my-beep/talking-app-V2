@@ -85,6 +85,15 @@ export class Saves {
     return draft ? structuredClone(draft) : undefined;
   }
 
+  roleplayContext(scope: ConversationScope) {
+    this.requireChatTarget(scope);
+    if (this.current.messages !== this.durable.data.messages || this.status !== 'saved') {
+      throw new Error('保存を完了してから生成してください。');
+    }
+    return { messages: this.history().confirmed(scope), attempts: this.current.generations.filter(item =>
+      item.roomId === scope.roomId && item.deletedAt === null && item.turn !== undefined) };
+  }
+
   chatCandidates(scope: ConversationScope) {
     return this.current.generations.filter(item => item.roomId === scope.roomId && item.branchId === scope.branchId &&
       !item.deletedAt && item.state !== 'pending' && (item.state !== 'streaming' || item.raw.length > 0))
@@ -420,6 +429,19 @@ export class Saves {
       const next = messages.get(message.id);
       if (!next || encode({ ...next, deletedAt: message.deletedAt, updatedAt: message.updatedAt }) !== encode(message)) {
         throw new Error('Confirmed history is immutable');
+      }
+    }
+    const generations = index(draft.generations);
+    for (const prior of this.current.generations) {
+      if (!prior.turn) continue;
+      const next = generations.get(prior.id);
+      const dispatchOrder = ['prepared', 'attempted', 'responded'];
+      if (!next?.turn || next.roomId !== prior.roomId || next.branchId !== prior.branchId ||
+          encode(next.request) !== encode(prior.request) || encode(next.turn.inputs) !== encode(prior.turn.inputs) ||
+          next.turn.format !== prior.turn.format || dispatchOrder.indexOf(next.turn.dispatch) < dispatchOrder.indexOf(prior.turn.dispatch) ||
+          (prior.turn.resolution !== 'open' && encode(next.turn) !== encode(prior.turn)) ||
+          (!['pending', 'streaming'].includes(prior.state) && (next.state !== prior.state || next.raw !== prior.raw))) {
+        throw new Error('Generation request and result are immutable');
       }
     }
     if (actor === 'ai') {
