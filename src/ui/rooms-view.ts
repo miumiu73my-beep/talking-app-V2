@@ -5,7 +5,7 @@ import { scenarioSettingText } from '../core/domain/scenario-preview.ts';
 import { action, element, label } from './character-dom.ts';
 import { castRoleLabel } from './cast-chooser.ts';
 
-export function renderRooms(service: Rooms, scenarios: Scenarios, session: DiagnosticSession) {
+export function renderRooms(service: Rooms, scenarios: Scenarios, session: DiagnosticSession, openChat: (id: string) => void) {
   const panel = element('section', undefined, 'character-workspace');
   panel.id = 'rooms';
   const title = element('div', undefined, 'character-heading');
@@ -40,9 +40,12 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
     if (busy) return;
     busy = true;
     status.textContent = '保存中…';
-    try { await session.exclusive(async () => { await work(); }); status.textContent = '保存済み'; after?.(); }
-    catch (error) { status.textContent = '操作を保存できませんでした。 ' + (error instanceof Error ? error.message : ''); }
-    finally { busy = false; draw(); }
+    try { await session.exclusive(async () => { await work(); }); status.textContent = '保存済み'; }
+    catch (error) {
+      status.textContent = '操作を保存できませんでした。 ' + (error instanceof Error ? error.message : '');
+      return;
+    } finally { busy = false; draw(); }
+    after?.();
   }
 
   function openCreate(initial?: string) {
@@ -92,7 +95,7 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
           }
           throw error;
         }
-      }, () => show(request.id));
+      }, () => { close(); openChat(request.id); });
     };
     form.onsubmit = event => { event.preventDefault(); void submit(); };
     form.append(element('h3', '新しいルーム'), label('シナリオ', names), label('開始エピソード', episode), label('ルーム名（必須）', name),
@@ -120,7 +123,7 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
         ...ep.details.segments.map(item => item.body)].filter(Boolean).join('\n\n'), 'transfer-status'));
     }
     view.append(details, element('p', changes.length ? '最新設定との差分　' + changes.join('、') : '保存時の設定は最新と一致しています。', 'character-muted'),
-      element('p', '会話の入力と生成は準備中です。', 'character-muted'));
+      element('p', 'ロールプレイ生成は準備中です。', 'character-muted'));
     if (room.deletedAt) view.append(action('ルームを復元', () => void run(() => service.change(id, room.updatedAt, { kind: 'restore' }), () => show(id))));
     else {
       const rename = element('input');
@@ -144,7 +147,7 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
     const value = service.detail(id)?.room;
     if (!value) return;
     if (value.deletedAt) { show(id); return; }
-    void run(() => service.change(id, value.updatedAt, { kind: 'open' }), () => show(id));
+    void run(() => service.change(id, value.updatedAt, { kind: 'open' }), () => { close(); openChat(id); });
   }
   function draw() {
     if (panel.closest('[hidden]')) return;
@@ -163,6 +166,7 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
       entry.append(element('h3', item.name), element('p', item.scenario + ' ／ ' + (item.episode ?? 'エピソードなし')),
         element('p', (item.favorite ? '★ ・ ' : '') + new Intl.DateTimeFormat('ja', { dateStyle: 'medium', timeStyle: 'short' })
           .format(new Date(item.lastUsedAt)), 'character-muted'), child);
+      if (!item.deletedAt) entry.append(action('ルーム設定', () => { if (allows()) show(item.id); }));
       return entry;
     }));
     if (!rows.length) list.append(element('p', unavailable ? 'LaylaでSQLiteに接続してください。' :

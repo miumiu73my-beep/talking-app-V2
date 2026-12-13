@@ -1,3 +1,5 @@
+import { Chat } from '../application/chat.ts';
+import { renderChat } from '../ui/chat-view.ts';
 import { renderHome } from '../ui/home-view.ts';
 import type { ScreenId } from '../ui/startup-view.ts';
 import { ScenarioTransfer } from '../application/scenario-transfer.ts';
@@ -50,7 +52,10 @@ export function start(root: HTMLElement): void {
   const episodes = new Episodes(saves);
   const scenarioService = new Scenarios(saves);
   const roomService = new Rooms(saves);
-  const rooms = renderRooms(roomService, scenarioService, session);
+  const chat = renderChat(new Chat(saves), images, session, () => go('scenarios', () => showRooms()));
+  const rooms = renderRooms(roomService, scenarioService, session, id => {
+    go('chat', () => chat.open(id));
+  });
   const scenarios = renderScenarios(scenarioService, session, images, {
     transfer: renderScenarioTransfer(new ScenarioTransfer(saves, scenarioService, catalog), session),
     start: id => go('scenarios', () => showRooms(() => rooms.openCreate(id))),
@@ -108,6 +113,7 @@ export function start(root: HTMLElement): void {
   });
   go = renderStartup(root, view, {
     home,
+    chat: { node: chat.node, close: chat.close },
     characters: { node: characters.panel, leave: characters.canLeave, close: characters.close, refresh: characters.refresh },
     scenarios: { node: storyScreen, leave: () => rooms.panel.hidden ? scenarios.canLeave() : rooms.allows(),
       close: () => { scenarios.close(); rooms.close(); }, refresh: refreshStories },

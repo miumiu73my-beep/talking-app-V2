@@ -1,9 +1,9 @@
 import type { StartupView } from '../application/startup.ts';
 import { action, element } from './character-dom.ts';
 
-export type ScreenId = 'home' | 'characters' | 'scenarios' | 'worlds' | 'settings';
+export type ScreenId = 'home' | 'characters' | 'scenarios' | 'worlds' | 'settings' | 'chat';
 export type Screen = { node: HTMLElement; leave?: () => boolean; close?: () => void; refresh?: () => void };
-const labels: Record<ScreenId, string> = {
+const labels: Partial<Record<ScreenId, string>> = {
   home: 'ホーム', characters: 'キャラクター', scenarios: 'シナリオ', worlds: '世界観・設定集', settings: '設定・データ管理',
 };
 
@@ -16,15 +16,18 @@ export function renderStartup(root: HTMLElement, view: StartupView, screens: Rec
   const content = element('div', undefined, 'app-content');
   root.replaceChildren(header, content);
   const scroll = new Map<ScreenId, number>();
-  const routes = Object.keys(labels) as ScreenId[];
+  const routes = Object.keys(screens) as ScreenId[];
   const buttons = new Map<ScreenId, HTMLButtonElement>();
   let active: ScreenId | undefined;
   for (const id of routes) {
-    const control = action(labels[id], () => go(id));
-    control.dataset.route = id;
-    control.setAttribute('aria-controls', 'screen-' + id);
-    nav.append(control);
-    buttons.set(id, control);
+    const name = labels[id];
+    if (name) {
+      const control = action(name, () => go(id));
+      control.dataset.route = id;
+      control.setAttribute('aria-controls', 'screen-' + id);
+      nav.append(control);
+      buttons.set(id, control);
+    }
     const screen = screens[id].node;
     screen.id = 'screen-' + id;
     screen.hidden = true;
@@ -38,6 +41,7 @@ export function renderStartup(root: HTMLElement, view: StartupView, screens: Rec
       screens[active].close?.();
     }
     active = id;
+    root.classList.toggle('chat-active', id === 'chat');
     for (const route of routes) {
       screens[route].node.hidden = route !== id;
       if (route === id) buttons.get(route)?.setAttribute('aria-current', 'page');
