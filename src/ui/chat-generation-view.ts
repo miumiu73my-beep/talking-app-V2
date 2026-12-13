@@ -49,11 +49,11 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   function refresh() {
     const pin = follow?.();
     const current = service.live(scope);
-    const label = generationLabels(current?.phase, service.blocked);
+    const label = !current && service.running ? '別のルームまたは診断で生成中' : generationLabels(current?.phase, service.blocked);
     if (phase.textContent !== label) phase.textContent = label;
     stop.hidden = !current;
     stop.disabled = !current || current.phase === 'stopping' || current.phase === 'saving';
-    start.disabled = pending || service.blocked || !!current;
+    start.disabled = pending || service.blocked || service.running;
     retry.hidden = service.state !== 'failed';
     stream.hidden = !current;
     const text = current?.raw ?? '';

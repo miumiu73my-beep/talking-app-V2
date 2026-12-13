@@ -1,5 +1,6 @@
-import { draft as draftRule } from '../core/domain/conversation.ts';
-import type { DraftComposer, Message } from '../core/domain/conversation.ts';
+import { prepareInput } from '../chat/composer.ts';
+import { draft as draftRule, message as messageRule } from '../core/domain/conversation.ts';
+import type { DraftComposer, InputMode, Message } from '../core/domain/conversation.ts';
 import { recordMeta, touch } from './catalog-record.ts';
 import { HistoryIndex } from '../chat/history.ts';
 import type { ConversationScope } from '../chat/history.ts';
@@ -118,36 +119,86 @@ export class Saves {
 
   chatPosition(scope: ConversationScope, id: string) { return this.history().position(scope, id); }
 
-  /** Draft-only update. Immutable history, snapshots and unrelated arrays are shared. */
+  /** Replace just the active draft while reusing the durable history and catalog. */
   stageChatDraft(scope: ConversationScope, input: string, composer: DraftComposer): void {
-    if (this.status === 'unloaded' || this.replacing || this.needsReopen) throw new Error('現在は下書きを編集できません。');
-    const room = this.current.rooms.find(item => item.id === scope.roomId && !item.deletedAt && item.id !== diagnosticIds.room);
-    if (!room || !this.chatBranch(scope)) throw new Error('下書きの保存先がありません。');
-    if (composer.actorId !== null && !room.snapshot.cast.some(member =>
-        member.characterId === composer.actorId && member.control === 'user-only')) throw new Error('下書きの担当が無効です。');
+    const room = this.requireChatTarget(scope);
+    this.validateDraftActor(room, composer.actorId);
     if (composer.position && this.chatPosition(scope, composer.position.messageId) === undefined) throw new Error('表示位置がこの分岐にありません。');
+    const drafts = this.updateChatDraft(scope, input, composer, new Date().toISOString());
+    if (drafts !== this.current.drafts) this.stageChat({ ...this.current, drafts });
+  }
+
+  /** The two records below are committed together through the existing Saves journal. */
+  stageChatInput(scope: ConversationScope, id: string, content: string, mode: InputMode, actorId: string | null): void {
+    const room = this.requireChatTarget(scope);
+    const prepared = prepareInput(room.snapshot, content, mode, actorId);
+    this.validateDraftActor(room, actorId);
+    const prior = this.current.messages.find(message => message.id === id);
+    if (prior) {
+      const saved = prior.display[0];
+      const next = prepared.display[0];
+      if (prior.roomId !== scope.roomId || prior.branchId !== scope.branchId || prior.deletedAt !== null || prior.origin !== 'user' ||
+          prior.sent !== null || prior.display.length !== 1 || saved?.kind !== next?.kind || saved?.text !== next?.text ||
+          saved?.speakerId !== next?.speakerId || prior.composition?.mode !== prepared.composition.mode ||
+          prior.composition.actorId !== prepared.composition.actorId) {
+        throw new Error('入力の確定IDが既に使用されています。');
+      }
+      return;
+    }
+    if (this.hasRecordId(id)) throw new Error('入力の確定IDが既に使用されています。');
+    const time = new Date().toISOString();
+    const item: Message = { ...recordMeta(id, time), roomId: scope.roomId, branchId: scope.branchId,
+      sequence: this.history().nextSequence(scope), state: 'confirmed', origin: 'user', ...prepared,
+      sent: null, generationId: null, editedFromId: null };
+    if (!messageRule(item)) throw new Error('入力の形式が不正です。');
+    const drafts = this.updateChatDraft(scope, '', { mode, actorId, position: null }, time, id);
+    this.stageChat({ ...this.current, drafts, messages: [...this.current.messages, item] });
+  }
+
+  chatInputSaved(scope: ConversationScope, id: string) {
+    return this.durable.data.messages.some(item => item.id === id && item.roomId === scope.roomId && item.branchId === scope.branchId);
+  }
+
+  private requireChatTarget(scope: ConversationScope) {
+    if (this.status === 'unloaded' || this.replacing || this.needsReopen) throw new Error('現在はチャットを編集できません。');
+    const room = this.current.rooms.find(item => item.id === scope.roomId && !item.deletedAt && item.id !== diagnosticIds.room);
+    if (!room || !this.chatBranch(scope)) throw new Error('ルームまたは分岐を開けません。');
+    return room;
+  }
+
+  private validateDraftActor(room: Dataset['rooms'][number], id: string | null) {
+    if (id !== null && !room.snapshot.cast.some(member => member.characterId === id && member.control === 'user-only')) {
+      throw new Error('下書きの担当が無効です。');
+    }
+  }
+
+  private updateChatDraft(scope: ConversationScope, input: string, composer: DraftComposer, time: string, messageId?: string) {
     const drafts = this.current.drafts;
     const index = drafts.findIndex(item => item.roomId === scope.roomId && item.branchId === scope.branchId && item.deletedAt === null);
     const prior = drafts[index];
-    if (prior?.input === input && encode(prior.composer) === encode(composer)) return;
-    const time = new Date().toISOString();
+    if (prior?.input === input && encode(prior.composer) === encode(composer)) return drafts;
     const metadata = prior ? { id: prior.id, createdAt: prior.createdAt, updatedAt: touch(prior.updatedAt, time), deletedAt: null }
       : recordMeta(crypto.randomUUID(), time);
-    if (!prior && collectionNames.some(key => this.current[key].some(record => record.id === metadata.id))) {
-      throw new Error('下書きIDが重複しています。');
-    }
-    const record = { ...metadata, ...scope, input, composer: structuredClone(composer) };
+    if (!prior && (metadata.id === messageId || this.hasRecordId(metadata.id))) throw new Error('下書きIDが重複しています。');
+    const record = { ...metadata, roomId: scope.roomId, branchId: scope.branchId, input, composer: structuredClone(composer) };
     if (!draftRule(record)) throw new Error('下書きの形式が不正です。');
     const next = [...drafts];
     if (index < 0) next.push(record);
     else next[index] = record;
-    this.current = { ...this.current, drafts: next };
+    return next;
+  }
+
+  private hasRecordId(id: string) {
+    return collectionNames.some(key => this.current[key].some(record => record.id === id));
+  }
+
+  private stageChat(data: Dataset) {
+    this.current = data;
     this.revisionInMemory++;
     if (!this.active) this.status = 'dirty';
   }
 
   chatSent(scope: ConversationScope) { return this.history().sent(scope); }
-  chatNextSequence(scope: ConversationScope) { return this.history().nextSequence(scope); }
 
   checkpointOptions() {
     return this.current.checkpoints.filter(point => point.deletedAt === null)

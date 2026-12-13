@@ -8,6 +8,7 @@ export class ChatGeneration {
   constructor(engine: Generate, saves: Saves) { this.engine = engine; this.saves = saves; }
   get mock() { return this.engine.connection === 'mock'; }
   get version() { return this.saves.dataVersion; }
+  get running() { return this.engine.running; }
   get blocked() { return this.saves.nativeEndUnknown; }
   get state() { return this.saves.state; }
   subscribe(listener: () => void) { return this.engine.subscribe(listener); }

@@ -15,8 +15,8 @@ export function getStartupView(): StartupView {
     title: buildInfo.name,
     subtitle: buildInfo.stage + ' · v' + buildInfo.version,
     heading: '開発版',
-    detail: '世界観を登録し、キャラクターを配役して物語のルームを作成できます。',
+    detail: 'ルームを再開して保存済みの会話を読み、入力を記録できます。',
     environment: 'TypeScript / Vite / SDK ' + buildInfo.sdkVersion,
-    limitations: 'ロールプレイ画面は未実装です。',
+    limitations: '通常チャットのロールプレイ生成は未実装です。',
   });
 }

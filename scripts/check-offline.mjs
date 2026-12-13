@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -100,7 +100,10 @@ try {
     })()` });
     assert.equal(verified.result.value, true, verified.exceptionDetails?.exception?.description);
   }
-  if (process.argv.includes('--characters') || process.argv.includes('--scenarios')) {
+  const chats = process.argv.includes('--chat');
+  const scenarios = chats || process.argv.includes('--scenarios');
+  if (chats) assert.doesNotMatch(html, /mock-other-room|開発用Mock。合成データ/u, 'mock fixtures leaked into the production bundle');
+  if (process.argv.includes('--characters') || scenarios) {
     await checkCharacters();
     assert.equal(bindingError, undefined, 'simulated bridge error');
   }
@@ -222,7 +225,7 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
         await until('return cards().length === 1 && cards()[0] === "冬🌙";', 'search did not filter the catalog');
         await evaluate('input("検索",""); const sort = field("並べ替え"); sort.value = "recent"; sort.dispatchEvent(new Event("change"));');
         await until('return cards()[0] === "春🌸";', 'recent sort did not update');
-        if (process.argv.includes('--scenarios')) await exerciseScenarios();
+        if (scenarios) await exerciseScenarios();
         await evaluate('go("characters");');
       } else {
         await evaluate('const first = document.querySelector(".character-card"); first.querySelector("details").open = true; button("編集", first).click();');
@@ -261,11 +264,16 @@ button("取り込みを確認",section).click();`);
           assert.equal(await evaluate('return Array.from(document.querySelectorAll("#screen-characters em")).length;'), 0);
         }
       }
-      if (width !== 390 && process.argv.includes('--scenarios')) {
+      if (width !== 390 && scenarios) {
         await evaluate('go("home"); button("前回のルームから再開",screen("home")).click();');
-        await until('return !screen("scenarios").hidden && document.querySelector("#rooms aside h3")?.textContent === "灯台の物語🌊";',
+        await until('return !screen("chat").hidden && screen("chat").querySelector("h2")?.textContent === "灯台の物語🌊";',
           'home failed to resume the previously persisted room');
-        await evaluate('go("home");');
+        if (chats) {
+          assert.equal(await evaluate('return field("メッセージ入力",screen("chat")).value;'), '翌日の原稿🌙');
+          assert.equal(await evaluate('return field("入力モード",screen("chat")).value;'), 'thought');
+          await checkViews(width);
+        }
+        await evaluate('button("ホームへ戻る",screen("chat")).click();');
       }
       assert.equal(await evaluate('return document.documentElement.scrollWidth <= innerWidth;'), true);
     }
@@ -315,14 +323,126 @@ input("ルーム名（必須）","灯台の物語🌊",document.querySelector("#
       await evaluate('button("ルームを作成",document.querySelector("#rooms")).click();');
       await until('return button("作成の保存を再試行")?.hidden === false;', 'failed room was not held for retry');
       await evaluate('button("作成の保存を再試行").click();');
-      await until('return document.querySelector("#rooms aside h3")?.textContent === "灯台の物語🌊";', 'room was not created on retry');
-      assert.equal(await evaluate('return document.querySelectorAll("#rooms [data-room-id]").length;'), 1);
-      assert.match(await evaluate('return document.querySelector("#rooms aside").innerText;'), /海に灯がともった/);
-      await evaluate('go("home");');
+      await until('return !screen("chat").hidden && screen("chat").querySelector("h2")?.textContent === "灯台の物語🌊";', 'room was not created on retry');
+      assert.match(await evaluate('return screen("chat").querySelector(".chat-opening").innerText;'), /海に灯がともった/);
+      assert.equal(await evaluate('return screen("chat").querySelectorAll(".chat-message").length;'), 0);
+      if (chats) await exerciseChat();
+      await evaluate('button("ホームへ戻る",screen("chat")).click();');
       assert.equal(await evaluate('return button("前回のルームから再開",screen("home")).disabled;'), false);
     }
-    assert.equal(generationCalls, 0, 'character management must never send inference requests');
-    if (process.argv.includes('--scenarios')) console.log('World → scenario → cast → episode → room save/retry → home resume verified in Chromium.');
+
+    async function exerciseChat() {
+      await evaluate(`const chat = screen("chat");
+const editor = field("メッセージ入力",chat);
+editor.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+input("メッセージ入力", "春の台詞🌸\\n<em>原文</em>",chat);
+if (!button("入力を確定",chat).disabled) throw new Error("IME composition did not inhibit confirmation");
+editor.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true}));
+editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));`);
+      await until('return screen("chat").querySelector(".chat-save-state").textContent === "保存済み";', 'draft not persisted');
+      failSave = true;
+      await evaluate('const send = button("入力を確定",screen("chat")); send.click(); send.click();');
+      await until('return screen("chat").querySelector(".chat-save-state").textContent.includes("保存失敗");', 'failed input was not retained');
+      assert.equal(await evaluate('return screen("chat").querySelectorAll(".chat-message").length;'), 0);
+      acceptDialog = false;
+      await evaluate('button("ホームへ戻る",screen("chat")).click();');
+      assert.match(dialogs.at(-1), /保存できていない/);
+      assert.equal(await evaluate('return screen("chat").hidden;'), false);
+      await evaluate('button("確定の保存を再試行",screen("chat")).click();');
+      await until('return screen("chat").querySelectorAll(".chat-message").length === 1;', 'retry did not confirm exactly once');
+      assert.match(await evaluate('return screen("chat").querySelector(".chat-side-user").textContent;'), /春の台詞🌸\n<em>原文<\/em>/);
+      assert.equal(await evaluate('return screen("chat").querySelector(".chat-message em") === null;'), true);
+      await checkViews(390);
+      await evaluate(`const chat = screen("chat");
+const menu = group("チャットメニュー",chat); menu.open = true;
+const search = chat.querySelector(".chat-search input");
+search.value = "春の台詞";
+button("検索",menu).click();`);
+      await until('return screen("chat").querySelector(".chat-search")?.parentElement.textContent.includes("1件");', 'chat keyword search did not find text');
+      await evaluate(`const chat=screen("chat"); group("チャットメニュー",chat).open=false;
+choose("入力モード","心理",chat); input("メッセージ入力","翌日の原稿🌙",chat);`);
+      await until('return screen("chat").querySelector(".chat-save-state").textContent === "保存済み";', 'second draft did not persist');
+      acceptDialog = true;
+    }
+
+    async function checkViews(width) {
+      const modes = await evaluate(`const chat = screen("chat"); const menu = group("チャットメニュー",chat); menu.open = true;
+const before = Array.from(chat.querySelectorAll(".chat-message"));
+const modes = ["小説","シンプル","チャット"].map(name => {
+  choose("表示モード",name,chat);
+  if (before.some((node,index) => node !== chat.querySelectorAll(".chat-message")[index])) throw new Error("mode rebuilt message nodes");
+  return chat.dataset.chatMode;
+});
+input("文字サイズ","23",chat);
+if (getComputedStyle(chat.querySelector(".chat-log")).fontSize !== "23px") throw new Error("font size did not apply");
+menu.open = false;
+const composer = chat.querySelector(".chat-composer").getBoundingClientRect();
+if (document.documentElement.scrollWidth > innerWidth || composer.bottom > visualViewport.height + 1) throw new Error("layout overflow " + [document.documentElement.scrollWidth, innerWidth, composer.bottom, visualViewport.height]);
+if (!button("Mockストリーミングを開始",chat).hidden) throw new Error("Mock exposed in production");
+if (chat.querySelectorAll(".chat-opening").length !== 1) throw new Error("duplicate opening");
+return modes;`);
+      assert.deepEqual(modes, ['novel', 'simple', 'chat'], 'chat display modes at ' + width + 'px');
+    }
+
+    async function exerciseMock() {
+      const mock = await readFile(resolve(process.env.TNV_CHAT_MOCK_HTML), 'utf8');
+      await call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      await call('Emulation.setDeviceMetricsOverride', { width: 834, height: 1194, deviceScaleFactor: 1, mobile: true });
+      await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+      const nav = await call('Page.navigate', { url: loopbackOrigin + '/' });
+      await until('return location.origin !== "null" && document.readyState === "complete";', 'mock page did not load');
+      await call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+      await call('Page.setDocumentContent', { frameId: nav.frameId, html: mock });
+      await until('return document.body.innerText.includes("開発用Mock") && screen("home").innerText.includes("岬の灯り");', 'mock fixtures unavailable');
+      const open = name => evaluate('Array.from(screen("home").querySelectorAll(".home-row")).find(node => node.firstChild.textContent === ' + JSON.stringify(name) + ').click();');
+      await open('岬の灯り');
+      await until('return screen("chat").querySelectorAll(".chat-message").length === 2;', 'mock room did not render fixtures');
+      const directory = process.env.TNV_CHAT_SCREENSHOTS;
+      if (directory) await mkdir(directory, { recursive: true });
+      for (const [label, key] of [['チャット', 'chat'], ['小説', 'novel'], ['シンプル', 'simple']]) {
+        await evaluate('const chat = screen("chat"); choose("表示モード",' + JSON.stringify(label) + ',chat); chat.querySelector(".chat-log").scrollTop = 0;');
+        if (directory) {
+          const screenshot = await call('Page.captureScreenshot', { format: 'png' });
+          await writeFile(join(directory, key + '.png'), Buffer.from(screenshot.data, 'base64'));
+        }
+      }
+      await evaluate(`const list = screen("chat").querySelector(".chat-messages");
+window.tnvTestMutations = 0;
+new MutationObserver(records => { window.tnvTestMutations += records.length; }).observe(list, {childList:true,subtree:true,characterData:true});
+button("Mockストリーミングを開始",screen("chat")).click();`);
+      await until('return screen("chat").innerText.includes("応答待ち");', 'mock wait was not rendered');
+      await until('return screen("chat").querySelector(".chat-live").innerText.includes("遠くの灯りが");', 'mock stream did not render a chunk');
+      await evaluate('button("停止要求",screen("chat")).click();');
+      await until('return !!group("未採用候補 ／ 停止済み",screen("chat"));', 'candidate missing after stop');
+      assert.equal(await evaluate('const candidate = group("未採用候補 ／ 停止済み",screen("chat")); return button("採用",candidate).disabled;'), true);
+      assert.equal(await evaluate('return screen("chat").querySelectorAll(".chat-message").length;'), 2);
+      assert.equal(await evaluate('return window.tnvTestMutations;'), 0, 'streaming rewrote the message list');
+      await evaluate('button("ホームへ戻る",screen("chat")).click();');
+      await open('となりの岬');
+      await until('return screen("chat").querySelector("h2")?.textContent === "となりの岬";', 'mock room switch failed');
+      assert.match(await evaluate('return screen("chat").innerText;'), /推論終了未確認/);
+      assert.equal(await evaluate('return screen("chat").innerText.includes("遠くの灯りが") || !!screen("chat").querySelector("details.chat-candidate");'), false);
+      await evaluate('button("ホームへ戻る",screen("chat")).click();');
+      await open('長い物語');
+      await until('return screen("chat").querySelectorAll(".chat-message").length === 40;', 'long history initial page was not 40 rows');
+      assert.equal(await evaluate(`const chat=screen("chat"); const log=chat.querySelector(".chat-log");
+const anchor=chat.querySelector('[data-sequence="5170"]');
+log.scrollTop += anchor.getBoundingClientRect().top-log.getBoundingClientRect().top-20;
+const top=anchor.getBoundingClientRect().top;
+button("以前の会話を読み込む",chat).click();
+return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prepending moved the visible row');
+      await evaluate(`const chat=screen("chat"); for(let i=0;i<4;i++) button("以前の会話を読み込む",chat).click();`);
+      assert.equal(await evaluate('return screen("chat").querySelectorAll(".chat-message").length;'), 120);
+      assert.equal(await evaluate('return button("次の会話を読み込む",screen("chat")).hidden;'), false);
+      await evaluate('button("次の会話を読み込む",screen("chat")).click(); button("最新の会話へ",screen("chat")).click();');
+      assert.equal(await evaluate('return screen("chat").querySelector(".chat-message:last-child").dataset.sequence;'), '5199');
+      console.log('Development Mock: streaming, native stop gate, room isolation, and 5,200-message DOM window verified.');
+    }
+
+    if (chats && process.env.TNV_CHAT_MOCK_HTML) await exerciseMock();
+    assert.equal(generationCalls, 0, 'normal chat and catalog must never send inference requests');
+    if (scenarios) console.log('World → scenario → cast → episode → room save/retry → home resume verified in Chromium.');
+    if (chats) console.log('Chat display modes, input, IME, draft restore, save retry and no real inference verified at 390/620/834/1194px.');
     console.log('Character catalog, edit/discard warning, failure and retry, sorting, search, image resize, AU, import, theme and responsive layout verified in Chromium.');
   }
 } finally {

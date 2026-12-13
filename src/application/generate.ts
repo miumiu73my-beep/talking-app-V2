@@ -35,6 +35,7 @@ export class Generate {
     this.report = events.report;
   }
 
+  get running() { return this.active !== null; }
   get activeText(): string | null { return this.active?.raw ?? null; }
   get connection() { return this.port.connection(); }
   stop(): void { this.active?.cancel('stopped'); }

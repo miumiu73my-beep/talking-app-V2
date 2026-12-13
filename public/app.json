@@ -1,6 +1,6 @@
 {
   "title": "Talking Novel V2",
   "tagline": "会話で紡ぐ物語・開発版",
-  "description": "Layla用ローカルLLMロールプレイMini-App。世界観・キャラクター・シナリオ・ルーム管理の開発版。ロールプレイ画面は未実装です。",
+  "description": "Layla用ローカルLLMロールプレイMini-App。チャット画面と会話・入力の保存に対応。通常チャットのロールプレイ生成は未実装です。",
   "iconUri": "icon.jpg"
 }

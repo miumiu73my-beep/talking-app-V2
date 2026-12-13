@@ -73,3 +73,21 @@ test('confirmation keeps the prior durable draft on failure and retries atomic c
   assert.equal(durable.drafts[0].input, '');
   assert.deepEqual(batches.at(-1).changes.map(change => change.collection).sort(), ['drafts', 'messages']);
 });
+
+test('confirmation does not clone the dataset and refuses a foreign actor or a previously used public ID', async () => {
+  const { saves, chat, disk, batches } = await setup();
+  const baseline = saves.snapshot;
+  saves.snapshot = () => { throw new Error('confirming one input must not clone a full dataset'); };
+  const request = { ...scope, id: 'targeted-confirmation', text: '  🌙長い原稿\n' + '一文字'.repeat(1000), mode: 'free' };
+  await assert.rejects(chat.confirm({ ...request, actorId: 'wrong-id' }), /担当/);
+  await assert.rejects(chat.confirm({ ...request, id: 'world' }), /確定ID/);
+  assert.equal(chat.pendingInput(scope), undefined);
+  await chat.confirm(request);
+  await chat.confirm(request);
+  saves.snapshot = baseline;
+  assert.equal(batches.length, 2);
+  assert.deepEqual(batches[1].changes.map(change => change.collection), ['messages', 'drafts']);
+  const persisted = (await disk.load()).data;
+  assert.equal(persisted.messages.at(-1).display[0].text, request.text);
+  assert.equal(persisted.messages.at(-1).sent, null);
+});

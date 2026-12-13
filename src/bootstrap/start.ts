@@ -127,6 +127,7 @@ export function start(root: HTMLElement): void {
   });
   if (mock) {
     const notice = document.createElement('p');
+    notice.className = "mock-notice";
     notice.textContent = '開発用Mock。合成データはメモリ内だけで保持します。';
     root.prepend(notice);
   }

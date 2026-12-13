@@ -4,8 +4,12 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 ## 現在の段階
 
-STEP 4のシナリオ管理を実装。ホームから世界観、キャラクター、配役、開始エピソード、ルームを管理できます。診断とバックアップは「設定・データ管理」にあります。ルームでは保存時の設定と開始場面を確認できます。通常のロールプレイ画面は今後の工程です。
+STEP 5のチャット画面を実装。ホームやルーム一覧から会話を開き、チャット・小説・シンプル表示を切り替えられます。入力の確定と下書きはローカルに保存します。通常チャットのロールプレイ生成は準備中です。診断とバックアップは「設定・データ管理」にあります。
 
+- [STEP 5の進捗・設計書](docs/step-5-progress.md)
+- [STEP 5の統合検証・自己レビュー](docs/step-5-10.md)
+- [STEP 5の実機確認・旧版復帰](docs/step-5-device-verification.md)
+- [チャット表示モードの確認](docs/step-5-display-modes.md)
 - [STEP 4の進捗・設計書](docs/step-4-progress.md)
 - [STEP 4の統合検証・自己レビュー](docs/step-4-10.md)
 - [STEP 4の実機確認・旧版復帰](docs/step-4-device-verification.md)
@@ -33,4 +37,4 @@ npm run review
 
 `review/talking-novel-v2-layla.zip` 内の直下に `index.html`、`app.json`、`icon.jpg` があることを照合します。`review/talking-novel-v2-source-review.txt` はUTF-8形式です。GitHub Actions「Build Talking Novel V2」でも両方を生成します。
 
-`npm run dev` はポート5173で起動します。通常ブラウザの診断画面ではLayla未接続と表示します。Chromiumを利用できる場合は、ビルド後に `node scripts/check-offline.mjs` でヘッドレスのオフライン確認を実行できます。 `--characters` を加えると模擬LaylaとSQLiteを使うキャラクター管理の画面統合テストも実行します。`--scenarios` では世界観からルーム再開までの確認も追加されます。
+`npm run dev` はポート5173で起動します。通常ブラウザの診断画面ではLayla未接続と表示します。Chromiumを利用できる場合は、ビルド後に `node scripts/check-offline.mjs` でヘッドレスのオフライン確認を実行できます。 `--characters` を加えると模擬LaylaとSQLiteを使うキャラクター管理の画面統合テストも実行します。`--scenarios` では世界観からルーム再開までの確認も追加されます。`--chat` ではチャット、入力、保存復旧、3種類の表示も検証します。開発用Mockの起動手順は表示モードの確認資料にあります。

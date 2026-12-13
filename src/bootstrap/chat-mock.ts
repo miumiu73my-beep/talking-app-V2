@@ -23,7 +23,7 @@ export function mockChatServices() {
     data.casts.push({ ...meta(characterId + '-cast'), scenarioId: 'mock-story', characterId, control, variantId: null, order: data.casts.length,
       notes: defaultCast() });
   }
-  for (const [id, name] of [['mock-room', '岬の灯り'], ['mock-other-room', 'となりの岬']] as const) {
+  for (const [id, name] of [['mock-room', '岬の灯り'], ['mock-other-room', 'となりの岬'], ['mock-long-room', '長い物語']] as const) {
     const activeBranchId = id + '-root';
     data.rooms.push({ ...meta(id), name, activeBranchId, snapshot: createRoomSnapshot(data, 'mock-story', 'mock-opening'),
       favorite: false, lastUsedAt: time });
@@ -39,6 +39,11 @@ export function mockChatServices() {
   data.messages.push({ ...meta('mock-reply'), roomId: 'mock-room', branchId: 'mock-room-root', sequence: 1,
     state: 'confirmed', origin: 'user', generationId: null, editedFromId: null, sent: null,
     display: [{ kind: 'dialogue', speakerId: 'mock-player', text: '「灯りが見えるところまで行こう」' }] });
+  for (let sequence = 0; sequence < 5200; sequence++) {
+    data.messages.push({ ...meta('mock-long-' + sequence), roomId: 'mock-long-room', branchId: 'mock-long-room-root',
+      sequence, state: 'confirmed', origin: 'legacy', generationId: null, editedFromId: null, sent: null,
+      display: [{ kind: 'narration', speakerId: null, text: '岬の記録 ' + (sequence + 1) }] });
+  }
   const seeded = storage.commit({ expectedRevision: 0, operationId: 'mock-seed', changes: changesBetween(emptyDataset(), data) });
   const llm = new MockLlm(async (_messages, emit, signal) => {
     const chunks = ['遠くの灯りが', '霧の向こうに揺れた。', '\n\n足音が、', '静かな石畳を渡った。'];

@@ -1,10 +1,7 @@
-import { prepareInput } from '../chat/composer.ts';
 import type { DraftComposer, InputMode } from '../core/domain/conversation.ts';
 import type { ConversationScope, HistoryPage } from '../chat/history.ts';
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
 import type { Message } from '../core/domain/conversation.ts';
-import { diagnosticIds } from '../core/domain/system-ids.ts';
-import { recordMeta, touch } from './catalog-record.ts';
 import type { Saves } from './saves.ts';
 
 export type { ConversationScope, HistoryPage };
@@ -18,8 +15,6 @@ export class Chat {
 
   constructor(saves: Saves) { this.saves = saves; }
   get restoreVersion() { return this.saves.restoreVersion; }
-  get version() { return this.saves.dataVersion; }
-  get state() { return this.saves.state; }
   retry() { return this.saves.flush(); }
 
   open(roomId: string, branchId?: string) {
@@ -52,8 +47,14 @@ export class Chat {
   position(scope: ConversationScope, id: string) { return this.saves.chatPosition(scope, id); }
   stageDraft(scope: ConversationScope, input: string, composer: DraftComposer) { this.saves.stageChatDraft(scope, input, composer); }
   pendingInput(scope: ConversationScope): ConfirmInput | undefined {
-    const plan = this.pending.get(scope.roomId + ':' + scope.branchId);
-    return plan?.epoch === this.restoreVersion ? { ...plan.input } : undefined;
+    const key = scope.roomId + ':' + scope.branchId;
+    const plan = this.pending.get(key);
+    if (!plan) return undefined;
+    if (plan.epoch !== this.restoreVersion || this.saves.chatInputSaved(scope, plan.input.id)) {
+      this.pending.delete(key);
+      return undefined;
+    }
+    return { ...plan.input };
   }
   draft(scope: ConversationScope) { return this.saves.chatDraft(scope); }
   candidates(scope: ConversationScope) { return this.saves.chatCandidates(scope); }
@@ -70,49 +71,17 @@ export class Chat {
     const key = input.roomId + ':' + input.branchId;
     const unresolved = this.pendingInput(input);
     if (unresolved && unresolved.id !== input.id) return Promise.reject(new Error('保留中の入力を先に再試行してください。'));
-    const before = this.saves.dataVersion;
-    const result = this.append({ ...input }).then(() => { this.pending.delete(key); }, (error: unknown) => {
-      if (this.saves.dataVersion !== before && this.saves.state === 'failed') {
-        this.pending.set(key, { input: { ...input }, epoch: this.restoreVersion });
-      }
-      throw error;
-    }).finally(() => { this.confirming = undefined; });
-    this.confirming = { input: { ...input }, result };
+    const request = { ...input };
+    try {
+      this.saves.stageChatInput(request, request.id, request.text, request.mode ?? 'free', request.actorId ?? null);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    if (!this.saves.chatInputSaved(request, request.id)) {
+      this.pending.set(key, { input: request, epoch: this.restoreVersion });
+    }
+    const result = this.retry().then(() => { this.pending.delete(key); }).finally(() => { this.confirming = undefined; });
+    this.confirming = { input: request, result };
     return result;
-  }
-
-  private async append(input: ConfirmInput): Promise<void> {
-    if (!input.text.trim()) throw new Error('内容を入力してください。');
-    const opened = this.open(input.roomId, input.branchId);
-    const scope = opened.scope;
-    if (scope.roomId === diagnosticIds.room) throw new Error('診断用ルームです。');
-    const sequence = this.saves.chatNextSequence(scope);
-    const prepared = prepareInput(opened.room.snapshot, input.text, input.mode ?? 'free', input.actorId ?? null);
-    const expected = prepared.display[0];
-    this.saves.edit(data => {
-      const prior = data.messages.find(message => message.id === input.id);
-      if (prior) {
-        if (prior.roomId !== scope.roomId || prior.branchId !== scope.branchId || prior.deletedAt || prior.origin !== 'user' ||
-            prior.display.length !== 1 || prior.display[0]?.kind !== expected?.kind || prior.display[0]?.text !== expected?.text ||
-            prior.composition?.mode !== prepared.composition.mode || prior.composition.actorId !== prepared.composition.actorId) {
-          throw new Error('入力の確定IDが既に使用されています。');
-        }
-        return;
-      }
-      const time = new Date().toISOString();
-      const message: Message = { ...recordMeta(input.id, time), ...scope, sequence, state: 'confirmed', origin: 'user',
-        ...prepared, sent: null, generationId: null, editedFromId: null };
-      data.messages.push(message);
-      const draft = data.drafts.find(item => item.roomId === scope.roomId && item.branchId === scope.branchId && !item.deletedAt);
-      const composer = { mode: input.mode ?? 'free', actorId: input.actorId ?? null, position: null };
-      if (draft) {
-        draft.input = '';
-        draft.updatedAt = touch(draft.updatedAt, time);
-        Object.assign(draft, { composer });
-      } else {
-        data.drafts.push({ ...recordMeta(crypto.randomUUID(), time), ...scope, input: '', composer });
-      }
-    });
-    await this.retry();
   }
 }

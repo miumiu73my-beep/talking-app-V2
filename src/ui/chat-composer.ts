@@ -68,7 +68,6 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
     if (busy || composing) return;
     const data = read();
     const request = pending ?? { ...scope, id: crypto.randomUUID(), text: data.input, mode: data.mode, actorId: data.actorId };
-    const version = service.version;
     busy = true;
     drafts.pause(scope);
     refresh();
@@ -82,7 +81,7 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
       events.confirmed();
       message.textContent = '入力を保存しました。ローカル推論への送信はまだ行いません。';
     } catch (error) {
-      if (pending || (service.version !== version && service.state === 'failed')) pending = request;
+      pending = service.pendingInput(scope) ?? pending;
       message.textContent = error instanceof Error ? error.message : '保存できませんでした。';
     } finally { busy = false; if (!pending) drafts.resume(scope); refresh(); }
   };

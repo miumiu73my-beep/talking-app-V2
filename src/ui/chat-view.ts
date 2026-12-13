@@ -168,13 +168,13 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       menuContent.append(chatTools(service, rooms, session, room, scope, (id, sequence) => {
         if (!locate(id)) replace(service.focus(scope, sequence));
         const target = locate(id);
-        menu.open = false;
         target?.scrollIntoView({ block: 'nearest' });
         if (target) { target.tabIndex = -1; target.focus({ preventScroll: true }); }
       }, settings));
       replace(first);
+      routes.append(newest);
       const paging = element('div', undefined, 'chat-paging');
-      paging.append(later, newest);
+      paging.append(later);
       log.append(older, list, paging);
       const generation = renderChatGeneration(service, generator, session, scope, () =>
         after === null && nearBottom() ? () => { log.scrollTop = log.scrollHeight; } : undefined);
