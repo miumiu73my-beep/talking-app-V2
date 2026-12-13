@@ -1,3 +1,5 @@
+import { HistoryIndex } from '../chat/history.ts';
+import type { ConversationScope } from '../chat/history.ts';
 import { diagnosticIds } from '../core/domain/system-ids.ts';
 import type { SavedDataset, SaveBatch, StoragePort } from './ports/storage.ts';
 import { changesBetween, encode } from '../core/domain/changes.ts';
@@ -15,6 +17,7 @@ export class Saves {
   private current: Dataset = this.durable.data;
   private replacing = false;
   private revisionInMemory = 0;
+  private historyCache: { version: number; index: HistoryIndex } | undefined;
   private generating = false;
   private needsReopen = false;
   private pending: Pending | undefined;
@@ -65,6 +68,36 @@ export class Saves {
   roomDestructionBlocked(id: string): boolean {
     return this.generating || this.current.generations.some(item => item.roomId === id && item.nativeEnd === 'unknown');
   }
+
+  chatBranch(scope: ConversationScope) {
+    const branch = this.current.branches.find(item => item.id === scope.branchId && item.roomId === scope.roomId && item.deletedAt === null);
+    return branch ? structuredClone(branch) : undefined;
+  }
+
+  chatDraft(scope: ConversationScope) {
+    const draft = this.current.drafts.find(item => item.roomId === scope.roomId && item.branchId === scope.branchId && item.deletedAt === null);
+    return draft ? { ...draft } : undefined;
+  }
+
+  chatCandidates(scope: ConversationScope) {
+    return this.current.generations.filter(item => item.roomId === scope.roomId && item.branchId === scope.branchId &&
+      !item.deletedAt && item.state !== 'pending' && (item.state !== 'streaming' || item.raw.length > 0))
+      .slice(-20).reverse().map(({ id, state, nativeEnd, raw, error, createdAt }) => ({ id, state, nativeEnd, raw, error, createdAt }));
+  }
+
+  private history() {
+    if (this.historyCache?.version !== this.dataVersion) {
+      this.historyCache = { version: this.dataVersion, index: new HistoryIndex(this.current.branches, this.current.messages) };
+    }
+    return this.historyCache.index;
+  }
+
+  chatHistory(scope: ConversationScope, options?: Parameters<HistoryIndex['page']>[1]) {
+    return this.history().page(scope, options);
+  }
+
+  chatSent(scope: ConversationScope) { return this.history().sent(scope); }
+  chatNextSequence(scope: ConversationScope) { return this.history().nextSequence(scope); }
 
   checkpointOptions() {
     return this.current.checkpoints.filter(point => point.deletedAt === null)
