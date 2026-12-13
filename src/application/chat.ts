@@ -31,6 +31,13 @@ export class Chat {
   page(scope: ConversationScope, options?: Parameters<Saves['chatHistory']>[1]): HistoryPage {
     return this.saves.chatHistory(scope, options);
   }
+  search(scope: ConversationScope, keyword: string, speaker: string | null) { return this.saves.chatSearch(scope, keyword, speaker); }
+  focus(scope: ConversationScope, sequence: number) { return this.saves.chatFocus(scope, sequence); }
+  origin(message: Message) { return this.saves.chatOrigin(message); }
+  transcript(scope: ConversationScope, format: 'txt' | 'markdown') {
+    return { name: 'talking-novel-v2-conversation.' + (format === 'txt' ? 'txt' : 'md'), mime: 'text/plain' as const,
+      content: this.saves.chatTranscript(scope, format) };
+  }
   sent(scope: ConversationScope) { return this.saves.chatSent(scope); }
   draft(scope: ConversationScope) { return this.saves.chatDraft(scope); }
   candidates(scope: ConversationScope) { return this.saves.chatCandidates(scope); }

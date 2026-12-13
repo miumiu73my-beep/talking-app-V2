@@ -96,6 +96,20 @@ export class Saves {
     return this.history().page(scope, options);
   }
 
+  chatSearch(scope: ConversationScope, keyword: string, speaker: string | null) { return this.history().search(scope, keyword, speaker); }
+  chatFocus(scope: ConversationScope, sequence: number) { return this.history().focus(scope, sequence); }
+  chatTranscript(scope: ConversationScope, format: 'txt' | 'markdown') {
+    const room = this.current.rooms.find(item => item.id === scope.roomId && !item.deletedAt && item.id !== diagnosticIds.room);
+    if (!room) throw new Error('保存済みルームが見つかりません。');
+    return this.history().transcript(scope, room, format);
+  }
+  chatOrigin(message: import('../core/domain/conversation.ts').Message) {
+    const record = this.current.messages.find(item => item.id === message.id && item.roomId === message.roomId && item.branchId === message.branchId);
+    const generation = this.current.generations.find(item => item.id === record?.generationId &&
+      item.roomId === record.roomId && item.branchId === record.branchId);
+    return generation ? { state: generation.state, raw: generation.raw, createdAt: generation.createdAt } : undefined;
+  }
+
   chatSent(scope: ConversationScope) { return this.history().sent(scope); }
   chatNextSequence(scope: ConversationScope) { return this.history().nextSequence(scope); }
 

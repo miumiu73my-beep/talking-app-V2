@@ -188,3 +188,7 @@ section { border-color: var(--stroke); background: var(--surface); }
 .chat-generation-status { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .chat-candidate { border: 1px dashed var(--stroke); border-radius: 10px; padding: 9px 11px; margin-block: 7px; background: var(--surface); }
 .chat-candidate button { min-height: 40px; margin-inline-end: 5px; }
+.chat-message-menu { font-size: .78rem; color: var(--muted); margin-inline: 6px; }
+.chat-message-menu pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-search { display: flex; flex-wrap: wrap; align-items: end; gap: 7px; }
+.chat-search input { min-width: 0; width: 100%; }

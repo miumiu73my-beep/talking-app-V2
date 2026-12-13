@@ -1,3 +1,5 @@
+import { formatBranchTranscript } from '../core/domain/transcript.ts';
+import type { ChatRoom } from '../core/domain/conversation.ts';
 import type { Branch, LlmMessage, Message } from '../core/domain/conversation.ts';
 
 export type ConversationScope = { roomId: string; branchId: string };
@@ -35,6 +37,31 @@ export class HistoryIndex {
 
   sent(scope: ConversationScope): LlmMessage[] {
     return this.timeline(scope).flatMap(message => message.sent === null ? [] : [{ ...message.sent }]);
+  }
+
+  search(scope: ConversationScope, keyword: string, speakerId: string | null) {
+    const query = keyword.normalize('NFKC').toLocaleLowerCase('ja').trim();
+    if (!query && !speakerId) return [];
+    return this.timeline(scope).flatMap(message => {
+      const segment = message.display.find(part => (!speakerId || part.speakerId === speakerId) &&
+        (!query || part.text.normalize('NFKC').toLocaleLowerCase('ja').includes(query)));
+      if (!segment) return [];
+      const from = query ? Math.max(0, segment.text.normalize('NFKC').toLocaleLowerCase('ja').indexOf(query) - 25) : 0;
+      return [{ id: message.id, sequence: message.sequence, preview: segment.text.slice(from, from + 100) }];
+    });
+  }
+
+  transcript(scope: ConversationScope, room: ChatRoom, format: 'txt' | 'markdown') {
+    return formatBranchTranscript(room, this.requireBranch(scope.branchId, scope.roomId).name, this.timeline(scope), format);
+  }
+
+  focus(scope: ConversationScope, sequence: number): HistoryPage {
+    const rows = this.timeline(scope);
+    const position = boundary(rows, sequence, false);
+    const min = Math.max(0, position - Math.floor(historyPageSize / 2));
+    const end = Math.min(rows.length, min + historyPageSize);
+    return { rows: structuredClone(rows.slice(min, end)), count: rows.length,
+      before: min > 0 ? rows[min]?.sequence ?? null : null, after: end < rows.length ? rows[end - 1]?.sequence ?? null : null };
   }
 
   nextSequence(scope: ConversationScope): number {

@@ -1,3 +1,5 @@
+import type { Rooms } from '../application/rooms.ts';
+import { chatTools, messageTools } from './chat-tools.ts';
 import type { ChatGeneration } from '../application/chat-generation.ts';
 import { renderChatGeneration } from './chat-generation-view.ts';
 import { renderComposer } from './chat-composer.ts';
@@ -9,13 +11,12 @@ import type { CharacterImages } from '../application/character-images.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import type { Message } from '../core/domain/conversation.ts';
 import { renderMessage } from './chat-message.ts';
-import { scenarioSettingText } from '../core/domain/scenario-preview.ts';
 import { action, element } from './character-dom.ts';
 import { monogram } from './character-card.ts';
 import { thumbnailView } from './character-thumbnails.ts';
 import { renderOpening } from './chat-opening.ts';
 
-export function renderChat(service: Chat, images: CharacterImages, session: DiagnosticSession, generator: ChatGeneration, back: () => void) {
+export function renderChat(service: Chat, images: CharacterImages, session: DiagnosticSession, generator: ChatGeneration, rooms: Rooms, back: () => void, settings: (target: 'diagnostics' | 'data') => void) {
   const panel = element('section', undefined, 'chat-screen');
   const drafts = new Map<string, ComposerValue>();
   let inputBusy = () => false;
@@ -41,7 +42,11 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         node.dataset.chatAsset = id;
         if (displayImages(prefs).avatars) thumbs.watch(node, id);
       }
-      const messageNode = (message: Message) => renderMessage(message, speakers, asset);
+      const messageNode = (message: Message) => {
+        const row = renderMessage(message, speakers, asset);
+        row.append(messageTools(message, speakers, service));
+        return row;
+      };
       const header = element('header', undefined, 'chat-header');
       const heading = element('div');
       heading.append(element('h2', room.name), element('p', [snapshot.scenario.name, snapshot.world.name, branch.name].join(' ／ '), 'character-muted'));
@@ -53,7 +58,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         cast.append(avatar);
       }
       const menu = element('details', undefined, 'chat-menu');
-      const settings = element('pre');
+
       const backgroundId = snapshot.episode?.details.backgroundId ?? snapshot.scenario.display.backgroundId;
       const background = element('div', undefined, 'chat-background');
       background.setAttribute('aria-hidden', 'true');
@@ -74,8 +79,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
           if (next.background && !background.querySelector('img')) thumbs.watch(background, backgroundId);
           else if (!next.background) { thumbs.forget(background); background.replaceChildren(); }
         }
-      }), element('h3', '保存時の設定'), settings);
-      menu.ontoggle = () => { if (menu.open && !settings.textContent) settings.textContent = scenarioSettingText(snapshot.world, snapshot.scenario, snapshot.cast); };
+      }));
       header.append(action('ルーム一覧へ戻る', back), heading, cast, menu);
       const log = element('div', undefined, 'chat-log');
       log.tabIndex = 0;
@@ -97,9 +101,29 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       const first = service.page(scope);
       before = first.before;
       older.hidden = before === null;
+      const newest = action('最新の会話へ', () => {
+        const page = service.page(scope);
+        applyPage(page);
+        log.scrollTop = log.scrollHeight;
+      });
+      const applyPage = (page: ReturnType<Chat['page']>) => {
+        for (const item of list.querySelectorAll<HTMLElement>('[data-chat-asset]')) thumbs.forget(item);
+        before = page.before;
+        older.hidden = before === null;
+        list.replaceChildren(...page.rows.map(messageNode));
+      };
+      menu.append(chatTools(service, rooms, session, room, scope, (id, sequence) => {
+        let target = list.querySelector<HTMLElement>('[data-message-id="' + id + '"]');
+        if (!target) {
+          applyPage(service.focus(scope, sequence));
+          target = list.querySelector<HTMLElement>('[data-message-id="' + id + '"]');
+        }
+        target?.scrollIntoView({ block: 'nearest' });
+        if (target) { target.tabIndex = -1; target.focus({ preventScroll: true }); }
+      }, settings));
       list.append(...first.rows.map(messageNode));
       if (!first.rows.length) list.append(element('p', '確定済みの会話はまだありません。', 'chat-empty'));
-      log.append(older, list);
+      log.append(older, newest, list);
       const generation = renderChatGeneration(service, generator, session, scope);
       log.append(generation.node);
       dispose = () => { thumbs.reset(); generation.dispose(); };

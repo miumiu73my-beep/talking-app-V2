@@ -49,3 +49,19 @@ test('local confirmation appends a single immutable input without fabricating se
   assert.equal(saves.snapshot().generations.length, 0);
   await assert.rejects(chat.confirm({ ...input, text: '置換' }), /確定ID/);
 });
+
+test('search and transcript use only the selected timeline and do not disclose sent text', async () => {
+  const { chat, saves } = await sample();
+  saves.edit(data => {
+    const base = data.messages.find(row => row.id === 'later');
+    data.messages.push({ ...base, id: 'parent-extra', sequence: 2, display: [{ ...base.display[0], text: '親のみ' }] });
+  });
+  const { scope } = chat.open('room');
+  assert.deepEqual(chat.search(scope, '親のみ', null), []);
+  const hits = chat.search(scope, 'こんにちは', 'hero');
+  assert.equal(hits.length, 2);
+  assert.equal(chat.focus(scope, hits[1].sequence).rows.at(-1).id, 'child-entry');
+  const exported = chat.transcript(scope, 'markdown').content;
+  assert.match(exported, /花：こんにちは🎆/);
+  assert.doesNotMatch(exported, /親のみ|別の送信文/);
+});
