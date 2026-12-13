@@ -77,7 +77,7 @@ export function validateConversation(data: Dataset, check: (valid: unknown, deta
     const reply = turn.acceptedId === null ? undefined : messages.get(turn.acceptedId);
     const replies = replyCounts.get(generation.id) ?? 0;
     if (turn.resolution === 'accepted') {
-      check(turn.dispatch === 'responded' && generation.state === 'completed' &&
+      check(turn.dispatch === 'responded' && generation.state === 'completed' && generation.nativeEnd === 'confirmed' &&
         reply?.generationId === generation.id && reply.origin === 'ai' && reply.sequence > sequence &&
         reply.sent?.role === 'assistant' && replies === 1 && !accepted.has(target), 'Invalid or duplicate accepted generation');
       accepted.add(target);
@@ -104,13 +104,16 @@ export function validateTurnLinks(generation: Generation, messages: ReadonlyMap<
   if (!turn) return { target: '', sequence: -1 };
   const last = turn.inputs[turn.inputs.length - 1];
   check(last && last.requestIndex === generation.request.length - 1, 'Missing current input in generation request');
+  const basis = new Set(turn.basis);
+  check(turn.basis[turn.basis.length - 1] === last?.messageId && basis.size === turn.basis.length &&
+    turn.basis.every(id => messages.get(id)?.roomId === generation.roomId), 'Invalid stored generation context');
   let sequence = -1;
   let requestIndex = -1;
   for (const input of turn.inputs) {
     const message = messages.get(input.messageId);
     check(message?.roomId === generation.roomId && message.branchId === generation.branchId &&
       message.origin === 'user' && message.sent === null && message.sequence > sequence &&
-      input.requestIndex > requestIndex && generation.request[input.requestIndex]?.role === 'user',
+      basis.has(input.messageId) && input.requestIndex > requestIndex && generation.request[input.requestIndex]?.role === 'user',
       'Invalid generation input link');
     sequence = message?.sequence ?? sequence;
     requestIndex = input.requestIndex;

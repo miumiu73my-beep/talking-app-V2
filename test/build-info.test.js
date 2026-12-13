@@ -11,7 +11,7 @@ test('build metadata matches package and manifest', () => {
 });
 test('manifest uses local JPEG and identifies this build as a prototype', () => {
   assert.equal(manifest.iconUri, 'icon.jpg');
-  assert.match(manifest.description, /未実装/);
-  assert.equal(buildInfo.stage, 'STEP 5');
+  assert.match(manifest.description, /ローカル推論を選/);
+  assert.equal(buildInfo.stage, 'STEP 6');
   assert.ok(Object.isFrozen(buildInfo));
 });

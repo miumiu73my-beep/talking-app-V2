@@ -15,8 +15,8 @@ export function getStartupView(): StartupView {
     title: buildInfo.name,
     subtitle: buildInfo.stage + ' · v' + buildInfo.version,
     heading: '開発版',
-    detail: 'ルームを再開して保存済みの会話を読み、入力を記録できます。',
+    detail: '保存済み入力からローカル推論を開始し、候補を確認できます。',
     environment: 'TypeScript / Vite / SDK ' + buildInfo.sdkVersion,
-    limitations: '通常チャットのロールプレイ生成は未実装です。',
+    limitations: 'Laylaに接続し、本体でローカル推論を選ぶと生成を利用できます。',
   });
 }

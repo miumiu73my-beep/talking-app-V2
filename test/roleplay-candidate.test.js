@@ -22,7 +22,7 @@ async function setup(raw) {
   const input = text => chat.confirm({ ...scope, id: 'input-' + text.length, text });
   await input('合成入力');
   const start = () => gen.run(scope, true, gen.prepare(scope).targetId);
-  return { disk, gen, chat, input, start, fail: value => { fail = value; } };
+  return { disk, saves, gen, chat, input, start, fail: value => { fail = value; } };
 }
 
 test('manual revised acceptance preserves original and request, commits one answer, and hides a failed commit', async () => {
@@ -70,4 +70,13 @@ test('auto mode accepts clean results only and an explicit acknowledgement is re
   await assert.rejects(warning.gen.accept(scope, candidate.id), /警告/);
   await warning.gen.accept(scope, candidate.id, undefined, true);
   assert.equal((await warning.disk.load()).data.generations[0].turn.resolution, 'accepted');
+});
+
+test('an altered prior visible context invalidates acceptance and retry even when the input ID matches', async () => {
+  const { saves, gen, start } = await setup('N: 同じ末尾の物語。');
+  const candidate = await start();
+  saves.edit(data => { data.messages[0].deletedAt = data.messages[0].updatedAt; });
+  await saves.flush();
+  await assert.rejects(gen.accept(scope, candidate.id), /末尾/);
+  assert.throws(() => gen.offer(scope, candidate.id), /再試行/);
 });

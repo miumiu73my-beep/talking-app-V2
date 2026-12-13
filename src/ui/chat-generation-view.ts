@@ -156,6 +156,11 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
             if (!card.open || card.querySelector('.candidate-review')) return;
             card.append(candidateReview(service, scope, item.id, item.raw, () => local.checked, perform));
           };
+        } else if (item.turn && resolution === 'discarded') {
+          card.append(action('同じ入力で再試行', () => perform(() => {
+            const offer = service.offer(scope, item.id);
+            return service.run(scope, local.checked, offer.targetId, item.id);
+          })));
         } else if (!item.turn) {
           for (const name of ['採用', '破棄', '再生成']) {
             const button = action(name, () => {});

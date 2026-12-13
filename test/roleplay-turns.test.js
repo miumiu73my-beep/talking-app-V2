@@ -99,3 +99,23 @@ test('roleplay builds, streams and persists without dataset clones or chunk writ
   assert.equal(metric.renderUpdates, 0);
   assert.doesNotMatch(log.export('txt'), /港の灯り|未送信🌱/);
 });
+
+test('a failed attempt marker never calls the bridge, and storage retry retains the no-send outcome', async () => {
+  const { disk } = await setup();
+  let fail = true;
+  const saves = new Saves({ load: rev => disk.load(rev), commit: async batch => {
+    if (fail && batch.changes.some(change => change.record?.turn?.dispatch === 'attempted')) throw new Error('disk');
+    return disk.commit(batch);
+  }});
+  await saves.open();
+  let sends = 0;
+  const engine = new Generate(new MockLlm(async () => { sends++; throw new Error('called'); }), saves);
+  await assert.rejects(engine.start(request('attempt-failure')), /送信前/);
+  assert.equal(sends, 0);
+  assert.equal(saves.snapshot().generations[0].nativeEnd, 'not-started');
+  assert.equal(saves.state, 'failed');
+  fail = false;
+  await saves.flush();
+  assert.equal((await disk.load()).data.generations[0].error, 'before-send-save');
+  assert.equal(saves.nativeEndUnknown, false);
+});

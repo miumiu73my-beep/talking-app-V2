@@ -1,5 +1,5 @@
 import { validateTurnLinks } from '../core/domain/validate-conversation.ts';
-import { sentInputRecords } from '../chat/turns.ts';
+import { sameTurnBasis, sentInputRecords } from '../chat/turns.ts';
 import { assessRoleplay } from '../llm/control-validation.ts';
 import { prepareInput } from '../chat/composer.ts';
 import { draft as draftRule, generation as generationRule, message as messageRule } from '../core/domain/conversation.ts';
@@ -113,6 +113,10 @@ export class Saves {
       !saved.has(row.turn.acceptedId) && this.history().position(scope, row.turn.acceptedId) !== undefined).flatMap(row => row.turn?.acceptedId ? [row.turn.acceptedId] : []));
   }
 
+  generationContextMatches(scope: ConversationScope, basis: readonly string[]) {
+    return sameTurnBasis(this.history().confirmed(scope), basis);
+  }
+
   stageGeneration(record: Generation) {
     if (!this.generating || this.status === 'unloaded' || this.replacing || this.needsReopen) throw new Error('Generation is not reserved');
     const branch = this.current.branches.find(row => row.id === record.branchId && row.roomId === record.roomId && !row.deletedAt);
@@ -130,13 +134,13 @@ export class Saves {
       throw new Error('Invalid generation ID or initial state');
     }
     if (record.turn) {
-      const linked = new Set(record.turn.inputs.map(input => input.messageId));
+      const linked = new Set(record.turn.basis);
       const messages = index(this.current.messages.filter(message => linked.has(message.id)));
       validateTurnLinks(record, messages, (condition, detail) => { if (!condition) throw new Error(detail); });
       if (record.turn.acceptedId !== null) throw new Error('Candidate adoption requires confirmation');
     }
     const entry = prior ? { ...record, request: prior.request,
-      ...(record.turn && prior.turn ? { turn: { ...record.turn, inputs: prior.turn.inputs } } : {}) } : structuredClone(record);
+      ...(record.turn && prior.turn ? { turn: { ...record.turn, inputs: prior.turn.inputs, basis: prior.turn.basis } } : {}) } : structuredClone(record);
     const generations = [...this.current.generations];
     if (position < 0) generations.push(entry);
     else generations[position] = entry;
@@ -154,10 +158,10 @@ export class Saves {
       const context = this.roleplayContext(scope);
       const targetId = turn.inputs[turn.inputs.length - 1]?.messageId;
       if (item.state !== 'completed' || turn.dispatch !== 'responded' || item.nativeEnd !== 'confirmed' ||
-          context.messages[context.messages.length - 1]?.id !== targetId ||
+          !sameTurnBasis(context.messages, turn.basis) ||
           context.attempts.some(other => other.id !== id && other.turn?.resolution === 'accepted' &&
             other.turn.inputs[other.turn.inputs.length - 1]?.messageId === targetId)) {
-        throw new Error('会話の末尾が変更されたか、候補を採用できない状態です。');
+        throw new Error('会話の内容または末尾が変更されたか、候補を採用できない状態です。');
       }
       const room = this.requireChatTarget(scope);
       const original = assessRoleplay(room.snapshot, item.raw, true, userText);
@@ -293,7 +297,7 @@ export class Saves {
   private stageChat(data: Dataset) {
     this.current = data;
     this.revisionInMemory++;
-    if (!this.active) this.status = 'dirty';
+    if (!this.active && this.status !== 'failed') this.status = 'dirty';
   }
 
   chatSent(scope: ConversationScope) {
@@ -307,15 +311,16 @@ export class Saves {
 
   chatInputRecord(message: Message) {
     if (message.sent) return { status: 'recorded' as const, wire: { ...message.sent } };
+    let first;
     for (const candidate of this.durable.data.generations) {
       if (candidate.roomId !== message.roomId || candidate.branchId !== message.branchId || candidate.deletedAt || !candidate.turn) continue;
       const input = candidate.turn.inputs.find(link => link.messageId === message.id);
       const wire = input && candidate.request[input.requestIndex];
-      if (wire && candidate.turn.dispatch !== 'prepared' && candidate.nativeEnd !== 'not-started') {
-        return { status: candidate.turn.dispatch, wire: { ...wire } };
-      }
+      if (!wire || candidate.turn.dispatch === 'prepared' || candidate.nativeEnd === 'not-started') continue;
+      first ??= { ...wire };
+      if (candidate.turn.dispatch === 'responded') return { status: 'responded' as const, wire: first };
     }
-    return undefined;
+    return first ? { status: 'attempted' as const, wire: first } : undefined;
   }
 
   checkpointOptions() {
@@ -612,7 +617,8 @@ function validateGenerationChange(prior: Generation, next: Generation | undefine
   }
   if (!prior.turn) return;
   const dispatchOrder = ['prepared', 'attempted', 'responded'];
-  if (!next.turn || encode(next.turn.inputs) !== encode(prior.turn.inputs) || next.turn.format !== prior.turn.format ||
+  if (!next.turn || encode(next.turn.inputs) !== encode(prior.turn.inputs) || encode(next.turn.basis) !== encode(prior.turn.basis) ||
+      next.turn.format !== prior.turn.format ||
       dispatchOrder.indexOf(next.turn.dispatch) < dispatchOrder.indexOf(prior.turn.dispatch) ||
       (prior.turn.resolution !== 'open' && encode(next.turn) !== encode(prior.turn)) ||
       (!['pending', 'streaming'].includes(prior.state) && (next.state !== prior.state || next.raw !== prior.raw))) {

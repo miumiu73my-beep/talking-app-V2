@@ -122,6 +122,8 @@ test('ordinary chat checks local consent and context, then sends only durable in
   const offer = roleplay.preview(scope);
   const running = roleplay.run(scope, true, 'unsent');
   await assert.rejects(roleplay.run(scope, true, 'unsent'), /生成中/);
+  await assert.rejects(new DiagnosticSession(saves, engine, createMetrics().log).run('flower', true), /生成中/);
+  assert.equal(saves.roomOptions().length, 2);
   const candidate = await running;
   assert.equal(candidate.turn.dispatch, 'responded');
   const sends = host.commands.filter(command => command.cmd === 'send_message_v2');

@@ -100,7 +100,8 @@ try {
     })()` });
     assert.equal(verified.result.value, true, verified.exceptionDetails?.exception?.description);
   }
-  const chats = process.argv.includes('--chat');
+  const roleplay = process.argv.includes('--roleplay');
+  const chats = roleplay || process.argv.includes('--chat');
   const scenarios = chats || process.argv.includes('--scenarios');
   if (chats) assert.doesNotMatch(html, /mock-other-room|開発用Mock。合成データ/u, 'mock fixtures leaked into the production bundle');
   if (process.argv.includes('--characters') || scenarios) {
@@ -116,7 +117,18 @@ try {
     const files = new Map();
     const documentStub = '<!doctype html><meta charset=utf-8>';
     let failSave = false;
-    let generationCalls = 0;
+    const generationRequests = [];
+    let enableGeneration = false;
+    const dispatch = (id, reply) => call('Runtime.evaluate', { expression:
+      'window.dispatchEvent(new MessageEvent("message", {data:' +
+      JSON.stringify(JSON.stringify({ id, ...reply })) + '}));' });
+    const simulatedStream = async (id, index) => {
+      await delay(100);
+      await dispatch(id, { event: 'on_message', data: { delta: index === 1 ? 'N: 風が' : 'N: 途中' } });
+      await delay(index === 1 ? 120 : 800);
+      await dispatch(id, { event: 'on_message', data: { delta: index === 1 ? '吹いた。\nC1: おはよう。' : '遅延の断片' } });
+      await dispatch(id, { event: 'on_message_end', data: {} });
+    };
     const dialogs = [];
     let acceptDialog = false;
     socket.addEventListener('message', event => {
@@ -149,16 +161,20 @@ try {
           } else if (wire.cmd === 'read_file') {
             const { filename } = wire.data;
             reply = { event: 'on_read_file_response', data: { filename, content_base64: files.get(filename)?.toString('base64') ?? null } };
-          } else {
-            if (wire.cmd.startsWith('send_message')) generationCalls++;
-            throw new Error('Unexpected bridge command: ' + wire.cmd);
-          }
+          } else if (enableGeneration && wire.cmd === 'get_execution_context') {
+            reply = { event: 'on_get_execution_context_response', data: { app_version: '7.8.1' } };
+          } else if (wire.cmd.startsWith('send_message')) {
+            generationRequests.push(wire);
+            if (!enableGeneration || wire.cmd !== 'send_message_v2') throw new Error('Unexpected generation command: ' + wire.cmd);
+            void simulatedStream(wire.id, generationRequests.length).catch(error => { bindingError = error; });
+            return;
+          } else if (enableGeneration && wire.cmd === 'cancel') {
+            return;
+          } else throw new Error('Unexpected bridge command: ' + wire.cmd);
         } catch (error) {
           reply = { event: 'on_error', data: { message: error.message } };
         }
-        void call('Runtime.evaluate', { expression:
-          'window.dispatchEvent(new MessageEvent("message", {data:' +
-          JSON.stringify(JSON.stringify({ id: wire.id, ...reply })) + '}));' }).catch(error => { bindingError = error; });
+        void dispatch(wire.id, reply).catch(error => { bindingError = error; });
       }
     });
     testServer = createServer((_request, response) => {
@@ -384,6 +400,70 @@ return modes;`);
       assert.deepEqual(modes, ['novel', 'simple', 'chat'], 'chat display modes at ' + width + 'px');
     }
 
+    async function exerciseRoleplay() {
+      enableGeneration = true;
+      await evaluate('button("前回のルームから再開",screen("home")).click();');
+      await until('return screen("chat").querySelector("h2")?.textContent === "灯台の物語🌊";', 'roleplay room failed to reopen');
+      assert.equal(await evaluate('return button("ローカル生成を開始",screen("chat")).disabled;'), true);
+      await evaluate(`const chat=screen("chat");
+const settings=group("送信プレビュー",chat); settings.open=true;
+const consent=field("Layla本体でローカル推論を選択しました",chat); consent.checked=true;
+consent.dispatchEvent(new Event("change"));
+const length=field("Layla本体のコンテキスト長",chat); length.value="256"; length.dispatchEvent(new Event("change"));
+button("ローカル生成を開始",chat).click();`);
+      await until('return screen("chat").innerText.includes("文脈予算を超えて");', 'context overrun was not shown');
+      assert.equal(generationRequests.length, 0);
+      await evaluate(`const chat=screen("chat");
+const length=field("Layla本体のコンテキスト長",chat); length.value="8192"; length.dispatchEvent(new Event("change"));
+choose("生成プリセット","高速",chat);
+button("保存済み入力からプレビュー",chat).click();`);
+      assert.match(await evaluate('return group("送信プレビュー",screen("chat")).querySelector("pre").textContent;'), /100〜250/);
+      await evaluate(`const chat=screen("chat"); group("送信プレビュー",chat).open=false;
+const start=button("ローカル生成を開始",chat); start.click(); start.click();`);
+      await until('return screen("chat").querySelector(".chat-live").innerText.includes("風が");', 'SDK stream did not render progressively');
+      await until('return !!group("未採用候補 ／ 生成完了",screen("chat"));', 'completed candidate not available');
+      assert.equal(generationRequests.length, 1);
+      const first = JSON.parse(generationRequests[0].data);
+      assert.deepEqual(Object.keys(first).sort(), ['messages', 'model', 'stream']);
+      assert.equal(first.model, 'layla');
+      assert.match(first.messages.at(-1).content, /春の台詞🌸/);
+      assert.equal(await evaluate('return screen("chat").querySelectorAll(".chat-message").length;'), 1);
+      await evaluate('group("未採用候補 ／ 生成完了",screen("chat")).open=true;');
+      await until('return !!button("候補を採用",screen("chat"));', 'candidate review controls did not appear');
+      await evaluate('group("候補を修正",screen("chat")).open=true; input("構造化した修正文","N: 海風が吹いた。",screen("chat")); button("修正文を検査",screen("chat")).click();');
+      failSave = true;
+      await evaluate('button("候補を採用",screen("chat")).click();');
+      await until('return !button("候補の保存を再試行",screen("chat")).hidden;', 'failed adoption was not shown');
+      assert.equal(await evaluate('return screen("chat").querySelectorAll(".chat-message").length;'), 1);
+      await evaluate('button("候補の保存を再試行",screen("chat")).click();');
+      await until('return screen("chat").querySelectorAll(".chat-message").length === 2;', 'adopted response not visible after retry');
+      assert.match(await evaluate('return screen("chat").querySelector(".chat-message:last-child").textContent;'), /海風が吹いた/);
+      await evaluate('button("入力を確定",screen("chat")).click();');
+      await until('return screen("chat").querySelectorAll(".chat-message").length === 3;', 'second input did not confirm');
+      await evaluate('button("ローカル生成を開始",screen("chat")).click();');
+      await until('return screen("chat").querySelector(".chat-live").innerText.includes("途中");', 'second stream did not start');
+      await evaluate('button("停止要求",screen("chat")).click();');
+      await until('return screen("chat").innerText.includes("推論終了未確認");', 'native restart gate missing');
+      await delay(850);
+      const second = JSON.parse(generationRequests[1].data);
+      assert.deepEqual(second.messages[0], first.messages[0], 'preset and new input changed the fixed part');
+      assert.ok(second.messages.some(row => row.role === 'assistant' && row.content === 'N: 海風が吹いた。'));
+      await evaluate('button("ホームへ戻る",screen("chat")).click();');
+      await call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      const nav = await call('Page.navigate', { url: loopbackOrigin + '/' });
+      await until('return location.origin !== "null" && document.readyState === "complete";', 'reloaded loopback page did not open');
+      await call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+      await call('Page.setDocumentContent', { frameId: nav.frameId, html: html.replace('</head>', inject + '</head>') });
+      await until('return screen("home")?.innerText.includes("保存済み");', 'roleplay SQLite did not reopen');
+      await evaluate('button("前回のルームから再開",screen("home")).click();');
+      await until('return screen("chat")?.innerText.includes("推論終了未確認");', 'native restart gate lost on reload');
+      await evaluate('const item=group("未採用候補 ／ 停止済み",screen("chat")); item.open=true;');
+      assert.doesNotMatch(await evaluate('return screen("chat").innerText;'), /遅延の断片/);
+      assert.equal(await evaluate('return screen("chat").querySelectorAll(".chat-message").length;'), 3);
+      assert.equal(generationRequests.length, 2);
+      console.log('Ordinary chat with simulated Layla: explicit consent, budget, streaming, reviewed adoption, retry, persistence and native-stop gate verified.');
+    }
+
     async function exerciseMock() {
       const mock = await readFile(resolve(process.env.TNV_CHAT_MOCK_HTML), 'utf8');
       await call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
@@ -439,8 +519,9 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       console.log('Development Mock: streaming, native stop gate, room isolation, and 5,200-message DOM window verified.');
     }
 
+    assert.equal(generationRequests.length, 0, 'chat editing and catalog must not automatically send inference requests');
+    if (roleplay) await exerciseRoleplay();
     if (chats && process.env.TNV_CHAT_MOCK_HTML) await exerciseMock();
-    assert.equal(generationCalls, 0, 'normal chat and catalog must never send inference requests');
     if (scenarios) console.log('World → scenario → cast → episode → room save/retry → home resume verified in Chromium.');
     if (chats) console.log('Chat display modes, input, IME, draft restore, save retry and no real inference verified at 390/620/834/1194px.');
     console.log('Character catalog, edit/discard warning, failure and retry, sorting, search, image resize, AU, import, theme and responsive layout verified in Chromium.');

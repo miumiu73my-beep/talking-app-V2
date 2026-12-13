@@ -15,6 +15,10 @@ export function sentInputRecords(attempts: readonly Generation[]) {
   return records;
 }
 
+export function sameTurnBasis(messages: readonly Message[], ids: readonly string[]) {
+  return messages.length === ids.length && messages.every((message, index) => message.id === ids[index]);
+}
+
 export function planTurn(messages: readonly Message[], attempts: readonly Generation[], branchId: string, targetId: string,
   retryId?: string): TurnPlan {
   const target = messages[messages.length - 1];
@@ -35,7 +39,7 @@ export function planTurn(messages: readonly Message[], attempts: readonly Genera
   }
   if (retryId !== undefined) {
     if (!previous?.turn || previous.id !== targetAttempt?.id || previous.branchId !== branchId ||
-        previous.turn.resolution === 'accepted' || ['pending', 'streaming'].includes(previous.state)) {
+        previous.turn.resolution === 'accepted' || !sameTurnBasis(messages, previous.turn.basis) || ['pending', 'streaming'].includes(previous.state)) {
       throw new Error('再試行できる候補がありません。');
     }
   } else if (targetAttempt && !(targetAttempt.turn?.dispatch === 'prepared' && targetAttempt.state === 'pending')) {

@@ -61,6 +61,7 @@ export class DiagnosticSession {
 
   async run(kind: keyof typeof prompts, localConfirmed: boolean) {
     if (!localConfirmed || this.generator.connection !== 'layla-bridge') throw new Error('ローカル推論の確認が必要です');
+    if (this.generator.running || this.saves.nativeEndUnknown) throw new Error('生成中、または前回の推論終了が未確認です。');
     if (!this.saves.roomOptions().some(room => room.id === roomId)) {
       const now = new Date().toISOString();
       const meta = { createdAt: now, updatedAt: now, deletedAt: null };

@@ -106,10 +106,12 @@ export class Generate {
     }
     const prior = this.saves.priorRequest(input.roomId, input.branchId);
     const request = assembleRequest(input.prompt);
+    let basis: string[] = [];
     if (input.links) {
       const { messages, attempts } = this.saves.roleplayContext(input);
       const last = input.links[input.links.length - 1];
       const plan = planTurn(messages, attempts, input.branchId, last?.messageId ?? '', input.retryId);
+      basis = messages.map(message => message.id);
       if (plan.inputs.length !== input.links.length || plan.inputs.some(({ message, prior }, index) => {
         const link = input.links?.[index];
         return link?.messageId !== message.id || (prior && request[link.requestIndex]?.content !== prior.content);
@@ -121,7 +123,7 @@ export class Generate {
       createdAt: time, updatedAt: time, deletedAt: null, state: 'streaming',
       nativeEnd: 'unknown', raw: '', error: null, request,
       ...(input.links ? { state: 'pending' as const, nativeEnd: 'not-started' as const,
-        turn: { inputs: structuredClone(input.links), dispatch: 'prepared' as const, resolution: 'open' as const,
+        turn: { inputs: structuredClone(input.links), basis, dispatch: 'prepared' as const, resolution: 'open' as const,
           acceptedId: null, format: 1 as const } } : {}),
     };
     const snapshot = input.links ? this.saves.roomRecord(input.roomId)?.snapshot : undefined;
@@ -161,9 +163,18 @@ export class Generate {
         generation.state = 'streaming';
         generation.nativeEnd = 'unknown';
         try { await this.persistResult(generation); }
-        catch { throw new GenerationSaveError('before-send'); }
+        catch {
+          // This WebView knows the bridge call was never reached. Keep the repair behind
+          // the pending CAS write. A crash before that repair still leaves the durable gate.
+          generation.state = 'failed';
+          generation.nativeEnd = 'not-started';
+          generation.error = 'before-send-save';
+          this.saves.stageGeneration(generation);
+          throw new GenerationSaveError('before-send');
+        }
       }
-      if (active.stopReason === null) {
+      const stale = generation.turn && !this.saves.generationContextMatches(input, generation.turn.basis);
+      if (active.stopReason === null && !stale) {
         sentAt = this.clock();
         active.phase = 'waiting';
         this.publish();
@@ -218,7 +229,7 @@ export class Generate {
       generation.nativeEnd = sentAt === null ? 'not-started' : result?.terminal ?? 'unknown';
       generation.state = outcome === 'completed' ? 'completed' : outcome === 'stopped' ? 'stopped' : 'failed';
       if (generation.turn && result?.terminal === 'confirmed') generation.turn.dispatch = 'responded';
-      generation.error = outcome === 'timeout' ? 'timeout' : outcome === 'error' ? 'generation-error' : null;
+      generation.error = outcome === 'timeout' ? 'timeout' : outcome === 'error' ? stale ? 'context-changed' : 'generation-error' : null;
       generation.updatedAt = this.date();
       try {
         this.report?.({ outcome, prior, generation: structuredClone(generation),

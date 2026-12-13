@@ -36,6 +36,7 @@ const generationFields = {
 export const generationV4 = object(generationFields);
 const turn = object({
   inputs: array(object({ messageId: id, requestIndex: integer })),
+  basis: array(id),
   dispatch: oneOf('prepared', 'attempted', 'responded'),
   resolution: oneOf('open', 'accepted', 'discarded'),
   acceptedId: nullable(id),

@@ -1,7 +1,7 @@
 export const buildInfo = Object.freeze({
   name: 'Talking Novel V2',
   version: '0.1.0',
-  stage: 'STEP 5',
+  stage: 'STEP 6',
   sdkVersion: '7.8.1',
-  mode: 'チャット画面',
+  mode: 'ローカルLLM生成',
 } as const);
