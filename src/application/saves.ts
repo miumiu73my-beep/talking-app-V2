@@ -1,8 +1,11 @@
+import { draft as draftRule } from '../core/domain/conversation.ts';
+import type { DraftComposer, Message } from '../core/domain/conversation.ts';
+import { recordMeta, touch } from './catalog-record.ts';
 import { HistoryIndex } from '../chat/history.ts';
 import type { ConversationScope } from '../chat/history.ts';
 import { diagnosticIds } from '../core/domain/system-ids.ts';
 import type { SavedDataset, SaveBatch, StoragePort } from './ports/storage.ts';
-import { changesBetween, encode } from '../core/domain/changes.ts';
+import { changesBetween, collectionNames, encode } from '../core/domain/changes.ts';
 import { emptyDataset } from '../core/domain/dataset.ts';
 import type { Asset, Character } from '../core/domain/catalog.ts';
 import type { Dataset } from '../core/domain/dataset.ts';
@@ -17,7 +20,8 @@ export class Saves {
   private current: Dataset = this.durable.data;
   private replacing = false;
   private revisionInMemory = 0;
-  private historyCache: { version: number; index: HistoryIndex } | undefined;
+  private historyCache: { messages: Dataset['messages']; branches: Dataset['branches']; index: HistoryIndex } | undefined;
+  private restoreCount = 0;
   private generating = false;
   private needsReopen = false;
   private pending: Pending | undefined;
@@ -32,6 +36,7 @@ export class Saves {
     this.operationId = operationId;
   }
   get state(): SaveState { return this.status; }
+  get restoreVersion(): number { return this.restoreCount; }
   get revision(): number { return this.durable.revision; }
   snapshot(): Dataset { return structuredClone(this.current); }
 
@@ -76,7 +81,7 @@ export class Saves {
 
   chatDraft(scope: ConversationScope) {
     const draft = this.current.drafts.find(item => item.roomId === scope.roomId && item.branchId === scope.branchId && item.deletedAt === null);
-    return draft ? { ...draft } : undefined;
+    return draft ? structuredClone(draft) : undefined;
   }
 
   chatCandidates(scope: ConversationScope) {
@@ -86,8 +91,9 @@ export class Saves {
   }
 
   private history() {
-    if (this.historyCache?.version !== this.dataVersion) {
-      this.historyCache = { version: this.dataVersion, index: new HistoryIndex(this.current.branches, this.current.messages) };
+    const { messages, branches } = this.current;
+    if (this.historyCache?.messages !== messages || this.historyCache.branches !== branches) {
+      this.historyCache = { messages, branches, index: new HistoryIndex(branches, messages) };
     }
     return this.historyCache.index;
   }
@@ -98,16 +104,46 @@ export class Saves {
 
   chatSearch(scope: ConversationScope, keyword: string, speaker: string | null) { return this.history().search(scope, keyword, speaker); }
   chatFocus(scope: ConversationScope, sequence: number) { return this.history().focus(scope, sequence); }
-  chatTranscript(scope: ConversationScope, format: 'txt' | 'markdown') {
+  chatTranscript(scope: ConversationScope, format: 'txt' | 'markdown', pendingId?: string) {
     const room = this.current.rooms.find(item => item.id === scope.roomId && !item.deletedAt && item.id !== diagnosticIds.room);
     if (!room) throw new Error('保存済みルームが見つかりません。');
-    return this.history().transcript(scope, room, format);
+    return this.history().transcript(scope, room, format, pendingId);
   }
-  chatOrigin(message: import('../core/domain/conversation.ts').Message) {
+  chatOrigin(message: Message) {
     const record = this.current.messages.find(item => item.id === message.id && item.roomId === message.roomId && item.branchId === message.branchId);
     const generation = this.current.generations.find(item => item.id === record?.generationId &&
       item.roomId === record.roomId && item.branchId === record.branchId);
     return generation ? { state: generation.state, raw: generation.raw, createdAt: generation.createdAt } : undefined;
+  }
+
+  chatPosition(scope: ConversationScope, id: string) { return this.history().position(scope, id); }
+
+  /** Draft-only update. Immutable history, snapshots and unrelated arrays are shared. */
+  stageChatDraft(scope: ConversationScope, input: string, composer: DraftComposer): void {
+    if (this.status === 'unloaded' || this.replacing || this.needsReopen) throw new Error('現在は下書きを編集できません。');
+    const room = this.current.rooms.find(item => item.id === scope.roomId && !item.deletedAt && item.id !== diagnosticIds.room);
+    if (!room || !this.chatBranch(scope)) throw new Error('下書きの保存先がありません。');
+    if (composer.actorId !== null && !room.snapshot.cast.some(member =>
+        member.characterId === composer.actorId && member.control === 'user-only')) throw new Error('下書きの担当が無効です。');
+    if (composer.position && this.chatPosition(scope, composer.position.messageId) === undefined) throw new Error('表示位置がこの分岐にありません。');
+    const drafts = this.current.drafts;
+    const index = drafts.findIndex(item => item.roomId === scope.roomId && item.branchId === scope.branchId && item.deletedAt === null);
+    const prior = drafts[index];
+    if (prior?.input === input && encode(prior.composer) === encode(composer)) return;
+    const time = new Date().toISOString();
+    const metadata = prior ? { id: prior.id, createdAt: prior.createdAt, updatedAt: touch(prior.updatedAt, time), deletedAt: null }
+      : recordMeta(crypto.randomUUID(), time);
+    if (!prior && collectionNames.some(key => this.current[key].some(record => record.id === metadata.id))) {
+      throw new Error('下書きIDが重複しています。');
+    }
+    const record = { ...metadata, ...scope, input, composer: structuredClone(composer) };
+    if (!draftRule(record)) throw new Error('下書きの形式が不正です。');
+    const next = [...drafts];
+    if (index < 0) next.push(record);
+    else next[index] = record;
+    this.current = { ...this.current, drafts: next };
+    this.revisionInMemory++;
+    if (!this.active) this.status = 'dirty';
   }
 
   chatSent(scope: ConversationScope) { return this.history().sent(scope); }
@@ -298,6 +334,7 @@ export class Saves {
       this.durable = { revision, data: finalData };
       this.current = finalData;
       this.revisionInMemory++;
+      this.restoreCount++;
       this.status = 'saved';
     } catch (error) {
       this.status = 'failed';

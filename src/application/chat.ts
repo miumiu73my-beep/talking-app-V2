@@ -1,10 +1,10 @@
 import { prepareInput } from '../chat/composer.ts';
-import type { InputMode } from '../core/domain/conversation.ts';
+import type { DraftComposer, InputMode } from '../core/domain/conversation.ts';
 import type { ConversationScope, HistoryPage } from '../chat/history.ts';
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
 import type { Message } from '../core/domain/conversation.ts';
 import { diagnosticIds } from '../core/domain/system-ids.ts';
-import { recordMeta } from './catalog-record.ts';
+import { recordMeta, touch } from './catalog-record.ts';
 import type { Saves } from './saves.ts';
 
 export type { ConversationScope, HistoryPage };
@@ -13,9 +13,11 @@ export type ConfirmInput = ConversationScope & { id: string; text: string; mode?
 
 export class Chat {
   private readonly saves: Saves;
+  private readonly pending = new Map<string, { input: ConfirmInput; epoch: number }>();
   private confirming: { input: ConfirmInput; result: Promise<void> } | undefined;
 
   constructor(saves: Saves) { this.saves = saves; }
+  get restoreVersion() { return this.saves.restoreVersion; }
   get version() { return this.saves.dataVersion; }
   get state() { return this.saves.state; }
   retry() { return this.saves.flush(); }
@@ -29,16 +31,30 @@ export class Chat {
     return { scope, room, branch, userActors: room.snapshot.cast.filter(member => member.control === 'user-only') };
   }
   page(scope: ConversationScope, options?: Parameters<Saves['chatHistory']>[1]): HistoryPage {
-    return this.saves.chatHistory(scope, options);
+    return this.excludePending(scope, this.saves.chatHistory(scope, options));
   }
-  search(scope: ConversationScope, keyword: string, speaker: string | null) { return this.saves.chatSearch(scope, keyword, speaker); }
-  focus(scope: ConversationScope, sequence: number) { return this.saves.chatFocus(scope, sequence); }
+  search(scope: ConversationScope, keyword: string, speaker: string | null) {
+    const pending = this.pendingInput(scope)?.id;
+    return this.saves.chatSearch(scope, keyword, speaker).filter(item => item.id !== pending);
+  }
+  focus(scope: ConversationScope, sequence: number) { return this.excludePending(scope, this.saves.chatFocus(scope, sequence)); }
+  private excludePending(scope: ConversationScope, page: HistoryPage): HistoryPage {
+    const pending = this.pendingInput(scope)?.id;
+    if (pending === undefined) return page;
+    return { ...page, count: Math.max(0, page.count - 1), rows: page.rows.filter(item => item.id !== pending) };
+  }
   origin(message: Message) { return this.saves.chatOrigin(message); }
   transcript(scope: ConversationScope, format: 'txt' | 'markdown') {
     return { name: 'talking-novel-v2-conversation.' + (format === 'txt' ? 'txt' : 'md'), mime: 'text/plain' as const,
-      content: this.saves.chatTranscript(scope, format) };
+      content: this.saves.chatTranscript(scope, format, this.pendingInput(scope)?.id) };
   }
   sent(scope: ConversationScope) { return this.saves.chatSent(scope); }
+  position(scope: ConversationScope, id: string) { return this.saves.chatPosition(scope, id); }
+  stageDraft(scope: ConversationScope, input: string, composer: DraftComposer) { this.saves.stageChatDraft(scope, input, composer); }
+  pendingInput(scope: ConversationScope): ConfirmInput | undefined {
+    const plan = this.pending.get(scope.roomId + ':' + scope.branchId);
+    return plan?.epoch === this.restoreVersion ? { ...plan.input } : undefined;
+  }
   draft(scope: ConversationScope) { return this.saves.chatDraft(scope); }
   candidates(scope: ConversationScope) { return this.saves.chatCandidates(scope); }
 
@@ -51,7 +67,16 @@ export class Chat {
       }
       return Promise.reject(new Error('別の入力を保存中です。'));
     }
-    const result = this.append({ ...input }).finally(() => { this.confirming = undefined; });
+    const key = input.roomId + ':' + input.branchId;
+    const unresolved = this.pendingInput(input);
+    if (unresolved && unresolved.id !== input.id) return Promise.reject(new Error('保留中の入力を先に再試行してください。'));
+    const before = this.saves.dataVersion;
+    const result = this.append({ ...input }).then(() => { this.pending.delete(key); }, (error: unknown) => {
+      if (this.saves.dataVersion !== before && this.saves.state === 'failed') {
+        this.pending.set(key, { input: { ...input }, epoch: this.restoreVersion });
+      }
+      throw error;
+    }).finally(() => { this.confirming = undefined; });
     this.confirming = { input: { ...input }, result };
     return result;
   }
@@ -78,6 +103,15 @@ export class Chat {
       const message: Message = { ...recordMeta(input.id, time), ...scope, sequence, state: 'confirmed', origin: 'user',
         ...prepared, sent: null, generationId: null, editedFromId: null };
       data.messages.push(message);
+      const draft = data.drafts.find(item => item.roomId === scope.roomId && item.branchId === scope.branchId && !item.deletedAt);
+      const composer = { mode: input.mode ?? 'free', actorId: input.actorId ?? null, position: null };
+      if (draft) {
+        draft.input = '';
+        draft.updatedAt = touch(draft.updatedAt, time);
+        Object.assign(draft, { composer });
+      } else {
+        data.drafts.push({ ...recordMeta(crypto.randomUUID(), time), ...scope, input: '', composer });
+      }
     });
     await this.retry();
   }

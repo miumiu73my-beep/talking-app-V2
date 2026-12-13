@@ -3,7 +3,8 @@ import { chatTools, messageTools } from './chat-tools.ts';
 import type { ChatGeneration } from '../application/chat-generation.ts';
 import { renderChatGeneration } from './chat-generation-view.ts';
 import { renderComposer } from './chat-composer.ts';
-import type { ComposerValue } from './chat-composer.ts';
+import { ChatDrafts } from '../application/chat-drafts.ts';
+import type { DraftValue } from '../application/chat-drafts.ts';
 import { applyDisplay, displayControls, displayImages, initialDisplay } from './chat-display.ts';
 import type { ChatDisplay } from './chat-display.ts';
 import type { Chat } from '../application/chat.ts';
@@ -18,14 +19,14 @@ import { renderOpening } from './chat-opening.ts';
 
 export function renderChat(service: Chat, images: CharacterImages, session: DiagnosticSession, generator: ChatGeneration, rooms: Rooms, back: () => void, settings: (target: 'diagnostics' | 'data') => void) {
   const panel = element('section', undefined, 'chat-screen');
-  const drafts = new Map<string, ComposerValue>();
-  let inputBusy = () => false;
+  const drafts = new ChatDrafts(service);
+  let canLeave = () => true;
   const preferences = new Map<string, ChatDisplay>();
   let dispose: (() => void) | undefined;
   function close() {
     dispose?.();
     dispose = undefined;
-    inputBusy = () => false;
+    canLeave = () => true;
     panel.replaceChildren();
   }
   function open(roomId: string) {
@@ -98,7 +99,14 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         older.hidden = before === null;
         log.scrollTop = pos + log.scrollHeight - height;
       });
-      const first = service.page(scope);
+      const fallback: DraftValue = { input: '', position: null, mode: userActors.length === 1 ? 'dialogue' : 'free',
+        actorId: userActors.length === 1 ? userActors[0]?.characterId ?? null : null };
+      const restored = drafts.value(scope, fallback);
+      const pending = service.pendingInput(scope);
+      const initial = pending ? { ...restored, input: pending.text, mode: pending.mode ?? 'free', actorId: pending.actorId ?? null } : restored;
+      let position = restored.position;
+      const startAt = position ? service.position(scope, position.messageId) : undefined;
+      const first = startAt === undefined ? service.page(scope) : service.focus(scope, startAt);
       before = first.before;
       older.hidden = before === null;
       const newest = action('最新の会話へ', () => {
@@ -127,13 +135,12 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       const generation = renderChatGeneration(service, generator, session, scope);
       log.append(generation.node);
       dispose = () => { thumbs.reset(); generation.dispose(); };
-      const draftKey = scope.roomId + ':' + scope.branchId;
-      const initial = drafts.get(draftKey) ?? { input: service.draft(scope)?.input ?? '',
-        mode: userActors.length === 1 ? 'dialogue' : 'free', actorId: userActors.length === 1 ? userActors[0]?.characterId ?? null : null };
       let last = first.rows[first.rows.length - 1]?.sequence;
-      const composer = renderComposer(service, session, scope, userActors, initial, {
-        changed(value) { drafts.set(draftKey, value); },
+      const composer = renderComposer(service, session, scope, drafts, userActors, initial, {
+        current: () => ({ ...composer.read(), position }),
+        changed(value) { drafts.update(scope, { ...value, position }); },
         confirmed() {
+          position = null;
           const next = service.page(scope, last === undefined ? {} : { after: last });
           last = next.rows[next.rows.length - 1]?.sequence ?? last;
           list.querySelector('.chat-empty')?.remove();
@@ -141,7 +148,48 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
           log.scrollTop = log.scrollHeight;
         },
       });
-      inputBusy = composer.busy;
+      let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+      const capturePosition = () => {
+        if (composer.busy() || composer.pending()) return;
+        const nearEnd = log.scrollHeight - log.clientHeight - log.scrollTop < 24;
+        const top = log.getBoundingClientRect().top;
+        const anchor = nearEnd ? undefined : Array.from(list.children).find(item => item.getBoundingClientRect().bottom > top);
+        const id = anchor instanceof HTMLElement ? anchor.dataset.messageId : undefined;
+        const next = id ? { messageId: id, offset: Math.max(0, Math.round(top - (anchor?.getBoundingClientRect().top ?? top))) } : null;
+        if (JSON.stringify(next) === JSON.stringify(position)) return;
+        position = next;
+        drafts.update(scope, { ...composer.read(), position });
+      };
+      log.onscroll = () => { clearTimeout(scrollTimer); scrollTimer = setTimeout(capturePosition, 160); };
+      canLeave = () => {
+        if (composer.busy()) return false;
+        clearTimeout(scrollTimer);
+        capturePosition();
+        if (composer.pending() || drafts.state(scope) === 'failed') {
+          return window.confirm('保存できていない入力があります。原文を保持したまま移動しますか？');
+        }
+        void drafts.save(scope).catch(() => { /* The local entry can be reopened and retried. */ });
+        return true;
+      };
+      const unload = (event: BeforeUnloadEvent) => {
+        if (composer.busy() || composer.pending() || drafts.state(scope) !== 'saved') { event.preventDefault(); event.returnValue = ''; }
+      };
+      window.addEventListener('beforeunload', unload);
+      const restoreFrame = requestAnimationFrame(() => {
+        if (!log.isConnected) return;
+        if (position) {
+          const target = list.querySelector<HTMLElement>('[data-message-id="' + position.messageId + '"]');
+          if (target) log.scrollTop += target.getBoundingClientRect().top - log.getBoundingClientRect().top + position.offset;
+        } else log.scrollTop = log.scrollHeight;
+      });
+      dispose = () => {
+        clearTimeout(scrollTimer);
+        cancelAnimationFrame(restoreFrame);
+        window.removeEventListener('beforeunload', unload);
+        composer.dispose();
+        generation.dispose();
+        thumbs.reset();
+      };
       const conversation = element('div', undefined, 'chat-conversation');
       conversation.append(background, log);
       if (backgroundId && displayImages(prefs).background) thumbs.watch(background, backgroundId);
@@ -151,5 +199,5 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         action('ルーム一覧へ戻る', back));
     }
   }
-  return { node: panel, open, close, leave: () => !inputBusy() };
+  return { node: panel, open, close, leave: () => canLeave() };
 }

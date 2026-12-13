@@ -1,3 +1,4 @@
+import type { ChatDrafts, DraftValue } from '../application/chat-drafts.ts';
 import type { Chat, ConversationScope, ConfirmInput, Speaker } from '../application/chat.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { inputModes } from '../core/domain/conversation.ts';
@@ -9,9 +10,9 @@ const modeLabels: Record<InputMode, string> = {
   dialogue: '台詞', action: '行動', thought: '心理', free: '自由入力', direction: '進行指示',
 };
 export type ComposerValue = { input: string; mode: InputMode; actorId: string | null };
-export type ComposerEvents = { confirmed: () => void; changed: (value: ComposerValue) => void };
+export type ComposerEvents = { confirmed: () => void; changed: (value: ComposerValue) => void; current: () => DraftValue };
 
-export function renderComposer(service: Chat, session: DiagnosticSession, scope: ConversationScope, actors: Speaker[],
+export function renderComposer(service: Chat, session: DiagnosticSession, scope: ConversationScope, drafts: ChatDrafts, actors: Speaker[],
   initial: ComposerValue, events: ComposerEvents) {
   const node = element('form', undefined, 'chat-composer');
   const speaker = element('select');
@@ -33,8 +34,7 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
   message.setAttribute('role', 'status');
   let busy = false;
   let composing = false;
-  let pending: ConfirmInput | undefined;
-  let locallyEdited = false;
+  let pending: ConfirmInput | undefined = service.pendingInput(scope);
 
   const read = (): ComposerValue => ({ input: editor.value, mode: inputModes.find(value => value === mode.value) ?? 'free',
     actorId: speaker.value || null });
@@ -49,10 +49,13 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
     retry.hidden = pending === undefined;
     retry.disabled = busy;
     count.textContent = charCount(data.input) + '文字';
+    draftRetry.hidden = drafts.state(scope) !== 'failed' || !!pending;
+    draftRetry.disabled = busy;
     state.textContent = busy ? '保存中…' : pending ? '保存失敗。原文を保持しています。'
-      : locallyEdited ? '未確定の入力' : service.state === 'saved' ? '保存済み' : service.state;
+      : { dirty: '下書きに未保存の変更があります。', saving: '下書きを保存中…',
+        failed: '下書きの保存失敗。原文を保持しています。', saved: '保存済み' }[drafts.state(scope)];
   };
-  const changed = () => { locallyEdited = true; events.changed(read()); refresh(); };
+  const changed = () => { events.changed(read()); refresh(); };
   editor.oninput = changed;
   speaker.onchange = mode.onchange = changed;
   editor.addEventListener('compositionstart', () => { composing = true; refresh(); });
@@ -63,23 +66,33 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
     const request = pending ?? { ...scope, id: crypto.randomUUID(), text: data.input, mode: data.mode, actorId: data.actorId };
     const version = service.version;
     busy = true;
+    drafts.pause(scope);
     refresh();
     try {
+      await drafts.settle(scope);
       await session.exclusive(() => service.confirm(request));
       pending = undefined;
       editor.value = '';
-      locallyEdited = false;
+      drafts.completed(scope);
       if (actors.length === 1) speaker.value = actors[0]?.characterId ?? '';
-      events.changed(read());
       events.confirmed();
       message.textContent = '入力を保存しました。ローカル推論への送信はまだ行いません。';
     } catch (error) {
       if (pending || (service.version !== version && service.state === 'failed')) pending = request;
       message.textContent = error instanceof Error ? error.message : '保存できませんでした。';
-    } finally { busy = false; refresh(); }
+    } finally { busy = false; if (!pending) drafts.resume(scope); refresh(); }
   };
   const confirm = action('入力を確定', () => void submit(), 'character-primary');
   const retry = action('確定の保存を再試行', () => void submit());
+  const draftRetry = action('下書きを再試行', () => void drafts.save(scope).catch(() => refresh()));
+  const archive = action('原稿を退避', () => {
+    const file = { name: 'talking-novel-v2-chat-draft.json', mime: 'application/json' as const,
+      content: JSON.stringify({ format: 'talking-novel-v2-chat-draft', ...scope, ...events.current() }, null, 2) };
+    void session.exclusive(() => session.share(file)).then(
+      () => { message.textContent = '共有先で退避ファイルを確認してください。'; },
+      () => { editor.focus(); editor.select(); message.textContent = '共有できません。この原文をコピーして退避できます。'; },
+    );
+  });
   const copy = action('入力をコピー', () => {
     void (async () => {
       try { await navigator.clipboard.writeText(editor.value); message.textContent = 'コピーしました。'; }
@@ -94,10 +107,11 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
   const selectors = element('div', undefined, 'chat-composer-options');
   selectors.append(label('ユーザー担当', speaker), label('入力モード', mode), count);
   const buttons = element('div', undefined, 'chat-composer-actions');
-  buttons.append(confirm, retry, copy, clear);
+  buttons.append(confirm, retry, draftRetry, copy, clear, archive);
   node.append(selectors, label('メッセージ入力', editor), buttons, state, message,
     element('small', 'ロールプレイ生成は準備中です。入力の確定は端末への保存のみです。', 'character-muted'));
   node.onsubmit = event => { event.preventDefault(); };
+  const unsubscribe = drafts.subscribe(refresh);
   refresh();
-  return { node, read, busy: () => busy, pending: () => pending !== undefined };
+  return { node, read, busy: () => busy, pending: () => pending !== undefined, dispose: unsubscribe };
 }

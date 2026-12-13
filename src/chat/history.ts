@@ -51,8 +51,8 @@ export class HistoryIndex {
     });
   }
 
-  transcript(scope: ConversationScope, room: ChatRoom, format: 'txt' | 'markdown') {
-    return formatBranchTranscript(room, this.requireBranch(scope.branchId, scope.roomId).name, this.timeline(scope), format);
+  transcript(scope: ConversationScope, room: ChatRoom, format: 'txt' | 'markdown', pendingId?: string) {
+    return formatBranchTranscript(room, this.requireBranch(scope.branchId, scope.roomId).name, this.timeline(scope).filter(item => item.id !== pendingId), format);
   }
 
   focus(scope: ConversationScope, sequence: number): HistoryPage {
@@ -62,6 +62,13 @@ export class HistoryIndex {
     const end = Math.min(rows.length, min + historyPageSize);
     return { rows: structuredClone(rows.slice(min, end)), count: rows.length,
       before: min > 0 ? rows[min]?.sequence ?? null : null, after: end < rows.length ? rows[end - 1]?.sequence ?? null : null };
+  }
+
+  position(scope: ConversationScope, id: string): number | undefined {
+    const record = this.byId.get(id);
+    if (!record || record.roomId !== scope.roomId || record.deletedAt !== null) return undefined;
+    const rows = this.timeline(scope);
+    return rows[boundary(rows, record.sequence, false)]?.id === id ? record.sequence : undefined;
   }
 
   nextSequence(scope: ConversationScope): number {

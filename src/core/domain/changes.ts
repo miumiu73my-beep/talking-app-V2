@@ -12,6 +12,7 @@ export const encode = (value: unknown): string => JSON.stringify(value);
 export function changesBetween(before: Dataset, after: Dataset): Change[] {
   const changes: Change[] = [];
   for (const collection of collectionNames) {
+    if (before[collection] === after[collection]) continue;
     const previous = index<Entity>(before[collection]);
     for (const record of after[collection]) {
       const old = previous.get(record.id);
