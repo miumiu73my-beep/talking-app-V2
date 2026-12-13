@@ -12,12 +12,15 @@ export type GenerationReport = {
   exactTokens: StreamResult['exactTokens'];
 };
 
-type Active = { raw: string; cancel: (reason: 'stopped' | 'timeout') => void; stopReason: 'stopped' | 'timeout' | null };
+export type LiveGeneration = { id: string; roomId: string; branchId: string; raw: string;
+  phase: 'preparing' | 'waiting' | 'streaming' | 'stopping' | 'saving' };
+type Active = LiveGeneration & { cancel: (reason: 'stopped' | 'timeout') => void; stopReason: 'stopped' | 'timeout' | null };
 type Start = { id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number };
 type Events = { clock?: () => number; date?: () => string; report?: (report: GenerationReport) => void };
 
 export class Generate {
   private active: Active | null = null;
+  private readonly listeners = new Set<() => void>();
   private readonly port: LlmPort;
   private readonly saves: Saves;
   private readonly clock: () => number;
@@ -35,6 +38,24 @@ export class Generate {
   get activeText(): string | null { return this.active?.raw ?? null; }
   get connection() { return this.port.connection(); }
   stop(): void { this.active?.cancel('stopped'); }
+
+  subscribe(listener: () => void) {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  live(roomId: string, branchId: string): LiveGeneration | null {
+    const active = this.active;
+    if (!active || active.roomId !== roomId || active.branchId !== branchId) return null;
+    const { id, raw, phase } = active;
+    return { id, roomId, branchId, raw, phase };
+  }
+
+  private publish() {
+    for (const listener of this.listeners) {
+      try { listener(); } catch { /* A presentation listener cannot interrupt generation. */ }
+    }
+  }
 
   async hostRestarted(): Promise<void> {
     if (this.active) throw new Error('Generation is active');
@@ -77,16 +98,19 @@ export class Generate {
     let notifyStop: (reason: 'stopped' | 'timeout') => void = () => {};
     const stopped = new Promise<'stopped' | 'timeout'>(resolve => { notifyStop = resolve; });
     const active: Active = {
-      raw: '', stopReason: null,
+      id: input.id, roomId: input.roomId, branchId: input.branchId, phase: 'preparing', raw: '', stopReason: null,
       cancel: reason => {
         if (active.stopReason !== null) return;
         active.stopReason = reason;
+        active.phase = 'stopping';
+        this.publish();
         notifyStop(reason);
         controller.abort();
       },
     };
     const release = this.saves.beginGeneration();
     this.active = active;
+    this.publish();
     try {
       this.saves.edit(data => {
         const room = data.rooms.find(room => room.id === input.roomId && room.deletedAt === null);
@@ -103,6 +127,8 @@ export class Generate {
       let result: StreamResult | undefined;
       if (active.stopReason === null) {
         sentAt = this.clock();
+        active.phase = 'waiting';
+        this.publish();
         const timer = setTimeout(() => active.cancel('timeout'), input.timeoutMs);
         try {
           const completion = this.port.stream(request, event => {
@@ -111,6 +137,8 @@ export class Generate {
             if (event.type === 'content' && event.delta) {
               firstTextAt ??= this.clock();
               active.raw += event.delta;
+              active.phase = 'streaming';
+              this.publish();
             }
           }, controller.signal);
           const response = await Promise.race([completion, stopped]);
@@ -127,6 +155,8 @@ export class Generate {
           clearTimeout(timer);
         }
       }
+      active.phase = 'saving';
+      this.publish();
       const endedAt = this.clock();
       generation.raw = active.raw;
       generation.nativeEnd = sentAt === null ? 'not-started' : result?.terminal ?? 'unknown';
@@ -147,6 +177,7 @@ export class Generate {
     } finally {
       this.active = null;
       release();
+      this.publish();
     }
   }
 }

@@ -1,0 +1,97 @@
+import type { Chat, ConversationScope } from '../application/chat.ts';
+import type { ChatGeneration } from '../application/chat-generation.ts';
+import type { DiagnosticSession } from '../application/diagnostic-session.ts';
+import { action, element } from './character-dom.ts';
+
+export function generationLabels(phase: 'preparing' | 'waiting' | 'streaming' | 'stopping' | 'saving' | undefined, blocked: boolean) {
+  if (phase === 'preparing') return '送信準備中';
+  if (phase === 'waiting') return '応答待ち';
+  if (phase === 'streaming') return 'ストリーミング中';
+  if (phase === 'stopping') return '停止要求中';
+  if (phase === 'saving') return '候補を保存中';
+  return blocked ? '推論終了未確認。Laylaの完全再起動を確認してください。' : '待機中';
+}
+
+export function renderChatGeneration(chat: Chat, service: ChatGeneration, session: DiagnosticSession, scope: ConversationScope) {
+  const node = element('div', undefined, 'chat-generation');
+  const phase = element('p', undefined, 'character-muted');
+  phase.setAttribute('role', 'status');
+  const warning = element('p', undefined, 'character-status');
+  const liveText = element('p', undefined, 'chat-text');
+  const stream = element('div', undefined, 'chat-candidate chat-live');
+  stream.append(element('strong', '生成中の原文'), liveText);
+  const candidates = element('div');
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let candidateVersion = -1;
+  let pending = false;
+  let previousText = '';
+
+  const start = action('Mockストリーミングを開始', () => {
+    if (pending) return;
+    pending = true;
+    warning.textContent = '';
+    refresh();
+    void service.runMock(scope).then(undefined, (error: unknown) => {
+      warning.textContent = service.state === 'failed' ? '保存失敗。候補と停止状態を保持しています。' :
+        error instanceof Error ? error.message : 'Mock生成に失敗しました。';
+    }).finally(() => { pending = false; refresh(); });
+  });
+  start.hidden = !service.mock;
+  const stop = action('停止要求', () => { service.stop(scope); refresh(); });
+  const retry = action('候補の保存を再試行', () => void session.exclusive(() => chat.retry()).then(
+    () => { warning.textContent = ''; refresh(); },
+    () => { warning.textContent = '候補を保存できませんでした。'; }));
+  const phaseText = element('div', undefined, 'chat-generation-status');
+  phaseText.append(phase, stop, retry);
+  if (service.mock) node.append(element('strong', '開発用Mock・メモリのみ'));
+  node.append(phaseText, start, stream, warning, candidates);
+
+  function refresh() {
+    const current = service.live(scope);
+    const label = generationLabels(current?.phase, service.blocked);
+    if (phase.textContent !== label) phase.textContent = label;
+    stop.hidden = !current;
+    stop.disabled = !current || current.phase === 'stopping' || current.phase === 'saving';
+    start.disabled = pending || service.blocked || !!current;
+    retry.hidden = service.state !== 'failed';
+    stream.hidden = !current;
+    const text = current?.raw ?? '';
+    if (text !== previousText) { liveText.textContent = text; previousText = text; }
+    if (candidateVersion !== service.version) {
+      candidateVersion = service.version;
+      candidates.replaceChildren(...chat.candidates(scope).map(item => {
+        const card = element('details', undefined, 'chat-candidate');
+        const state = item.error === 'timeout' ? 'タイムアウト' : item.state === 'failed' ? '生成エラー'
+          : item.state === 'stopped' ? '停止済み' : item.state === 'completed' ? '生成完了' : '中断';
+        const source = element('p', item.raw, 'chat-text');
+        card.append(element('summary', '未採用候補 ／ ' + state), element('small',
+          item.nativeEnd === 'unknown' ? '話者未確定・推論終了未確認' : '話者未確定の原文'), source,
+          action('候補をコピー', () => {
+            void (async () => {
+              try { await navigator.clipboard.writeText(item.raw); }
+              catch {
+                const selection = window.getSelection();
+                const range = document.createRange();
+                range.selectNodeContents(source);
+                selection?.removeAllRanges();
+                selection?.addRange(range);
+              }
+            })();
+          }));
+        for (const name of ['採用', '破棄', '再生成']) {
+          const button = action(name, () => {});
+          button.disabled = true;
+          button.title = '候補の操作は解析・操作権検証の接続後に利用できます。';
+          card.append(button);
+        }
+        return card;
+      }));
+    }
+  }
+  const unsubscribe = service.subscribe(() => {
+    if (timeout !== undefined) return;
+    timeout = setTimeout(() => { timeout = undefined; refresh(); }, 65);
+  });
+  refresh();
+  return { node, refresh, dispose: () => { unsubscribe(); clearTimeout(timeout); } };
+}

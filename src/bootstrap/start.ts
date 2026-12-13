@@ -1,3 +1,5 @@
+import { ChatGeneration } from '../application/chat-generation.ts';
+import { mockChatServices } from './chat-mock.ts';
 import { Chat } from '../application/chat.ts';
 import { renderChat } from '../ui/chat-view.ts';
 import { renderHome } from '../ui/home-view.ts';
@@ -35,7 +37,9 @@ import { createMetrics } from '../application/diagnostic-metrics.ts';
 
 export function start(root: HTMLElement): void {
   const view = getStartupView();
-  const services = openLaylaSession();
+  const host = openLaylaSession();
+  const mock = import.meta.env.MODE === 'chat-mock' && !hasLaylaBridge() ? mockChatServices() : undefined;
+  const services = { ...host, ...mock };
   const { log, report } = createMetrics();
   const saves = new Saves(measureStorage(services.storage, metric => log.record(metric)));
   const generation = new Generate(services.llm, saves, { report });
@@ -52,7 +56,7 @@ export function start(root: HTMLElement): void {
   const episodes = new Episodes(saves);
   const scenarioService = new Scenarios(saves);
   const roomService = new Rooms(saves);
-  const chat = renderChat(new Chat(saves), images, session, () => go('scenarios', () => showRooms()));
+  const chat = renderChat(new Chat(saves), images, session, new ChatGeneration(generation, saves), () => go('scenarios', () => showRooms()));
   const rooms = renderRooms(roomService, scenarioService, session, id => {
     go('chat', () => chat.open(id));
   });
@@ -120,5 +124,10 @@ export function start(root: HTMLElement): void {
     worlds: { node: worlds.panel, leave: worlds.canLeave, close: worlds.close, refresh: worlds.refresh },
     settings: { node: settings },
   });
+  if (mock) {
+    const notice = document.createElement('p');
+    notice.textContent = '開発用Mock。合成データはメモリ内だけで保持します。';
+    root.prepend(notice);
+  }
   document.title = view.title;
 }

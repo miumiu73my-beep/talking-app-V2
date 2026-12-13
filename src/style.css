@@ -184,3 +184,7 @@ section { border-color: var(--stroke); background: var(--surface); }
 .chat-composer .character-primary { background: var(--accent); color: var(--on-accent); border: 1px solid transparent; border-radius: 9px; }
 .chat-composer button:disabled { opacity: .58; }
 .chat-save-state { min-height: 1.3em; }
+.chat-generation { margin-block: 10px; }
+.chat-generation-status { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.chat-candidate { border: 1px dashed var(--stroke); border-radius: 10px; padding: 9px 11px; margin-block: 7px; background: var(--surface); }
+.chat-candidate button { min-height: 40px; margin-inline-end: 5px; }

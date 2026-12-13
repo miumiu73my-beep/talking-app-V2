@@ -47,7 +47,7 @@ export class DiagnosticSession {
   onChange(refresh: () => void): void { this.refreshers.push(refresh); }
 
   async open(): Promise<void> {
-    if (this.generator.connection === 'layla-bridge') await this.saves.open();
+    if (this.generator.connection !== 'unavailable') await this.saves.open();
   }
 
   state() {

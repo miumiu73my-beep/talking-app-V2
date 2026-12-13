@@ -1,3 +1,5 @@
+import type { ChatGeneration } from '../application/chat-generation.ts';
+import { renderChatGeneration } from './chat-generation-view.ts';
 import { renderComposer } from './chat-composer.ts';
 import type { ComposerValue } from './chat-composer.ts';
 import { applyDisplay, displayControls, displayImages, initialDisplay } from './chat-display.ts';
@@ -13,7 +15,7 @@ import { monogram } from './character-card.ts';
 import { thumbnailView } from './character-thumbnails.ts';
 import { renderOpening } from './chat-opening.ts';
 
-export function renderChat(service: Chat, images: CharacterImages, session: DiagnosticSession, back: () => void) {
+export function renderChat(service: Chat, images: CharacterImages, session: DiagnosticSession, generator: ChatGeneration, back: () => void) {
   const panel = element('section', undefined, 'chat-screen');
   const drafts = new Map<string, ComposerValue>();
   let inputBusy = () => false;
@@ -98,8 +100,9 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       list.append(...first.rows.map(messageNode));
       if (!first.rows.length) list.append(element('p', '確定済みの会話はまだありません。', 'chat-empty'));
       log.append(older, list);
-      const count = service.candidates(scope).length;
-      if (count) log.append(element('p', '未確定の生成候補が ' + count + ' 件あります。', 'character-muted'));
+      const generation = renderChatGeneration(service, generator, session, scope);
+      log.append(generation.node);
+      dispose = () => { thumbs.reset(); generation.dispose(); };
       const draftKey = scope.roomId + ':' + scope.branchId;
       const initial = drafts.get(draftKey) ?? { input: service.draft(scope)?.input ?? '',
         mode: userActors.length === 1 ? 'dialogue' : 'free', actorId: userActors.length === 1 ? userActors[0]?.characterId ?? null : null };

@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ChatGeneration } from '../src/application/chat-generation.ts';
+import { generationLabels } from '../src/ui/chat-generation-view.ts';
+import { Generate } from '../src/application/generate.ts';
+import { Saves } from '../src/application/saves.ts';
+import { MockLlm } from '../src/adapters/mock-llm.ts';
+import { MemoryStorage } from '../src/storage/memory-storage.ts';
+import { story } from './domain-fixture.js';
+
+test('live candidates and controls are scoped; stopping leaves the native gate and never adopts raw output', async () => {
+  const saves = new Saves(new MemoryStorage());
+  await saves.open();
+  saves.edit(data => Object.assign(data, story()));
+  let emit;
+  const running = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const port = new MockLlm((_messages, receive) => { emit = receive; running.resolve(); return finish.promise; });
+  const service = new ChatGeneration(new Generate(port, saves), saves);
+  const scope = { roomId: 'room', branchId: 'root' };
+  const other = { roomId: 'other-room', branchId: 'other-root' };
+  const active = service.runMock(scope);
+  await running.promise;
+  emit({ type: 'content', delta: '合成🌙' });
+  assert.equal(service.live(scope).raw, '合成🌙');
+  assert.equal(service.live(other), null);
+  service.stop(other);
+  assert.equal(service.live(scope).phase, 'streaming');
+  service.stop(scope);
+  await active;
+  emit({ type: 'content', delta: '遅延' });
+  finish.resolve({ content: '遅延', terminal: 'confirmed' });
+  assert.equal(service.blocked, true);
+  assert.match(generationLabels(undefined, service.blocked), /未確認/);
+  assert.equal(saves.snapshot().generations[0].raw, '合成🌙');
+  assert.equal(saves.snapshot().messages.length, 1);
+});
+
+test('chat UI cannot start a real Layla completion', async () => {
+  const saves = new Saves(new MemoryStorage());
+  const engine = new Generate({ connection: () => 'layla-bridge', stream: () => { throw new Error('not called'); } }, saves);
+  await assert.rejects(new ChatGeneration(engine, saves).runMock({ roomId: 'room', branchId: 'root' }), /未接続/);
+});
