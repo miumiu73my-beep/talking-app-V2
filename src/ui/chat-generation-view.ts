@@ -44,7 +44,16 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   const phaseText = element('div', undefined, 'chat-generation-status');
   phaseText.append(phase, stop, retry);
   if (service.mock) node.append(element('strong', '開発用Mock・メモリのみ'));
-  node.append(phaseText, start, stream, warning, candidates);
+  const plan = element('details');
+  const preview = element('pre', undefined, 'chat-text');
+  plan.append(element('summary', '送信プレビュー'), action('保存済み入力からプレビュー', () => {
+    try {
+      const { request, count } = service.preview(scope);
+      preview.textContent = '今回の対象入力 ' + count + '件\n\n' +
+        request.map(message => message.role + '\n' + message.content).join('\n\n');
+    } catch (error) { preview.textContent = error instanceof Error ? error.message : '確認できませんでした。'; }
+  }), preview);
+  node.append(phaseText, plan, start, stream, warning, candidates);
 
   function refresh() {
     const pin = follow?.();
