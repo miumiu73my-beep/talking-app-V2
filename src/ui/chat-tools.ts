@@ -42,11 +42,13 @@ export function messageTools(message: Message, cast: ReadonlyMap<string, Speaker
     const speakers = [...new Set(message.display.flatMap(part => part.speakerId ? [cast.get(part.speakerId)?.profile.name ?? '話者未特定'] : []))];
     details.append(element('p', provenance + ' ／ ' + (speakers.join('、') || '話者指定なし'), 'character-muted'),
       element('pre', text()), action('原文をコピー', () => copy(text, fallback, status)), fallback, status);
-    if (message.sent) {
+    const record = service.inputRecord(message);
+    if (record) {
       const sent = element('details');
-      sent.append(element('summary', '実際の送信履歴（' + message.sent.role + '）'), element('pre', message.sent.content));
+      const status = record.status === 'attempted' ? '送信試行の原文（受領未確認）' : '送信履歴（' + record.wire.role + '）';
+      sent.append(element('summary', status), element('pre', record.wire.content));
       details.append(sent);
-    }
+    } else if (message.origin === 'user') details.append(element('p', '送信記録なし', 'character-muted'));
     const candidate = service.origin(message);
     if (candidate) {
       const generated = element('details');

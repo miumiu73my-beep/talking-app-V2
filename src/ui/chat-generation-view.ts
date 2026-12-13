@@ -1,3 +1,4 @@
+import { candidateReview } from './roleplay-candidate.ts';
 import type { Chat, ConversationScope } from '../application/chat.ts';
 import type { ChatGeneration } from '../application/chat-generation.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
@@ -12,7 +13,8 @@ export function generationLabels(phase: 'preparing' | 'waiting' | 'streaming' | 
   return blocked ? '推論終了未確認。Laylaの完全再起動を確認してください。' : '待機中';
 }
 
-export function renderChatGeneration(chat: Chat, service: ChatGeneration, session: DiagnosticSession, scope: ConversationScope, follow?: () => (() => void) | undefined) {
+export function renderChatGeneration(chat: Chat, service: ChatGeneration, session: DiagnosticSession, scope: ConversationScope, follow?: () => (() => void) | undefined,
+  historyChanged?: () => void) {
   const node = element('div', undefined, 'chat-generation');
   const phase = element('p', undefined, 'character-muted');
   phase.setAttribute('role', 'status');
@@ -24,6 +26,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let candidateVersion = -1;
   let pending = false;
+  let disposed = false;
   let previousText = '';
 
   const start = action('Mockストリーミングを開始', () => {
@@ -37,6 +40,18 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     }).finally(() => { pending = false; refresh(); });
   });
   start.hidden = !service.mock;
+  const perform = (operation: () => Promise<unknown>) => {
+    if (pending) return;
+    pending = true;
+    warning.textContent = '';
+    refresh();
+    void Promise.resolve().then(operation).then(() => {
+      if (!disposed) historyChanged?.();
+    }, (error: unknown) => {
+      warning.textContent = error instanceof Error ? error.message : '操作に失敗しました。';
+    }).finally(() => { pending = false; refresh(); });
+  };
+
   const local = element('input');
   local.type = 'checkbox';
   const startLocal = action('ローカル生成を開始', () => {
@@ -44,21 +59,24 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     try {
       const offer = service.prepare(scope);
       if (offer.links.length > 1 && !window.confirm('保存済み未送信入力 ' + offer.links.length + '件を古い順にまとめて送信しますか？')) return;
-      pending = true;
-      warning.textContent = '';
-      refresh();
-      void service.run(scope, local.checked, offer.targetId).then(undefined, (error: unknown) => {
-        warning.textContent = error instanceof Error ? error.message : '生成に失敗しました。';
-      }).finally(() => { pending = false; refresh(); });
+      perform(() => service.run(scope, local.checked, offer.targetId));
     } catch (error) { warning.textContent = error instanceof Error ? error.message : '送信できません。'; }
   });
   local.onchange = () => refresh();
   const connection = element('div', undefined, 'chat-generation-status');
-  if (service.connected) connection.append(label('Layla本体でローカル推論を選択しました', local), startLocal);
+  const auto = element('input');
+  auto.type = 'checkbox';
+  auto.checked = service.autoAccept(scope);
+  auto.onchange = () => {
+    if (auto.checked && !window.confirm('このルームで、警告のない候補を自動採用しますか？ 実機で生成品質を確認した後に有効にしてください。')) auto.checked = false;
+    service.setAutoAccept(scope, auto.checked);
+  };
+  if (service.connected) connection.append(label('Layla本体でローカル推論を選択しました', local), startLocal,
+    label('警告のない候補を自動採用', auto));
   else if (!service.mock) connection.append(element('p', 'Layla未接続', 'character-muted'));
   const stop = action('停止要求', () => { service.stop(scope); refresh(); });
   const retry = action('候補の保存を再試行', () => void session.exclusive(() => chat.retry()).then(
-    () => { warning.textContent = ''; refresh(); },
+    () => { warning.textContent = ''; candidateVersion = -1; if (!disposed) historyChanged?.(); refresh(); },
     () => { warning.textContent = '候補を保存できませんでした。'; }));
   const phaseText = element('div', undefined, 'chat-generation-status');
   phaseText.append(phase, stop, retry);
@@ -88,6 +106,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   node.append(connection, phaseText, plan, start, stream, warning, candidates);
 
   function refresh() {
+    if (disposed) return;
     const pin = follow?.();
     const current = service.live(scope);
     const label = !current && service.running ? '別のルームまたは診断で生成中' : generationLabels(current?.phase, service.blocked);
@@ -106,9 +125,11 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
       candidates.replaceChildren(...chat.candidates(scope).map(item => {
         const card = element('details', undefined, 'chat-candidate');
         const state = item.error === 'timeout' ? 'タイムアウト' : item.state === 'failed' ? '生成エラー'
-          : item.state === 'stopped' ? '停止済み' : item.state === 'completed' ? '生成完了' : '中断';
+          : item.state === 'stopped' ? '停止済み' : item.state === 'completed' ? '生成完了' : item.state === 'pending' ? '送信準備済み' : '中断';
         const source = element('p', item.raw, 'chat-text');
-        card.append(element('summary', '未採用候補 ／ ' + state), element('small',
+        const resolution = item.turn?.resolution;
+        const status = resolution === 'accepted' ? '採用済み' : resolution === 'discarded' ? '破棄済み' : '未採用候補';
+        card.append(element('summary', status + ' ／ ' + state + (service.state === 'failed' && resolution !== 'open' && item.turn ? '（保存待ち）' : '')), element('small',
           item.nativeEnd === 'unknown' ? '話者未確定・推論終了未確認' : '話者未確定の原文'), source,
           action('候補をコピー', () => {
             void (async () => {
@@ -122,11 +143,18 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
               }
             })();
           }));
-        for (const name of ['採用', '破棄', '再生成']) {
-          const button = action(name, () => {});
-          button.disabled = true;
-          button.title = '候補の操作は解析・操作権検証の接続後に利用できます。';
-          card.append(button);
+        if (item.turn && resolution === 'open' && item.state !== 'pending' && item.state !== 'streaming') {
+          card.ontoggle = () => {
+            if (!card.open || card.querySelector('.candidate-review')) return;
+            card.append(candidateReview(service, scope, item.id, item.raw, () => local.checked, perform));
+          };
+        } else if (!item.turn) {
+          for (const name of ['採用', '破棄', '再生成']) {
+            const button = action(name, () => {});
+            button.disabled = true;
+            button.title = '過去の未連携候補または開発用Mockです。';
+            card.append(button);
+          }
         }
         return card;
       }));
@@ -138,5 +166,5 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     timeout = setTimeout(() => { timeout = undefined; refresh(); }, 65);
   });
   refresh();
-  return { node, refresh, dispose: () => { unsubscribe(); clearTimeout(timeout); } };
+  return { node, refresh, dispose: () => { disposed = true; unsubscribe(); clearTimeout(timeout); } };
 }

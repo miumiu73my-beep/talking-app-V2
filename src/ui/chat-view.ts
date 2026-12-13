@@ -176,8 +176,23 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       const paging = element('div', undefined, 'chat-paging');
       paging.append(later);
       log.append(older, list, paging);
+      const historyChanged = () => {
+        const last = boundary(list.lastElementChild);
+        if (service.page(scope, last === null ? {} : { after: last, limit: 1 }).rows.length === 0) return;
+        const follow = after === null && nearBottom();
+        if ((after !== null || !follow) && last !== null) {
+          after = last;
+          controls();
+          newest.textContent = '新着メッセージへ';
+          return;
+        }
+        if (last === null) replace(service.page(scope));
+        else extend(service.page(scope, { after: last }), false);
+        position = null;
+        log.scrollTop = log.scrollHeight;
+      };
       const generation = renderChatGeneration(service, generator, session, scope, () =>
-        after === null && nearBottom() ? () => { log.scrollTop = log.scrollHeight; } : undefined);
+        after === null && nearBottom() ? () => { log.scrollTop = log.scrollHeight; } : undefined, historyChanged);
       log.append(generation.node);
       dispose = () => { thumbs.reset(); generation.dispose(); };
 
@@ -185,22 +200,13 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         current: () => ({ ...composer.read(), position }),
         changed(value) { drafts.update(scope, { ...value, position }); },
         confirmed() {
+          historyChanged();
           generation.refresh();
-          const follow = after === null && nearBottom();
-          if ((after !== null || !follow) && list.querySelector('[data-message-id]')) {
-            after = boundary(list.lastElementChild);
-            controls();
-            newest.textContent = '新着メッセージへ';
+          if (after !== null) {
             position = null;
             clearTimeout(scrollTimer);
             scrollTimer = setTimeout(capturePosition, 160);
-            return;
           }
-          const last = boundary(list.lastElementChild);
-          if (last === null) replace(service.page(scope));
-          else extend(service.page(scope, { after: last }), false);
-          position = null;
-          log.scrollTop = log.scrollHeight;
         },
       }, generator.connected);
       let scrollTimer: ReturnType<typeof setTimeout> | undefined;

@@ -53,8 +53,8 @@ export class HistoryIndex {
     });
   }
 
-  transcript(scope: ConversationScope, room: ChatRoom, format: 'txt' | 'markdown', pendingId?: string) {
-    return formatBranchTranscript(room, this.requireBranch(scope.branchId, scope.roomId).name, this.timeline(scope).filter(item => item.id !== pendingId), format);
+  transcript(scope: ConversationScope, room: ChatRoom, format: 'txt' | 'markdown', hidden?: ReadonlySet<string>) {
+    return formatBranchTranscript(room, this.requireBranch(scope.branchId, scope.roomId).name, this.timeline(scope).filter(item => !hidden?.has(item.id)), format);
   }
 
   focus(scope: ConversationScope, sequence: number): HistoryPage {

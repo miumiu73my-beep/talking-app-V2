@@ -1,3 +1,5 @@
+import { sentInputRecords } from '../chat/turns.ts';
+import { assessRoleplay } from '../llm/control-validation.ts';
 import { prepareInput } from '../chat/composer.ts';
 import { draft as draftRule, message as messageRule } from '../core/domain/conversation.ts';
 import type { DraftComposer, InputMode, Message } from '../core/domain/conversation.ts';
@@ -94,10 +96,68 @@ export class Saves {
       item.roomId === scope.roomId && item.deletedAt === null && item.turn !== undefined) };
   }
 
+  roleplayCandidate(scope: ConversationScope, id: string) {
+    const item = this.current.generations.find(row => row.id === id && row.turn && row.roomId === scope.roomId &&
+      row.branchId === scope.branchId && row.deletedAt === null);
+    if (!item?.turn) throw new Error('対象の生成候補がありません。');
+    const ids = new Set(item.turn.inputs.map(input => input.messageId));
+    const userText = this.current.messages.filter(row => ids.has(row.id)).flatMap(row => row.display.map(part => part.text));
+    return { item, userText };
+  }
+
+  uncommittedReplies(scope: ConversationScope): Set<string> {
+    if (this.current.messages === this.durable.data.messages || this.current.generations === this.durable.data.generations) return new Set();
+    const saved = new Set(this.durable.data.messages.map(row => row.id));
+    return new Set(this.current.generations.filter(row => row.roomId === scope.roomId && row.turn?.acceptedId &&
+      !saved.has(row.turn.acceptedId) && this.history().position(scope, row.turn.acceptedId) !== undefined).flatMap(row => row.turn?.acceptedId ? [row.turn.acceptedId] : []));
+  }
+
+  async resolveRoleplay(scope: ConversationScope, id: string, reply?: { revised?: string | undefined; confirmedWarning: boolean }) {
+    const { item, userText } = this.roleplayCandidate(scope, id);
+    const turn = item.turn;
+    if (!turn || this.status !== 'saved' || this.generating || turn.resolution !== 'open' ||
+        ['pending', 'streaming'].includes(item.state)) throw new Error('この候補は現在処理できません。');
+    let answer: Message | undefined;
+    const time = touch(item.updatedAt, new Date().toISOString());
+    if (reply) {
+      const context = this.roleplayContext(scope);
+      const targetId = turn.inputs[turn.inputs.length - 1]?.messageId;
+      if (item.state !== 'completed' || turn.dispatch !== 'responded' || item.nativeEnd !== 'confirmed' ||
+          context.messages[context.messages.length - 1]?.id !== targetId ||
+          context.attempts.some(other => other.id !== id && other.turn?.resolution === 'accepted' &&
+            other.turn.inputs[other.turn.inputs.length - 1]?.messageId === targetId)) {
+        throw new Error('会話の末尾が変更されたか、候補を採用できない状態です。');
+      }
+      const room = this.requireChatTarget(scope);
+      const original = assessRoleplay(room.snapshot, item.raw, true, userText);
+      if (original.issues.some(issue => issue.kind === 'control')) {
+        throw new Error('明確な操作権違反がある候補は採用できません。再試行または破棄してください。');
+      }
+      const content = reply.revised ?? item.raw;
+      const assessment = reply.revised === undefined ? original : assessRoleplay(room.snapshot, content, true, userText);
+      if (assessment.blocked || (assessment.warning && !reply.confirmedWarning)) {
+        throw new Error('出力形式、操作権、警告の有無を確認してください。');
+      }
+      answer = { ...recordMeta(crypto.randomUUID(), time), roomId: scope.roomId, branchId: scope.branchId,
+        sequence: this.history().nextSequence(scope), state: 'confirmed', origin: 'ai', generationId: id, editedFromId: null,
+        display: assessment.items.map(item => item.part), sent: { role: 'assistant', content } };
+    }
+    this.edit(data => {
+      const candidate = data.generations.find(row => row.id === id);
+      if (!candidate?.turn) throw new Error('対象の生成候補がありません。');
+      candidate.updatedAt = time;
+      candidate.turn.resolution = answer ? 'accepted' : 'discarded';
+      candidate.turn.acceptedId = answer?.id ?? null;
+      if (answer) data.messages.push(answer);
+    });
+    await this.flush();
+  }
+
   chatCandidates(scope: ConversationScope) {
     return this.current.generations.filter(item => item.roomId === scope.roomId && item.branchId === scope.branchId &&
-      !item.deletedAt && item.state !== 'pending' && (item.state !== 'streaming' || item.raw.length > 0))
-      .slice(-20).reverse().map(({ id, state, nativeEnd, raw, error, createdAt }) => ({ id, state, nativeEnd, raw, error, createdAt }));
+      !item.deletedAt && (item.state !== 'pending' || !!item.turn) && (item.state !== 'streaming' || item.raw.length > 0))
+      .slice(-20).reverse().map(({ id, state, nativeEnd, raw, error, createdAt, turn }) =>
+        ({ id, state, nativeEnd, raw, error, createdAt, turn: turn && { dispatch: turn.dispatch, resolution: turn.resolution } }));
   }
 
   private history() {
@@ -114,10 +174,10 @@ export class Saves {
 
   chatSearch(scope: ConversationScope, keyword: string, speaker: string | null) { return this.history().search(scope, keyword, speaker); }
   chatFocus(scope: ConversationScope, sequence: number) { return this.history().focus(scope, sequence); }
-  chatTranscript(scope: ConversationScope, format: 'txt' | 'markdown', pendingId?: string) {
+  chatTranscript(scope: ConversationScope, format: 'txt' | 'markdown', hidden?: ReadonlySet<string>) {
     const room = this.current.rooms.find(item => item.id === scope.roomId && !item.deletedAt && item.id !== diagnosticIds.room);
     if (!room) throw new Error('保存済みルームが見つかりません。');
-    return this.history().transcript(scope, room, format, pendingId);
+    return this.history().transcript(scope, room, format, hidden);
   }
   chatOrigin(message: Message) {
     const record = this.current.messages.find(item => item.id === message.id && item.roomId === message.roomId && item.branchId === message.branchId);
@@ -207,7 +267,27 @@ export class Saves {
     if (!this.active) this.status = 'dirty';
   }
 
-  chatSent(scope: ConversationScope) { return this.history().sent(scope); }
+  chatSent(scope: ConversationScope) {
+    const linked = sentInputRecords(this.durable.data.generations.filter(row => row.roomId === scope.roomId));
+    const hidden = this.uncommittedReplies(scope);
+    return this.history().confirmed(scope).flatMap(message => {
+      const wire = message.sent ?? linked.get(message.id);
+      return wire && !hidden.has(message.id) ? [{ ...wire }] : [];
+    });
+  }
+
+  chatInputRecord(message: Message) {
+    if (message.sent) return { status: 'recorded' as const, wire: { ...message.sent } };
+    for (const candidate of this.durable.data.generations) {
+      if (candidate.roomId !== message.roomId || candidate.branchId !== message.branchId || candidate.deletedAt || !candidate.turn) continue;
+      const input = candidate.turn.inputs.find(link => link.messageId === message.id);
+      const wire = input && candidate.request[input.requestIndex];
+      if (wire && candidate.turn.dispatch !== 'prepared' && candidate.nativeEnd !== 'not-started') {
+        return { status: candidate.turn.dispatch, wire: { ...wire } };
+      }
+    }
+    return undefined;
+  }
 
   checkpointOptions() {
     return this.current.checkpoints.filter(point => point.deletedAt === null)

@@ -29,19 +29,27 @@ export class Chat {
     return this.excludePending(scope, this.saves.chatHistory(scope, options));
   }
   search(scope: ConversationScope, keyword: string, speaker: string | null) {
-    const pending = this.pendingInput(scope)?.id;
-    return this.saves.chatSearch(scope, keyword, speaker).filter(item => item.id !== pending);
+    const hidden = this.hidden(scope);
+    return this.saves.chatSearch(scope, keyword, speaker).filter(item => !hidden.has(item.id));
   }
   focus(scope: ConversationScope, sequence: number) { return this.excludePending(scope, this.saves.chatFocus(scope, sequence)); }
   private excludePending(scope: ConversationScope, page: HistoryPage): HistoryPage {
-    const pending = this.pendingInput(scope)?.id;
-    if (pending === undefined) return page;
-    return { ...page, count: Math.max(0, page.count - 1), rows: page.rows.filter(item => item.id !== pending) };
+    const hidden = this.hidden(scope);
+    if (!hidden.size) return page;
+    return { ...page, count: Math.max(0, page.count - hidden.size), rows: page.rows.filter(item => !hidden.has(item.id)) };
   }
+  private hidden(scope: ConversationScope) {
+    const hidden = this.saves.uncommittedReplies(scope);
+    const pending = this.pendingInput(scope)?.id;
+    if (pending) hidden.add(pending);
+    return hidden;
+  }
+
+  inputRecord(message: Message) { return this.saves.chatInputRecord(message); }
   origin(message: Message) { return this.saves.chatOrigin(message); }
   transcript(scope: ConversationScope, format: 'txt' | 'markdown') {
     return { name: 'talking-novel-v2-conversation.' + (format === 'txt' ? 'txt' : 'md'), mime: 'text/plain' as const,
-      content: this.saves.chatTranscript(scope, format, this.pendingInput(scope)?.id) };
+      content: this.saves.chatTranscript(scope, format, this.hidden(scope)) };
   }
   sent(scope: ConversationScope) { return this.saves.chatSent(scope); }
   position(scope: ConversationScope, id: string) { return this.saves.chatPosition(scope, id); }

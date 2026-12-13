@@ -1,3 +1,4 @@
+import { assessRoleplay } from '../llm/control-validation.ts';
 import { budgetMessage, contextBudget, contextSize, defaultContext } from '../llm/context-budget.ts';
 import { prefix } from '../diagnostics/metrics.ts';
 import { planTurn } from '../chat/turns.ts';
@@ -8,6 +9,7 @@ import type { Generate } from './generate.ts';
 import type { Saves } from './saves.ts';
 
 export class ChatGeneration {
+  private readonly auto = new Set<string>();
   private limit = defaultContext;
   private epoch = -1;
   private readonly fixed = new Map<string, ReturnType<typeof fixedRoleplay>>();
@@ -65,8 +67,36 @@ export class ChatGeneration {
     const plan = this.prepare(scope, retryId);
     if (plan.targetId !== expectedTarget) throw new Error('保存済み入力が変わりました。送信対象を確認してください。');
     if (plan.budget.reason) throw new Error(budgetMessage(plan.budget.reason));
-    return this.engine.start({ ...scope, id: crypto.randomUUID(), timeoutMs: timeout, localConfirmed,
+    const automatic = this.auto.has(scope.roomId);
+    const candidate = await this.engine.start({ ...scope, id: crypto.randomUUID(), timeoutMs: timeout, localConfirmed,
       links: plan.links, prompt: plan.parts, ...(retryId === undefined ? {} : { retryId }) });
+    if (automatic && candidate.state === 'completed') {
+      const assessment = this.review(scope, candidate.id);
+      if (!assessment.blocked && !assessment.warning) await this.accept(scope, candidate.id);
+    }
+    return candidate;
+  }
+
+  autoAccept(scope: ConversationScope) { return this.auto.has(scope.roomId); }
+  setAutoAccept(scope: ConversationScope, value: boolean) {
+    if (value) this.auto.add(scope.roomId);
+    else this.auto.delete(scope.roomId);
+  }
+
+  review(scope: ConversationScope, id: string, revised?: string) {
+    const { item, userText } = this.saves.roleplayCandidate(scope, id);
+    const room = this.saves.roomRecord(scope.roomId);
+    if (!room || item.turn?.format !== 1) throw new Error('この候補の解析形式には対応していません。');
+    const complete = item.state === 'completed' && item.nativeEnd === 'confirmed';
+    return assessRoleplay(room.snapshot, revised ?? item.raw, complete, userText);
+  }
+
+  async accept(scope: ConversationScope, id: string, revised?: string, confirmedWarning = false) {
+    await this.saves.resolveRoleplay(scope, id, { revised, confirmedWarning });
+  }
+
+  discard(scope: ConversationScope, id: string) {
+    return this.saves.resolveRoleplay(scope, id);
   }
 
   async runMock(scope: ConversationScope, timeout = 15_000) {

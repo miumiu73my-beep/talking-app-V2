@@ -3,13 +3,25 @@ import type { Generation, LlmMessage, Message } from '../core/domain/conversatio
 type Input = { message: Message; prior?: LlmMessage | undefined };
 export type TurnPlan = { history: LlmMessage[]; inputs: Input[]; targetId: string };
 
+export function sentInputRecords(attempts: readonly Generation[]) {
+  const records = new Map<string, LlmMessage>();
+  for (const candidate of attempts) {
+    if (!candidate.turn || candidate.turn.dispatch === 'prepared' || candidate.nativeEnd === 'not-started' || candidate.deletedAt) continue;
+    for (const link of candidate.turn.inputs) {
+      const wire = candidate.request[link.requestIndex];
+      if (wire && !records.has(link.messageId)) records.set(link.messageId, wire);
+    }
+  }
+  return records;
+}
+
 export function planTurn(messages: readonly Message[], attempts: readonly Generation[], branchId: string, targetId: string,
   retryId?: string): TurnPlan {
   const target = messages[messages.length - 1];
   if (!target || target.id !== targetId || target.branchId !== branchId || target.origin !== 'user' || target.sent !== null) {
     throw new Error('現在の分岐の末尾にある保存済み入力を選んでください。');
   }
-  const attempted = new Map<string, LlmMessage>();
+  const attempted = sentInputRecords(attempts);
   let previous: Generation | undefined;
   let targetAttempt: Generation | undefined;
   for (const candidate of attempts) {
@@ -19,11 +31,6 @@ export function planTurn(messages: readonly Message[], attempts: readonly Genera
     if (turn.inputs[turn.inputs.length - 1]?.messageId === targetId) {
       if (turn.resolution === 'accepted') throw new Error('この応答は採用済みです。');
       targetAttempt = candidate;
-    }
-    if (turn.dispatch === 'prepared') continue;
-    for (const link of turn.inputs) {
-      const wire = candidate.request[link.requestIndex];
-      if (wire && !attempted.has(link.messageId)) attempted.set(link.messageId, wire);
     }
   }
   if (retryId !== undefined) {
