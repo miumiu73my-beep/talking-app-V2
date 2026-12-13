@@ -1,11 +1,16 @@
+import { contextBudget, contextSize, defaultContext } from '../llm/context-budget.ts';
+import { prefix } from '../diagnostics/metrics.ts';
 import { planTurn } from '../chat/turns.ts';
-import { buildRoleplay } from '../llm/roleplay-prompt.ts';
+import { buildRoleplay, fixedRoleplay } from '../llm/roleplay-prompt.ts';
 import { assembleRequest } from '../llm/request.ts';
 import type { ConversationScope } from './chat.ts';
 import type { Generate } from './generate.ts';
 import type { Saves } from './saves.ts';
 
 export class ChatGeneration {
+  private limit = defaultContext;
+  private epoch = -1;
+  private readonly fixed = new Map<string, ReturnType<typeof fixedRoleplay>>();
   private readonly engine: Generate;
   private readonly saves: Saves;
   constructor(engine: Generate, saves: Saves) { this.engine = engine; this.saves = saves; }
@@ -25,12 +30,32 @@ export class ChatGeneration {
     const { messages, attempts } = this.saves.roleplayContext(scope);
     const tail = messages[messages.length - 1];
     const plan = planTurn(messages, attempts, scope.branchId, tail?.id ?? '', retryId);
-    return { ...buildRoleplay(room.snapshot, plan.history, plan.inputs), targetId: plan.targetId };
+    if (this.epoch !== this.saves.restoreVersion) {
+      this.epoch = this.saves.restoreVersion;
+      this.fixed.clear();
+    }
+    let fixed = this.fixed.get(scope.roomId);
+    if (!fixed) {
+      fixed = fixedRoleplay(room.snapshot);
+      if (this.fixed.size >= 8) {
+        const oldest = this.fixed.keys().next().value;
+        if (oldest !== undefined) this.fixed.delete(oldest);
+      }
+      this.fixed.set(scope.roomId, fixed);
+    }
+    const wire = buildRoleplay(room.snapshot, plan.history, plan.inputs, [], fixed);
+    return { ...wire, targetId: plan.targetId, budget: contextBudget(fixed, wire.parts, this.limit) };
   }
+
+  get contextLength() { return this.limit; }
+  setContextLength(value: number) { this.limit = contextSize(value); }
 
   preview(scope: ConversationScope) {
     const plan = this.prepare(scope);
-    return { request: assembleRequest(plan.parts), count: plan.links.length };
+    const request = assembleRequest(plan.parts);
+    const prior = this.saves.priorRequest(scope.roomId, scope.branchId);
+    return { request, count: plan.links.length, budget: plan.budget, prefix: prior ? prefix(prior, request) : null,
+      variableAt: plan.parts.variable.length ? plan.parts.fixed.length + plan.parts.confirmed.length + 1 : null };
   }
 
   async runMock(scope: ConversationScope, timeout = 15_000) {

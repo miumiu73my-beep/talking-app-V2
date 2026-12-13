@@ -22,7 +22,7 @@ function chars(value: string): number {
   return count;
 }
 
-function prefix(previous: readonly LlmMessage[], current: readonly LlmMessage[]) {
+export function prefix(previous: readonly LlmMessage[], current: readonly LlmMessage[]) {
   let commonPrefixChars = 0;
   let commonWholeMessages = 0;
   for (let i = 0; i < Math.min(previous.length, current.length); i++) {

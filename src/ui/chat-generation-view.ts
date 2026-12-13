@@ -1,7 +1,7 @@
 import type { Chat, ConversationScope } from '../application/chat.ts';
 import type { ChatGeneration } from '../application/chat-generation.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
-import { action, element } from './character-dom.ts';
+import { action, element, label } from './character-dom.ts';
 
 export function generationLabels(phase: 'preparing' | 'waiting' | 'streaming' | 'stopping' | 'saving' | undefined, blocked: boolean) {
   if (phase === 'preparing') return '送信準備中';
@@ -46,10 +46,23 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   if (service.mock) node.append(element('strong', '開発用Mock・メモリのみ'));
   const plan = element('details');
   const preview = element('pre', undefined, 'chat-text');
-  plan.append(element('summary', '送信プレビュー'), action('保存済み入力からプレビュー', () => {
+  const limit = element('input');
+  limit.type = 'number'; limit.min = '256'; limit.step = '1'; limit.value = String(service.contextLength);
+  const warningBudget = element('p', undefined, 'character-muted');
+  limit.onchange = () => {
+    try { service.setContextLength(limit.valueAsNumber); warningBudget.textContent = ''; }
+    catch (error) { warningBudget.textContent = error instanceof Error ? error.message : '無効な文脈長です。'; }
+  };
+  plan.append(element('summary', '送信プレビュー'), label('Layla本体のコンテキスト長', limit),
+    element('small', '文脈量は推定です。Layla本体と同じ設定値を入力してください。'), warningBudget, action('保存済み入力からプレビュー', () => {
     try {
-      const { request, count } = service.preview(scope);
-      preview.textContent = '今回の対象入力 ' + count + '件\n\n' +
+      const { request, count, budget, prefix, variableAt } = service.preview(scope);
+      const estimate = '推定入力 ' + budget.input + ' / ' + budget.limit + ' ＋ 応答余裕 ' + budget.reserve +
+        (budget.reason ? ' ／ 文脈予算超過。固定設定または履歴の見直しが必要です。' : '');
+      const changed = prefix ? '前回との共通先頭 ' + prefix.commonPrefixChars + '字。完全一致 ' + prefix.commonWholeMessages + '項目。' : '比較できる既存要求はありません。';
+      preview.textContent = ['今回の対象入力 ' + count + '件', estimate,
+        Object.entries(budget.sections).map(([key, value]) => key + ' ' + value).join(' ／ '),
+        changed, variableAt === null ? '' : '可変指示の開始項目 ' + variableAt].filter(Boolean).join('\n') + '\n\n' +
         request.map(message => message.role + '\n' + message.content).join('\n\n');
     } catch (error) { preview.textContent = error instanceof Error ? error.message : '確認できませんでした。'; }
   }), preview);

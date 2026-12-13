@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildRoleplay, fixedRoleplay } from '../src/llm/roleplay-prompt.ts';
 import { assembleRequest } from '../src/llm/request.ts';
-import { story, meta } from './domain-fixture.js';
+import { story } from './domain-fixture.js';
 
 test('the snapshot produces stable Japanese fixed sections without display metadata', () => {
   const data = story();
@@ -26,4 +26,22 @@ test('the snapshot produces stable Japanese fixed sections without display metad
   assert.doesNotMatch(before[0].content, /#ee0000|internal-image-id|secret-id|au-hero|現在の名前/);
   assert.match(fixedRoleplay(snapshot, 'compact').rules, /^≡/);
   assert.deepEqual(Object.keys(fixedRoleplay(snapshot)), ['rules', 'world', 'cast', 'opening']);
+});
+
+test('history append preserves the fixed portion and variable content limits the reusable prefix', async () => {
+  const { contextBudget } = await import('../src/llm/context-budget.ts');
+  const { prefix } = await import('../src/diagnostics/metrics.ts');
+  const room = story().rooms[0];
+  const message = story().messages[0];
+  const fixed = fixedRoleplay(room.snapshot);
+  const variable = [{ role: 'user', content: '今回だけの補足' }];
+  const initial = buildRoleplay(room.snapshot, [], [{ message }]).parts;
+  const repeat = buildRoleplay(room.snapshot, [initial.input, { role: 'assistant', content: 'N: 朝になった。' }],
+    [{ message }], variable).parts;
+  const comparison = prefix(assembleRequest(initial), assembleRequest(repeat));
+  assert.equal(comparison.commonWholeMessages, 2);
+  assert.equal(repeat.variable[0], variable[0]);
+  assert.equal(contextBudget(fixed, repeat, 256).reason, 'fixed');
+  assert.equal(contextBudget(fixed, { ...repeat, confirmed: [{ role: 'user', content: '港'.repeat(7000) }] }, 6000).reason, 'history');
+  assert.equal(contextBudget(fixed, repeat, 8192).reason, null);
 });
