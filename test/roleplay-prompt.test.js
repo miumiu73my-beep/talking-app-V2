@@ -45,3 +45,23 @@ test('history append preserves the fixed portion and variable content limits the
   assert.equal(contextBudget(fixed, { ...repeat, confirmed: [{ role: 'user', content: '港'.repeat(7000) }] }, 6000).reason, 'history');
   assert.equal(contextBudget(fixed, repeat, 8192).reason, null);
 });
+
+test('presets change only the request tail and reserve, and default to the saved scenario', async () => {
+  const { initialQuality, presetInstructions } = await import('../src/llm/quality-preset.ts');
+  const data = story();
+  const room = data.rooms[0];
+  const input = [{ message: data.messages[0] }];
+  const snapshot = room.snapshot;
+  const fast = presetInstructions(snapshot.scenario, { ...initialQuality(snapshot.scenario), preset: 'fast' });
+  const quality = presetInstructions(snapshot.scenario, { ...initialQuality(snapshot.scenario), preset: 'quality' });
+  assert.match(fast.variable[0].content, /100〜250/);
+  assert.match(quality.variable[0].content, /500〜1,000/);
+  assert.ok(quality.reserve > fast.reserve);
+  assert.deepEqual(buildRoleplay(snapshot, [], input, fast.variable).parts.fixed,
+    buildRoleplay(snapshot, [], input, quality.variable).parts.fixed);
+  const settings = initialQuality(snapshot.scenario);
+  assert.equal(presetInstructions(snapshot.scenario, settings).variable.length, 0);
+  settings.preset = 'custom';
+  settings.custom.thoughts = '控えめ';
+  assert.match(presetInstructions(snapshot.scenario, settings).variable[0].content, /心理描写の頻度 "控えめ"/);
+});

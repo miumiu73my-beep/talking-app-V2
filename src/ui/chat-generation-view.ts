@@ -1,3 +1,4 @@
+import { renderChatQuality } from './chat-quality.ts';
 import { candidateReview } from './roleplay-candidate.ts';
 import type { Chat, ConversationScope } from '../application/chat.ts';
 import type { ChatGeneration } from '../application/chat-generation.ts';
@@ -90,7 +91,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     try { service.setContextLength(limit.valueAsNumber); warningBudget.textContent = ''; }
     catch (error) { warningBudget.textContent = error instanceof Error ? error.message : '無効な文脈長です。'; }
   };
-  plan.append(element('summary', '送信プレビュー'), label('Layla本体のコンテキスト長', limit),
+  plan.append(element('summary', '送信プレビュー'), label('Layla本体のコンテキスト長', limit), renderChatQuality(service, scope),
     element('small', '文脈量は推定です。Layla本体と同じ設定値を入力してください。'), warningBudget, action('保存済み入力からプレビュー', () => {
     try {
       const { request, count, budget, prefix, variableAt } = service.preview(scope);
@@ -114,7 +115,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     stop.hidden = !current;
     stop.disabled = !current || current.phase === 'stopping' || current.phase === 'saving';
     start.disabled = pending || service.blocked || service.running;
-    startLocal.disabled = !local.checked || pending || service.blocked || service.running || service.state !== 'saved';
+    startLocal.disabled = !local.checked || pending || service.blocked || service.running;
     startLocal.title = local.checked ? '' : 'Layla本体のローカル推論を選択し、確認してください。';
     retry.hidden = service.state !== 'failed';
     stream.hidden = !current;

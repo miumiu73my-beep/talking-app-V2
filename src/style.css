@@ -237,3 +237,4 @@ main.chat-active > :is(.app-header, .mock-notice) { display: none; }
   .chat-header .chat-avatar { width: 28px; height: 28px; }
   .chat-composer { padding: 5px 10px; }
 }
+.chat-display-controls[hidden] { display: none; }

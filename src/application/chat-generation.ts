@@ -1,3 +1,6 @@
+import { initialQuality, presetInstructions } from '../llm/quality-preset.ts';
+import type { QualitySettings } from '../llm/quality-preset.ts';
+export { customFields } from '../llm/quality-preset.ts';
 import { assessRoleplay } from '../llm/control-validation.ts';
 import { budgetMessage, contextBudget, contextSize, defaultContext } from '../llm/context-budget.ts';
 import { prefix } from '../diagnostics/metrics.ts';
@@ -9,6 +12,7 @@ import type { Generate } from './generate.ts';
 import type { Saves } from './saves.ts';
 
 export class ChatGeneration {
+  private readonly qualities = new Map<string, QualitySettings>();
   private readonly auto = new Set<string>();
   private limit = defaultContext;
   private epoch = -1;
@@ -33,10 +37,7 @@ export class ChatGeneration {
     const { messages, attempts } = this.saves.roleplayContext(scope);
     const tail = messages[messages.length - 1];
     const plan = planTurn(messages, attempts, scope.branchId, tail?.id ?? '', retryId);
-    if (this.epoch !== this.saves.restoreVersion) {
-      this.epoch = this.saves.restoreVersion;
-      this.fixed.clear();
-    }
+    this.syncEpoch();
     let fixed = this.fixed.get(scope.roomId);
     if (!fixed) {
       fixed = fixedRoleplay(room.snapshot);
@@ -46,8 +47,30 @@ export class ChatGeneration {
       }
       this.fixed.set(scope.roomId, fixed);
     }
-    const wire = buildRoleplay(room.snapshot, plan.history, plan.inputs, [], fixed);
-    return { ...wire, targetId: plan.targetId, budget: contextBudget(fixed, wire.parts, this.limit) };
+    const { variable, reserve } = presetInstructions(room.snapshot.scenario, this.qualities.get(scope.roomId) ?? initialQuality(room.snapshot.scenario));
+    const wire = buildRoleplay(room.snapshot, plan.history, plan.inputs, variable, fixed);
+    return { ...wire, targetId: plan.targetId, budget: contextBudget(fixed, wire.parts, this.limit, reserve) };
+  }
+
+  private syncEpoch() {
+    if (this.epoch !== this.saves.restoreVersion) {
+      this.epoch = this.saves.restoreVersion;
+      this.fixed.clear();
+      this.auto.clear();
+      this.qualities.clear();
+    }
+  }
+
+  quality(scope: ConversationScope) {
+    this.syncEpoch();
+    const room = this.saves.roomRecord(scope.roomId);
+    if (!room) throw new Error('ルームが見つかりません。');
+    return structuredClone(this.qualities.get(scope.roomId) ?? initialQuality(room.snapshot.scenario));
+  }
+
+  setQuality(scope: ConversationScope, value: QualitySettings) {
+    this.syncEpoch();
+    this.qualities.set(scope.roomId, structuredClone(value));
   }
 
   get contextLength() { return this.limit; }
@@ -77,8 +100,9 @@ export class ChatGeneration {
     return candidate;
   }
 
-  autoAccept(scope: ConversationScope) { return this.auto.has(scope.roomId); }
+  autoAccept(scope: ConversationScope) { this.syncEpoch(); return this.auto.has(scope.roomId); }
   setAutoAccept(scope: ConversationScope, value: boolean) {
+    this.syncEpoch();
     if (value) this.auto.add(scope.roomId);
     else this.auto.delete(scope.roomId);
   }
