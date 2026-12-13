@@ -2,6 +2,7 @@ import type { Chat } from '../application/chat.ts';
 import type { CharacterImages } from '../application/character-images.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import type { Message } from '../core/domain/conversation.ts';
+import { renderMessage } from './chat-message.ts';
 import { scenarioSettingText } from '../core/domain/scenario-preview.ts';
 import { action, element } from './character-dom.ts';
 import { monogram } from './character-card.ts';
@@ -23,6 +24,8 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       const snapshot = room.snapshot;
       const thumbs = thumbnailView(id => session.background(() => images.display(id)));
       dispose = () => thumbs.reset();
+      const speakers = new Map(snapshot.cast.map(member => [member.characterId, member]));
+      const messageNode = (message: Message) => renderMessage(message, speakers, thumbs.watch);
       const header = element('header', undefined, 'chat-header');
       const heading = element('div');
       heading.append(element('h2', room.name), element('p', [snapshot.scenario.name, snapshot.world.name, branch.name].join(' ／ '), 'character-muted'));
@@ -51,14 +54,14 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         const pos = log.scrollTop;
         const page = service.page(scope, { before });
         before = page.before;
-        list.prepend(...page.rows.map(renderMessage));
+        list.prepend(...page.rows.map(messageNode));
         older.hidden = before === null;
         log.scrollTop = pos + log.scrollHeight - height;
       });
       const first = service.page(scope);
       before = first.before;
       older.hidden = before === null;
-      list.append(...first.rows.map(renderMessage));
+      list.append(...first.rows.map(messageNode));
       if (!first.rows.length) list.append(element('p', '確定済みの会話はまだありません。', 'chat-empty'));
       log.append(older, list);
       const count = service.candidates(scope).length;
@@ -77,11 +80,4 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
     }
   }
   return { node: panel, open, close };
-}
-
-function renderMessage(message: Message): HTMLElement {
-  const row = element('article', undefined, 'chat-message');
-  row.dataset.messageId = message.id;
-  for (const segment of message.display) row.append(element('p', segment.text, 'chat-text'));
-  return row;
 }
