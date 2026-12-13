@@ -1,3 +1,5 @@
+import { applyDisplay, displayControls, displayImages, initialDisplay } from './chat-display.ts';
+import type { ChatDisplay } from './chat-display.ts';
 import type { Chat } from '../application/chat.ts';
 import type { CharacterImages } from '../application/character-images.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
@@ -11,6 +13,7 @@ import { renderOpening } from './chat-opening.ts';
 
 export function renderChat(service: Chat, images: CharacterImages, session: DiagnosticSession, back: () => void) {
   const panel = element('section', undefined, 'chat-screen');
+  const preferences = new Map<string, ChatDisplay>();
   let dispose: (() => void) | undefined;
   function close() {
     dispose?.();
@@ -22,10 +25,16 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
     try {
       const { scope, room, branch, userActors } = service.open(roomId);
       const snapshot = room.snapshot;
+      let prefs = preferences.get(roomId) ?? initialDisplay(snapshot.scenario.display.chatStyle);
+      applyDisplay(panel, prefs);
       const thumbs = thumbnailView(id => session.background(() => images.display(id)));
       dispose = () => thumbs.reset();
       const speakers = new Map(snapshot.cast.map(member => [member.characterId, member]));
-      const messageNode = (message: Message) => renderMessage(message, speakers, thumbs.watch);
+      function asset(node: HTMLElement, id: string) {
+        node.dataset.chatAsset = id;
+        if (displayImages(prefs).avatars) thumbs.watch(node, id);
+      }
+      const messageNode = (message: Message) => renderMessage(message, speakers, asset);
       const header = element('header', undefined, 'chat-header');
       const heading = element('div');
       heading.append(element('h2', room.name), element('p', [snapshot.scenario.name, snapshot.world.name, branch.name].join(' ／ '), 'character-muted'));
@@ -33,12 +42,32 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       for (const member of snapshot.cast) {
         const avatar = element('span', monogram(member.profile.name), 'chat-avatar');
         avatar.title = member.profile.name;
-        if (member.appearance.iconId) thumbs.watch(avatar, member.appearance.iconId);
+        if (member.appearance.iconId) asset(avatar, member.appearance.iconId);
         cast.append(avatar);
       }
       const menu = element('details', undefined, 'chat-menu');
       const settings = element('pre');
-      menu.append(element('summary', 'チャットメニュー'), element('h3', '保存時の設定'), settings);
+      const backgroundId = snapshot.episode?.details.backgroundId ?? snapshot.scenario.display.backgroundId;
+      const background = element('div', undefined, 'chat-background');
+      background.setAttribute('aria-hidden', 'true');
+      menu.append(element('summary', 'チャットメニュー'), displayControls(prefs, value => {
+        const previous = displayImages(prefs);
+        prefs = value;
+        preferences.set(roomId, value);
+        applyDisplay(panel, value);
+        const next = displayImages(value);
+        if (previous.avatars !== next.avatars) {
+          for (const node of panel.querySelectorAll<HTMLElement>('[data-chat-asset]')) {
+            const id = node.dataset.chatAsset;
+            if (next.avatars && id && !node.querySelector('img')) thumbs.watch(node, id);
+            else if (!next.avatars) thumbs.forget(node);
+          }
+        }
+        if (backgroundId && previous.background !== next.background) {
+          if (next.background && !background.querySelector('img')) thumbs.watch(background, backgroundId);
+          else if (!next.background) { thumbs.forget(background); background.replaceChildren(); }
+        }
+      }), element('h3', '保存時の設定'), settings);
       menu.ontoggle = () => { if (menu.open && !settings.textContent) settings.textContent = scenarioSettingText(snapshot.world, snapshot.scenario, snapshot.cast); };
       header.append(action('ルーム一覧へ戻る', back), heading, cast, menu);
       const log = element('div', undefined, 'chat-log');
@@ -73,7 +102,10 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       send.disabled = true;
       send.title = '入力・ロールプレイ生成は準備中です。';
       footer.append(send);
-      panel.append(header, log, footer);
+      const conversation = element('div', undefined, 'chat-conversation');
+      conversation.append(background, log);
+      if (backgroundId && displayImages(prefs).background) thumbs.watch(background, backgroundId);
+      panel.append(header, conversation, footer);
     } catch (error) {
       panel.append(element('p', error instanceof Error ? error.message : 'ルームを開けませんでした。'),
         action('ルーム一覧へ戻る', back));
