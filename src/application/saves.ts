@@ -1,8 +1,9 @@
+import { validateTurnLinks } from '../core/domain/validate-conversation.ts';
 import { sentInputRecords } from '../chat/turns.ts';
 import { assessRoleplay } from '../llm/control-validation.ts';
 import { prepareInput } from '../chat/composer.ts';
-import { draft as draftRule, message as messageRule } from '../core/domain/conversation.ts';
-import type { DraftComposer, InputMode, Message } from '../core/domain/conversation.ts';
+import { draft as draftRule, generation as generationRule, message as messageRule } from '../core/domain/conversation.ts';
+import type { DraftComposer, Generation, InputMode, Message } from '../core/domain/conversation.ts';
 import { recordMeta, touch } from './catalog-record.ts';
 import { HistoryIndex } from '../chat/history.ts';
 import type { ConversationScope } from '../chat/history.ts';
@@ -112,6 +113,36 @@ export class Saves {
       !saved.has(row.turn.acceptedId) && this.history().position(scope, row.turn.acceptedId) !== undefined).flatMap(row => row.turn?.acceptedId ? [row.turn.acceptedId] : []));
   }
 
+  stageGeneration(record: Generation) {
+    if (!this.generating || this.status === 'unloaded' || this.replacing || this.needsReopen) throw new Error('Generation is not reserved');
+    const branch = this.current.branches.find(row => row.id === record.branchId && row.roomId === record.roomId && !row.deletedAt);
+    if (!branch || !this.current.rooms.some(row => row.id === record.roomId && !row.deletedAt)) throw new Error('Generation target is unavailable');
+    const position = this.current.generations.findIndex(row => row.id === record.id);
+    const prior = this.current.generations[position];
+    if (!generationRule(prior ? { ...record, request: [] } : record) || record.updatedAt < record.createdAt || record.deletedAt !== null) {
+      throw new Error('Invalid generation record');
+    }
+    if (prior) {
+      validateGenerationChange(prior, record);
+      if (record.state === 'pending' || record.turn?.resolution !== prior.turn?.resolution ||
+          (!['streaming','pending'].includes(prior.state))) throw new Error('Invalid generation transition');
+    } else if (this.hasRecordId(record.id) || (record.turn && record.turn.resolution !== 'open')) {
+      throw new Error('Invalid generation ID or initial state');
+    }
+    if (record.turn) {
+      const linked = new Set(record.turn.inputs.map(input => input.messageId));
+      const messages = index(this.current.messages.filter(message => linked.has(message.id)));
+      validateTurnLinks(record, messages, (condition, detail) => { if (!condition) throw new Error(detail); });
+      if (record.turn.acceptedId !== null) throw new Error('Candidate adoption requires confirmation');
+    }
+    const entry = prior ? { ...record, request: prior.request,
+      ...(record.turn && prior.turn ? { turn: { ...record.turn, inputs: prior.turn.inputs } } : {}) } : structuredClone(record);
+    const generations = [...this.current.generations];
+    if (position < 0) generations.push(entry);
+    else generations[position] = entry;
+    this.stageChat({ ...this.current, generations });
+  }
+
   async resolveRoleplay(scope: ConversationScope, id: string, reply?: { revised?: string | undefined; confirmedWarning: boolean }) {
     const { item, userText } = this.roleplayCandidate(scope, id);
     const turn = item.turn;
@@ -142,14 +173,12 @@ export class Saves {
         sequence: this.history().nextSequence(scope), state: 'confirmed', origin: 'ai', generationId: id, editedFromId: null,
         display: assessment.items.map(item => item.part), sent: { role: 'assistant', content } };
     }
-    this.edit(data => {
-      const candidate = data.generations.find(row => row.id === id);
-      if (!candidate?.turn) throw new Error('対象の生成候補がありません。');
-      candidate.updatedAt = time;
-      candidate.turn.resolution = answer ? 'accepted' : 'discarded';
-      candidate.turn.acceptedId = answer?.id ?? null;
-      if (answer) data.messages.push(answer);
-    });
+    const record = { ...item, updatedAt: time, turn: { ...turn,
+      resolution: answer ? 'accepted' as const : 'discarded' as const, acceptedId: answer?.id ?? null } };
+    if (answer && (!messageRule(answer) || this.hasRecordId(answer.id))) throw new Error('確定する応答の形式が不正です。');
+    const generations = this.current.generations.map(row => row.id === id ? record : row);
+    const messages = answer ? [...this.current.messages, answer] : this.current.messages;
+    this.stageChat({ ...this.current, generations, messages });
     await this.flush();
   }
 
@@ -514,15 +543,7 @@ export class Saves {
     const generations = index(draft.generations);
     for (const prior of this.current.generations) {
       if (!prior.turn) continue;
-      const next = generations.get(prior.id);
-      const dispatchOrder = ['prepared', 'attempted', 'responded'];
-      if (!next?.turn || next.roomId !== prior.roomId || next.branchId !== prior.branchId ||
-          encode(next.request) !== encode(prior.request) || encode(next.turn.inputs) !== encode(prior.turn.inputs) ||
-          next.turn.format !== prior.turn.format || dispatchOrder.indexOf(next.turn.dispatch) < dispatchOrder.indexOf(prior.turn.dispatch) ||
-          (prior.turn.resolution !== 'open' && encode(next.turn) !== encode(prior.turn)) ||
-          (!['pending', 'streaming'].includes(prior.state) && (next.state !== prior.state || next.raw !== prior.raw))) {
-        throw new Error('Generation request and result are immutable');
-      }
+      validateGenerationChange(prior, generations.get(prior.id));
     }
     if (actor === 'ai') {
       if (draft.messages.some(item => !existingMessages.has(item.id) || item.deletedAt !== existingMessages.get(item.id)?.deletedAt)) {
@@ -580,5 +601,21 @@ export class Saves {
       this.durable = { revision, data: snapshot };
       this.pending = undefined;
     }
+  }
+}
+
+function validateGenerationChange(prior: Generation, next: Generation | undefined): void {
+  const sameRequest = next?.request === prior.request || (next?.request.length === prior.request.length &&
+    prior.request.every((message, index) => message.role === next.request[index]?.role && message.content === next.request[index]?.content));
+  if (!next || next.roomId !== prior.roomId || next.branchId !== prior.branchId || next.createdAt !== prior.createdAt || !sameRequest) {
+    throw new Error('Generation request and result are immutable');
+  }
+  if (!prior.turn) return;
+  const dispatchOrder = ['prepared', 'attempted', 'responded'];
+  if (!next.turn || encode(next.turn.inputs) !== encode(prior.turn.inputs) || next.turn.format !== prior.turn.format ||
+      dispatchOrder.indexOf(next.turn.dispatch) < dispatchOrder.indexOf(prior.turn.dispatch) ||
+      (prior.turn.resolution !== 'open' && encode(next.turn) !== encode(prior.turn)) ||
+      (!['pending', 'streaming'].includes(prior.state) && (next.state !== prior.state || next.raw !== prior.raw))) {
+    throw new Error('Generation request and result are immutable');
   }
 }

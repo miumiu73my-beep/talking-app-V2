@@ -65,3 +65,37 @@ test('failure to reserve a request prevents a bridge call and preserves the dura
   assert.equal(saves.snapshot().generations[0].turn.dispatch, 'prepared');
   assert.equal(saves.nativeEndUnknown, false);
 });
+
+test('roleplay builds, streams and persists without dataset clones or chunk writes and records numeric metrics', async () => {
+  const { saves, disk } = await setup();
+  const { ChatGeneration } = await import('../src/application/chat-generation.ts');
+  const { createMetrics } = await import('../src/application/diagnostic-metrics.ts');
+  const start = saves.revision;
+  const before = saves.snapshot;
+  const output = 'N: 港の灯り🌱\n'.repeat(1000);
+  const { log, report } = createMetrics();
+  const provider = { connection: () => 'layla-bridge', async stream(_request, emit) {
+    const readyRevision = saves.revision;
+    assert.equal(readyRevision, start + 2);
+    for (const value of output) {
+      emit({ type: 'content', delta: value });
+    }
+    assert.equal(saves.revision, readyRevision);
+    assert.equal(engine.live(scope.roomId, scope.branchId).structured, 1000);
+    return { content: output, terminal: 'confirmed' };
+  }};
+  const engine = new Generate(provider, saves, { report });
+  const chat = new ChatGeneration(engine, saves);
+  saves.snapshot = () => { throw new Error('dataset cloning is unnecessary for a generation'); };
+  const result = await chat.run(scope, true, 'target');
+  await chat.accept(scope, result.id);
+  saves.snapshot = before;
+  assert.equal(saves.revision, start + 4);
+  assert.equal((await disk.load()).data.generations[0].raw, output);
+  const metric = JSON.parse(log.export('json')).rows[0];
+  assert.ok(metric.promptBuildMs >= 0);
+  assert.ok(metric.parserMs >= 0);
+  assert.ok(metric.requestBytes > 0);
+  assert.equal(metric.renderUpdates, 0);
+  assert.doesNotMatch(log.export('txt'), /港の灯り|未送信🌱/);
+});

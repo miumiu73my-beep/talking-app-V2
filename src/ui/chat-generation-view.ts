@@ -21,8 +21,9 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   phase.setAttribute('role', 'status');
   const warning = element('p', undefined, 'character-status');
   const liveText = element('p', undefined, 'chat-text');
+  const parsedProgress = element('small', undefined, 'character-muted');
   const stream = element('div', undefined, 'chat-candidate chat-live');
-  stream.append(element('strong', '生成中の原文'), liveText);
+  stream.append(element('strong', '生成中の原文'), parsedProgress, liveText);
   const candidates = element('div');
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let candidateVersion = -1;
@@ -58,8 +59,8 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   const startLocal = action('ローカル生成を開始', () => {
     if (pending || !local.checked) return;
     try {
-      const offer = service.prepare(scope);
-      if (offer.links.length > 1 && !window.confirm('保存済み未送信入力 ' + offer.links.length + '件を古い順にまとめて送信しますか？')) return;
+      const offer = service.offer(scope);
+      if (offer.count > 1 && !window.confirm('保存済み未送信入力 ' + offer.count + '件を古い順にまとめて送信しますか？')) return;
       perform(() => service.run(scope, local.checked, offer.targetId));
     } catch (error) { warning.textContent = error instanceof Error ? error.message : '送信できません。'; }
   });
@@ -120,7 +121,13 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     retry.hidden = service.state !== 'failed';
     stream.hidden = !current;
     const text = current?.raw ?? '';
-    if (text !== previousText) { liveText.textContent = text; previousText = text; }
+    if (text !== previousText) {
+      liveText.textContent = text;
+      previousText = text;
+      if (current) service.noteRender(scope, current.id);
+    }
+    const summary = current?.structured === undefined ? '' : '認識した項目 ' + current.structured + '件';
+    if (parsedProgress.textContent !== summary) parsedProgress.textContent = summary;
     if (candidateVersion !== service.version) {
       candidateVersion = service.version;
       candidates.replaceChildren(...chat.candidates(scope).map(item => {

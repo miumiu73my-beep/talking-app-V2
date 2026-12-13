@@ -5,7 +5,8 @@ export type Timing = { sentAt: number | null; firstEventAt: number | null; first
 export type GenerationMetric = {
   kind: 'generation'; outcome: 'completed' | 'stopped' | 'timeout' | 'error';
   ttftMs: number | null; firstEventMs: number | null; totalMs: number | null;
-  inputChars: number; outputChars: number; estimatedInputTokens: number;
+  inputChars: number; outputChars: number; estimatedInputTokens: number; requestBytes: number;
+  promptBuildMs?: number; parserMs?: number; renderUpdates?: number;
   exactInputTokens: number | null; exactOutputTokens: number | null;
   charsPerSecond: number | null; tokensPerSecond: number | null;
   commonPrefixChars: number | null; commonWholeMessages: number | null;
@@ -13,6 +14,7 @@ export type GenerationMetric = {
 export type Metric = SaveMetric | GenerationMetric;
 type Input = {
   outcome: GenerationMetric['outcome']; request: readonly LlmMessage[]; prior: readonly LlmMessage[] | undefined;
+  promptBuildMs?: number; parserMs?: number; renderUpdates?: number;
   output: string; timing: Timing; exactTokens: { input: number; output: number } | undefined;
 };
 
@@ -64,6 +66,9 @@ export function generationMetric(input: Input): GenerationMetric {
     kind: 'generation', outcome,
     ttftMs: elapsed(timing.sentAt, timing.firstTextAt), firstEventMs: elapsed(timing.sentAt, timing.firstEventAt),
     totalMs: elapsed(timing.sentAt, timing.endedAt), inputChars, outputChars,
+    requestBytes: new TextEncoder().encode(JSON.stringify(request)).length,
+    ...(input.promptBuildMs !== undefined ? { promptBuildMs: input.promptBuildMs } : {}),
+    ...(input.parserMs !== undefined ? { parserMs: input.parserMs, renderUpdates: input.renderUpdates ?? 0 } : {}),
     estimatedInputTokens: Math.ceil(inputBytes / 4), exactInputTokens, exactOutputTokens,
     charsPerSecond: decodeMs ? outputChars * 1000 / decodeMs : null,
     tokensPerSecond: decodeMs && exactOutputTokens !== null ? exactOutputTokens * 1000 / decodeMs : null,

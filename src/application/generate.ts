@@ -1,3 +1,4 @@
+import { OutputParser } from '../llm/roleplay-output.ts';
 import type { LlmPort, StreamResult } from './ports/llm.ts';
 import type { Saves } from './saves.ts';
 import { assembleRequest } from '../llm/request.ts';
@@ -18,13 +19,16 @@ export type GenerationReport = {
   timing: { sentAt: number | null; firstEventAt: number | null; firstTextAt: number | null; endedAt: number };
   prior: readonly Generation['request'][number][] | undefined;
   exactTokens: StreamResult['exactTokens'];
+  promptBuildMs?: number;
+  parserMs?: number;
+  renderUpdates?: number;
 };
 
 export type LiveGeneration = { id: string; roomId: string; branchId: string; raw: string;
-  phase: 'preparing' | 'waiting' | 'streaming' | 'stopping' | 'saving' };
-type Active = LiveGeneration & { cancel: (reason: 'stopped' | 'timeout') => void; stopReason: 'stopped' | 'timeout' | null };
+  structured?: number; phase: 'preparing' | 'waiting' | 'streaming' | 'stopping' | 'saving' };
+type Active = LiveGeneration & { parser: OutputParser | undefined; parserMs: number; renderUpdates: number; cancel: (reason: 'stopped' | 'timeout') => void; stopReason: 'stopped' | 'timeout' | null };
 type Start = { id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number;
-  links?: RoleplayTurn['inputs']; retryId?: string };
+  links?: RoleplayTurn['inputs']; retryId?: string; promptBuildMs?: number };
 type Events = { clock?: () => number; date?: () => string; report?: (report: GenerationReport) => void };
 
 export class Generate {
@@ -58,7 +62,11 @@ export class Generate {
     const active = this.active;
     if (!active || active.roomId !== roomId || active.branchId !== branchId) return null;
     const { id, raw, phase } = active;
-    return { id, roomId, branchId, raw, phase };
+    return { id, roomId, branchId, raw, phase, ...(active.parser ? { structured: active.parser.view().segments } : {}) };
+  }
+
+  noteRender(roomId: string, branchId: string, id: string): void {
+    if (this.active?.id === id && this.active.roomId === roomId && this.active.branchId === branchId) this.active.renderUpdates++;
   }
 
   private publish() {
@@ -116,11 +124,13 @@ export class Generate {
         turn: { inputs: structuredClone(input.links), dispatch: 'prepared' as const, resolution: 'open' as const,
           acceptedId: null, format: 1 as const } } : {}),
     };
+    const snapshot = input.links ? this.saves.roomRecord(input.roomId)?.snapshot : undefined;
     const controller = new AbortController();
     let notifyStop: (reason: 'stopped' | 'timeout') => void = () => {};
     const stopped = new Promise<'stopped' | 'timeout'>(resolve => { notifyStop = resolve; });
     const active: Active = {
       id: input.id, roomId: input.roomId, branchId: input.branchId, phase: 'preparing', raw: '', stopReason: null,
+      parser: snapshot ? new OutputParser(snapshot) : undefined, parserMs: 0, renderUpdates: 0,
       cancel: reason => {
         if (active.stopReason !== null) return;
         active.stopReason = reason;
@@ -134,12 +144,7 @@ export class Generate {
     this.active = active;
     this.publish();
     try {
-      this.saves.edit(data => {
-        const room = data.rooms.find(room => room.id === input.roomId && room.deletedAt === null);
-        const branch = data.branches.find(branch => branch.id === input.branchId && branch.roomId === room?.id && branch.deletedAt === null);
-        if (!room || !branch) throw new Error('Generation target is unavailable');
-        data.generations.push(generation);
-      }, 'ai');
+      this.saves.stageGeneration(generation);
       // Persist the crash/restart gate before handing the request to the bridge.
       try { await this.saves.flush(); }
       catch (error) {
@@ -170,6 +175,11 @@ export class Generate {
             if (event.type === 'content' && event.delta) {
               firstTextAt ??= this.clock();
               active.raw += event.delta;
+              if (active.parser) {
+                const now = performance.now();
+                active.parser.append(event.delta);
+                active.parserMs += performance.now() - now;
+              }
               active.phase = 'streaming';
               this.publish();
             }
@@ -180,6 +190,12 @@ export class Generate {
           else {
             result = response;
             if (response.content && firstTextAt === null) firstTextAt = this.clock();
+            if (active.parser && snapshot && active.raw !== response.content) {
+              const now = performance.now();
+              active.parser = new OutputParser(snapshot);
+              active.parser.append(response.content);
+              active.parserMs += performance.now() - now;
+            }
             active.raw = response.content;
             outcome = response.terminal === 'confirmed' && !response.incomplete && response.content.trim() ? 'completed' : 'error';
           }
@@ -188,6 +204,12 @@ export class Generate {
         } finally {
           clearTimeout(timer);
         }
+      }
+      if (sentAt === null && active.stopReason !== null) outcome = active.stopReason;
+      if (active.parser) {
+        const now = performance.now();
+        active.parser.finish(outcome === 'completed');
+        active.parserMs += performance.now() - now;
       }
       active.phase = 'saving';
       this.publish();
@@ -200,7 +222,9 @@ export class Generate {
       generation.updatedAt = this.date();
       try {
         this.report?.({ outcome, prior, generation: structuredClone(generation),
-          timing: { sentAt, firstEventAt, firstTextAt, endedAt }, exactTokens: result?.exactTokens });
+          timing: { sentAt, firstEventAt, firstTextAt, endedAt }, exactTokens: result?.exactTokens,
+          ...(input.promptBuildMs !== undefined ? { promptBuildMs: input.promptBuildMs } : {}),
+          ...(active.parser ? { parserMs: active.parserMs, renderUpdates: active.renderUpdates } : {}) });
       } catch { /* An observer failure must not prevent saving the candidate. */ }
       try { await this.persistResult(generation); }
       catch (error) {
@@ -216,11 +240,7 @@ export class Generate {
   }
 
   private async persistResult(generation: Generation) {
-    this.saves.edit(data => {
-      const index = data.generations.findIndex(candidate => candidate.id === generation.id);
-      if (index < 0) throw new Error('Generation candidate is missing');
-      data.generations[index] = generation;
-    }, 'ai');
+    this.saves.stageGeneration(generation);
     await this.saves.flush();
   }
 }

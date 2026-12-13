@@ -1,5 +1,6 @@
 import { aiCanControl } from './cast-rules.ts';
 import { index } from './schema.ts';
+import type { Generation, Message } from './conversation.ts';
 import type { Dataset } from './dataset.ts';
 
 export function validateConversation(data: Dataset, check: (valid: unknown, detail: string) => void): void {
@@ -72,27 +73,10 @@ export function validateConversation(data: Dataset, check: (valid: unknown, deta
     check(scope(generation), 'Invalid generation scope');
     const { turn } = generation;
     if (!turn) continue;
-    const last = turn.inputs[turn.inputs.length - 1];
-    check(last && last.requestIndex === generation.request.length - 1, 'Missing current input in generation request');
-    let sequence = -1;
-    let requestIndex = -1;
-    for (const input of turn.inputs) {
-      const message = messages.get(input.messageId);
-      check(message?.roomId === generation.roomId && message.branchId === generation.branchId &&
-        message.origin === 'user' && message.sent === null && message.sequence > sequence &&
-        input.requestIndex > requestIndex && generation.request[input.requestIndex]?.role === 'user',
-        'Invalid generation input link');
-      sequence = message?.sequence ?? sequence;
-      requestIndex = input.requestIndex;
-    }
-    check(turn.dispatch !== 'prepared' || (generation.nativeEnd === 'not-started' && turn.resolution !== 'accepted'),
-      'Prepared generation could not have reached native inference');
-    check(turn.dispatch !== 'responded' || ['confirmed', 'host-restarted'].includes(generation.nativeEnd),
-      'Invalid generation response status');
+    const { target, sequence } = validateTurnLinks(generation, messages, check);
     const reply = turn.acceptedId === null ? undefined : messages.get(turn.acceptedId);
     const replies = replyCounts.get(generation.id) ?? 0;
     if (turn.resolution === 'accepted') {
-      const target = last?.messageId ?? '';
       check(turn.dispatch === 'responded' && generation.state === 'completed' &&
         reply?.generationId === generation.id && reply.origin === 'ai' && reply.sequence > sequence &&
         reply.sent?.role === 'assistant' && replies === 1 && !accepted.has(target), 'Invalid or duplicate accepted generation');
@@ -112,6 +96,30 @@ export function validateConversation(data: Dataset, check: (valid: unknown, deta
     }
     if (draft.deletedAt === null) draftBranches.add(draft.branchId);
   }
+}
+
+export function validateTurnLinks(generation: Generation, messages: ReadonlyMap<string, Message>,
+  check: (condition: unknown, detail: string) => void) {
+  const { turn } = generation;
+  if (!turn) return { target: '', sequence: -1 };
+  const last = turn.inputs[turn.inputs.length - 1];
+  check(last && last.requestIndex === generation.request.length - 1, 'Missing current input in generation request');
+  let sequence = -1;
+  let requestIndex = -1;
+  for (const input of turn.inputs) {
+    const message = messages.get(input.messageId);
+    check(message?.roomId === generation.roomId && message.branchId === generation.branchId &&
+      message.origin === 'user' && message.sent === null && message.sequence > sequence &&
+      input.requestIndex > requestIndex && generation.request[input.requestIndex]?.role === 'user',
+      'Invalid generation input link');
+    sequence = message?.sequence ?? sequence;
+    requestIndex = input.requestIndex;
+  }
+  check(turn.dispatch !== 'prepared' || (generation.nativeEnd === 'not-started' && turn.resolution !== 'accepted'),
+    'Prepared generation could not have reached native inference');
+  check(turn.dispatch !== 'responded' || ['confirmed', 'host-restarted'].includes(generation.nativeEnd),
+    'Invalid generation response status');
+  return { target: last?.messageId ?? '', sequence };
 }
 
 function rejectCycles<T extends { id: string }>(

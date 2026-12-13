@@ -29,14 +29,24 @@ export class ChatGeneration {
   subscribe(listener: () => void) { return this.engine.subscribe(listener); }
 
   live(scope: ConversationScope) { return this.engine.live(scope.roomId, scope.branchId); }
+  noteRender(scope: ConversationScope, id: string) { this.engine.noteRender(scope.roomId, scope.branchId, id); }
   stop(scope: ConversationScope) { if (this.live(scope)) this.engine.stop(); }
+
+  private turnPlan(scope: ConversationScope, retryId?: string) {
+    const { messages, attempts } = this.saves.roleplayContext(scope);
+    const tail = messages[messages.length - 1];
+    return planTurn(messages, attempts, scope.branchId, tail?.id ?? '', retryId);
+  }
+
+  offer(scope: ConversationScope, retryId?: string) {
+    const plan = this.turnPlan(scope, retryId);
+    return { targetId: plan.targetId, count: plan.inputs.length };
+  }
 
   prepare(scope: ConversationScope, retryId?: string) {
     const room = this.saves.roomRecord(scope.roomId);
     if (!room) throw new Error('ルームが見つかりません。');
-    const { messages, attempts } = this.saves.roleplayContext(scope);
-    const tail = messages[messages.length - 1];
-    const plan = planTurn(messages, attempts, scope.branchId, tail?.id ?? '', retryId);
+    const plan = this.turnPlan(scope, retryId);
     this.syncEpoch();
     let fixed = this.fixed.get(scope.roomId);
     if (!fixed) {
@@ -87,12 +97,14 @@ export class ChatGeneration {
   async run(scope: ConversationScope, localConfirmed: boolean, expectedTarget: string, retryId?: string, timeout = 180_000) {
     if (!this.connected || !localConfirmed) throw new Error('Layla本体でローカル推論を選んだことを確認してください。');
     if (this.running || this.blocked) throw new Error('生成中、または前回の推論終了が未確認です。');
+    const began = performance.now();
     const plan = this.prepare(scope, retryId);
+    const promptBuildMs = performance.now() - began;
     if (plan.targetId !== expectedTarget) throw new Error('保存済み入力が変わりました。送信対象を確認してください。');
     if (plan.budget.reason) throw new Error(budgetMessage(plan.budget.reason));
     const automatic = this.auto.has(scope.roomId);
     const candidate = await this.engine.start({ ...scope, id: crypto.randomUUID(), timeoutMs: timeout, localConfirmed,
-      links: plan.links, prompt: plan.parts, ...(retryId === undefined ? {} : { retryId }) });
+      links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
     if (automatic && candidate.state === 'completed') {
       const assessment = this.review(scope, candidate.id);
       if (!assessment.blocked && !assessment.warning) await this.accept(scope, candidate.id);

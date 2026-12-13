@@ -21,7 +21,7 @@ export function candidateReview(service: ChatGeneration, scope: ConversationScop
   const warning = label('警告箇所を確認しました', verified);
   const discard = action('候補を破棄', () => run(() => service.discard(scope, id)));
   const retry = action('同じ入力で再試行', () => run(() => {
-    const plan = service.prepare(scope, id);
+    const plan = service.offer(scope, id);
     return service.run(scope, localConfirmed(), plan.targetId, id);
   }));
   const review = () => {
