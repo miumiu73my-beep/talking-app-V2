@@ -17,7 +17,7 @@ import { monogram } from './character-card.ts';
 import { thumbnailView } from './character-thumbnails.ts';
 import { renderOpening } from './chat-opening.ts';
 
-export function renderChat(service: Chat, images: CharacterImages, session: DiagnosticSession, generator: ChatGeneration, rooms: Rooms, back: () => void, settings: (target: 'diagnostics' | 'data') => void) {
+export function renderChat(service: Chat, images: CharacterImages, session: DiagnosticSession, generator: ChatGeneration, rooms: Rooms, back: () => void, home: () => void, settings: (target: 'diagnostics' | 'data') => void) {
   const panel = element('section', undefined, 'chat-screen');
   const drafts = new ChatDrafts(service);
   let canLeave = () => true;
@@ -63,7 +63,9 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       const backgroundId = snapshot.episode?.details.backgroundId ?? snapshot.scenario.display.backgroundId;
       const background = element('div', undefined, 'chat-background');
       background.setAttribute('aria-hidden', 'true');
-      menu.append(element('summary', 'チャットメニュー'), displayControls(prefs, value => {
+      const menuContent = element('div', undefined, 'chat-menu-content');
+      menu.append(element('summary', 'チャットメニュー'), menuContent);
+      menuContent.append(displayControls(prefs, value => {
         const previous = displayImages(prefs);
         prefs = value;
         preferences.set(roomId, value);
@@ -81,24 +83,15 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
           else if (!next.background) { thumbs.forget(background); background.replaceChildren(); }
         }
       }));
-      header.append(action('ルーム一覧へ戻る', back), heading, cast, menu);
+      const routes = element('div', undefined, 'chat-routes');
+      routes.append(action('ルーム一覧へ戻る', back), action('ホームへ戻る', home));
+      header.append(routes, heading, cast, menu);
       const log = element('div', undefined, 'chat-log');
       log.tabIndex = 0;
       log.setAttribute('aria-label', '会話履歴');
       const opening = renderOpening(snapshot);
       if (opening) log.append(opening);
       const list = element('div', undefined, 'chat-messages');
-      let before: number | null = null;
-      const older = action('以前の会話を読み込む', () => {
-        if (before === null) return;
-        const height = log.scrollHeight;
-        const pos = log.scrollTop;
-        const page = service.page(scope, { before });
-        before = page.before;
-        list.prepend(...page.rows.map(messageNode));
-        older.hidden = before === null;
-        log.scrollTop = pos + log.scrollHeight - height;
-      });
       const fallback: DraftValue = { input: '', position: null, mode: userActors.length === 1 ? 'dialogue' : 'free',
         actorId: userActors.length === 1 ? userActors[0]?.characterId ?? null : null };
       const restored = drafts.value(scope, fallback);
@@ -107,53 +100,114 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       let position = restored.position;
       const startAt = position ? service.position(scope, position.messageId) : undefined;
       const first = startAt === undefined ? service.page(scope) : service.focus(scope, startAt);
-      before = first.before;
-      older.hidden = before === null;
+      let before = first.before;
+      let after = first.after;
+      const historyWindow = 120;
+      const nearBottom = () => log.scrollHeight - log.clientHeight - log.scrollTop < 24;
+      const locate = (id: string) => list.querySelector<HTMLElement>('[data-message-id="' + id + '"]');
+      const visibleRow = () => {
+        const top = log.getBoundingClientRect().top;
+        return Array.from(list.querySelectorAll<HTMLElement>('[data-message-id]'))
+          .find(row => row.getBoundingClientRect().bottom > top);
+      };
+      const forget = (row: Element) => {
+        for (const item of row.querySelectorAll<HTMLElement>('[data-chat-asset]')) thumbs.forget(item);
+      };
+      function boundary(row: Element | null): number | null {
+        return row instanceof HTMLElement && row.dataset.sequence !== undefined ? Number(row.dataset.sequence) : null;
+      }
+      const older = action('以前の会話を読み込む', () => {
+        if (before !== null) extend(service.page(scope, { before }), true);
+      });
+      const later = action('次の会話を読み込む', () => {
+        if (after !== null) extend(service.page(scope, { after }), false);
+      });
       const newest = action('最新の会話へ', () => {
         const page = service.page(scope);
-        applyPage(page);
+        if (after !== null) replace(page);
         log.scrollTop = log.scrollHeight;
+        newest.textContent = '最新の会話へ';
       });
-      const applyPage = (page: ReturnType<Chat['page']>) => {
-        for (const item of list.querySelectorAll<HTMLElement>('[data-chat-asset]')) thumbs.forget(item);
-        before = page.before;
+      function controls() {
         older.hidden = before === null;
+        later.hidden = after === null;
+      }
+      function replace(page: ReturnType<Chat['page']>) {
+        forget(list);
+        before = page.before;
+        after = page.after;
         list.replaceChildren(...page.rows.map(messageNode));
-      };
-      menu.append(chatTools(service, rooms, session, room, scope, (id, sequence) => {
-        let target = list.querySelector<HTMLElement>('[data-message-id="' + id + '"]');
-        if (!target) {
-          applyPage(service.focus(scope, sequence));
-          target = list.querySelector<HTMLElement>('[data-message-id="' + id + '"]');
+        if (!page.rows.length) list.append(element('p', '確定済みの会話はまだありません。', 'chat-empty'));
+        controls();
+      }
+      function extend(page: ReturnType<Chat['page']>, prepend: boolean) {
+        const anchor = visibleRow();
+        const offset = anchor?.getBoundingClientRect().top ?? 0;
+        list.querySelector('.chat-empty')?.remove();
+        const rows = page.rows.map(messageNode);
+        if (prepend) {
+          before = page.before;
+          list.prepend(...rows);
+        } else {
+          after = page.after;
+          list.append(...rows);
         }
+        while (list.children.length > historyWindow) {
+          const row = prepend ? list.lastElementChild : list.firstElementChild;
+          if (!row) break;
+          forget(row);
+          row.remove();
+          if (prepend) after = boundary(list.lastElementChild);
+          else before = boundary(list.firstElementChild);
+        }
+        controls();
+        if (anchor?.isConnected) log.scrollTop += anchor.getBoundingClientRect().top - offset;
+        else if (prepend) log.scrollTop = 0;
+        else list.firstElementChild?.scrollIntoView({ block: 'start' });
+      }
+      menuContent.append(chatTools(service, rooms, session, room, scope, (id, sequence) => {
+        if (!locate(id)) replace(service.focus(scope, sequence));
+        const target = locate(id);
+        menu.open = false;
         target?.scrollIntoView({ block: 'nearest' });
         if (target) { target.tabIndex = -1; target.focus({ preventScroll: true }); }
       }, settings));
-      list.append(...first.rows.map(messageNode));
-      if (!first.rows.length) list.append(element('p', '確定済みの会話はまだありません。', 'chat-empty'));
-      log.append(older, newest, list);
-      const generation = renderChatGeneration(service, generator, session, scope);
+      replace(first);
+      const paging = element('div', undefined, 'chat-paging');
+      paging.append(later, newest);
+      log.append(older, list, paging);
+      const generation = renderChatGeneration(service, generator, session, scope, () =>
+        after === null && nearBottom() ? () => { log.scrollTop = log.scrollHeight; } : undefined);
       log.append(generation.node);
       dispose = () => { thumbs.reset(); generation.dispose(); };
-      let last = first.rows[first.rows.length - 1]?.sequence;
+
       const composer = renderComposer(service, session, scope, drafts, userActors, initial, {
         current: () => ({ ...composer.read(), position }),
         changed(value) { drafts.update(scope, { ...value, position }); },
         confirmed() {
+          const follow = after === null && nearBottom();
+          if ((after !== null || !follow) && list.querySelector('[data-message-id]')) {
+            after = boundary(list.lastElementChild);
+            controls();
+            newest.textContent = '新着メッセージへ';
+            position = null;
+            clearTimeout(scrollTimer);
+            scrollTimer = setTimeout(capturePosition, 160);
+            return;
+          }
+          const last = boundary(list.lastElementChild);
+          if (last === null) replace(service.page(scope));
+          else extend(service.page(scope, { after: last }), false);
           position = null;
-          const next = service.page(scope, last === undefined ? {} : { after: last });
-          last = next.rows[next.rows.length - 1]?.sequence ?? last;
-          list.querySelector('.chat-empty')?.remove();
-          list.append(...next.rows.map(messageNode));
           log.scrollTop = log.scrollHeight;
         },
       });
       let scrollTimer: ReturnType<typeof setTimeout> | undefined;
       const capturePosition = () => {
         if (composer.busy() || composer.pending()) return;
-        const nearEnd = log.scrollHeight - log.clientHeight - log.scrollTop < 24;
+        const nearEnd = after === null && nearBottom();
         const top = log.getBoundingClientRect().top;
-        const anchor = nearEnd ? undefined : Array.from(list.children).find(item => item.getBoundingClientRect().bottom > top);
+        const anchor = nearEnd ? undefined : visibleRow();
         const id = anchor instanceof HTMLElement ? anchor.dataset.messageId : undefined;
         const next = id ? { messageId: id, offset: Math.max(0, Math.round(top - (anchor?.getBoundingClientRect().top ?? top))) } : null;
         if (JSON.stringify(next) === JSON.stringify(position)) return;
@@ -178,11 +232,19 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       const restoreFrame = requestAnimationFrame(() => {
         if (!log.isConnected) return;
         if (position) {
-          const target = list.querySelector<HTMLElement>('[data-message-id="' + position.messageId + '"]');
+          const target = locate(position.messageId);
           if (target) log.scrollTop += target.getBoundingClientRect().top - log.getBoundingClientRect().top + position.offset;
         } else log.scrollTop = log.scrollHeight;
       });
+      const viewport = window.visualViewport;
+      const fitViewport = () => {
+        if (viewport && viewport.scale === 1) panel.style.setProperty('--chat-viewport', viewport.height + 'px');
+        else panel.style.removeProperty('--chat-viewport');
+      };
+      viewport?.addEventListener('resize', fitViewport);
+      fitViewport();
       dispose = () => {
+        viewport?.removeEventListener('resize', fitViewport);
         clearTimeout(scrollTimer);
         cancelAnimationFrame(restoreFrame);
         window.removeEventListener('beforeunload', unload);
@@ -194,6 +256,8 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       conversation.append(background, log);
       if (backgroundId && displayImages(prefs).background) thumbs.watch(background, backgroundId);
       panel.append(header, conversation, composer.node);
+      const title = heading.querySelector('h2');
+      if (title) { title.tabIndex = -1; title.focus({ preventScroll: true }); }
     } catch (error) {
       panel.append(element('p', error instanceof Error ? error.message : 'ルームを開けませんでした。'),
         action('ルーム一覧へ戻る', back));

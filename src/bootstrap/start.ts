@@ -57,7 +57,7 @@ export function start(root: HTMLElement): void {
   const scenarioService = new Scenarios(saves);
   const roomService = new Rooms(saves);
   const chat = renderChat(new Chat(saves), images, session, new ChatGeneration(generation, saves), roomService,
-    () => go('scenarios', () => showRooms()), target => go('settings', () => document.getElementById(target)?.scrollIntoView()));
+    () => go('scenarios', () => showRooms()), () => go('home'), target => go('settings', () => document.getElementById(target)?.scrollIntoView()));
   const rooms = renderRooms(roomService, scenarioService, session, id => {
     go('chat', () => chat.open(id));
   });

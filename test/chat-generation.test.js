@@ -41,3 +41,27 @@ test('chat UI cannot start a real Layla completion', async () => {
   const engine = new Generate({ connection: () => 'layla-bridge', stream: () => { throw new Error('not called'); } }, saves);
   await assert.rejects(new ChatGeneration(engine, saves).runMock({ roomId: 'room', branchId: 'root' }), /未接続/);
 });
+
+test('a long mock stream preserves all raw text without leaking it across repeated room changes', async () => {
+  const saves = new Saves(new MemoryStorage());
+  await saves.open();
+  saves.edit(data => Object.assign(data, story()));
+  const scope = { roomId: 'room', branchId: 'root' };
+  const other = { roomId: 'other-room', branchId: 'other-root' };
+  const expected = '灯🌙\n'.repeat(2000);
+  const provider = new MockLlm(async (_messages, emit) => {
+    for (let chunk = 0; chunk < 2000; chunk++) {
+      emit({ type: 'content', delta: '灯🌙\n' });
+      if (chunk % 200 === 0) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        assert.equal(service.live(other), null);
+        assert.equal(service.live(scope).raw.length, (chunk + 1) * '灯🌙\n'.length);
+      }
+    }
+    return { content: expected, terminal: 'confirmed' };
+  });
+  const service = new ChatGeneration(new Generate(provider, saves), saves);
+  await service.runMock(scope);
+  assert.equal(saves.snapshot().generations[0].raw, expected);
+  assert.equal(saves.snapshot().messages.length, 1);
+});

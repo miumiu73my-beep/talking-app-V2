@@ -34,6 +34,7 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
   message.setAttribute('role', 'status');
   let busy = false;
   let composing = false;
+  let previousText: string | undefined;
   let pending: ConfirmInput | undefined = service.pendingInput(scope);
 
   const read = (): ComposerValue => ({ input: editor.value, mode: inputModes.find(value => value === mode.value) ?? 'free',
@@ -48,7 +49,10 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
     confirm.title = named && !data.actorId ? 'ユーザー担当を選んでください。' : '';
     retry.hidden = pending === undefined;
     retry.disabled = busy;
-    count.textContent = charCount(data.input) + '文字';
+    if (previousText !== data.input) {
+      count.textContent = charCount(data.input) + '文字';
+      previousText = data.input;
+    }
     draftRetry.hidden = drafts.state(scope) !== 'failed' || !!pending;
     draftRetry.disabled = busy;
     state.textContent = busy ? '保存中…' : pending ? '保存失敗。原文を保持しています。'
@@ -107,7 +111,11 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
   const selectors = element('div', undefined, 'chat-composer-options');
   selectors.append(label('ユーザー担当', speaker), label('入力モード', mode), count);
   const buttons = element('div', undefined, 'chat-composer-actions');
-  buttons.append(confirm, retry, draftRetry, copy, clear, archive);
+  const tools = element('details', undefined, 'chat-input-tools');
+  const toolActions = element('div', undefined, 'chat-composer-actions');
+  toolActions.append(copy, clear, archive);
+  tools.append(element('summary', '原稿の操作'), toolActions);
+  buttons.append(confirm, retry, draftRetry, tools);
   node.append(selectors, label('メッセージ入力', editor), buttons, state, message,
     element('small', 'ロールプレイ生成は準備中です。入力の確定は端末への保存のみです。', 'character-muted'));
   node.onsubmit = event => { event.preventDefault(); };

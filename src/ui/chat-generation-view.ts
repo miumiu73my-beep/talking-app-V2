@@ -12,7 +12,7 @@ export function generationLabels(phase: 'preparing' | 'waiting' | 'streaming' | 
   return blocked ? '推論終了未確認。Laylaの完全再起動を確認してください。' : '待機中';
 }
 
-export function renderChatGeneration(chat: Chat, service: ChatGeneration, session: DiagnosticSession, scope: ConversationScope) {
+export function renderChatGeneration(chat: Chat, service: ChatGeneration, session: DiagnosticSession, scope: ConversationScope, follow?: () => (() => void) | undefined) {
   const node = element('div', undefined, 'chat-generation');
   const phase = element('p', undefined, 'character-muted');
   phase.setAttribute('role', 'status');
@@ -47,6 +47,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   node.append(phaseText, start, stream, warning, candidates);
 
   function refresh() {
+    const pin = follow?.();
     const current = service.live(scope);
     const label = generationLabels(current?.phase, service.blocked);
     if (phase.textContent !== label) phase.textContent = label;
@@ -87,6 +88,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
         return card;
       }));
     }
+    pin?.();
   }
   const unsubscribe = service.subscribe(() => {
     if (timeout !== undefined) return;
