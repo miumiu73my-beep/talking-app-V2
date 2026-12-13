@@ -5,6 +5,7 @@ export type StreamEvent = { type: 'inference' } | { type: 'content'; delta: stri
 export type StreamResult = {
   content: string;
   terminal: 'confirmed' | 'unknown';
+  incomplete?: boolean;
   exactTokens?: { input: number; output: number };
 };
 

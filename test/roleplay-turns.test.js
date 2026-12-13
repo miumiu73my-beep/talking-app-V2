@@ -59,7 +59,7 @@ test('failure to reserve a request prevents a bridge call and preserves the dura
   await saves.open();
   let sent = 0;
   const engine = new Generate(new MockLlm(async () => { sent++; throw new Error('called'); }), saves);
-  await assert.rejects(engine.start(request('blocked')), /disk/);
+  await assert.rejects(engine.start(request('blocked')), /送信前/);
   assert.equal(sent, 0);
   assert.equal((await disk.load()).data.messages.at(-1).id, 'target');
   assert.equal(saves.snapshot().generations[0].turn.dispatch, 'prepared');

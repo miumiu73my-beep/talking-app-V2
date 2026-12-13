@@ -13,7 +13,7 @@ export type ComposerValue = { input: string; mode: InputMode; actorId: string | 
 export type ComposerEvents = { confirmed: () => void; changed: (value: ComposerValue) => void; current: () => DraftValue };
 
 export function renderComposer(service: Chat, session: DiagnosticSession, scope: ConversationScope, drafts: ChatDrafts, actors: Speaker[],
-  initial: ComposerValue, events: ComposerEvents) {
+  initial: ComposerValue, events: ComposerEvents, connected = false) {
   const node = element('form', undefined, 'chat-composer');
   const speaker = element('select');
   speaker.add(new Option('担当を選択', ''));
@@ -79,7 +79,8 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
       drafts.completed(scope);
       if (actors.length === 1) speaker.value = actors[0]?.characterId ?? '';
       events.confirmed();
-      message.textContent = '入力を保存しました。ローカル推論への送信はまだ行いません。';
+      message.textContent = connected ? '入力を保存しました。チャットの「ローカル生成を開始」から送信できます。' :
+        '入力を保存しました。Layla未接続のため生成は利用できません。';
     } catch (error) {
       pending = service.pendingInput(scope) ?? pending;
       message.textContent = error instanceof Error ? error.message : '保存できませんでした。';
@@ -116,7 +117,8 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
   tools.append(element('summary', '原稿の操作'), toolActions);
   buttons.append(confirm, retry, draftRetry, tools);
   node.append(selectors, label('メッセージ入力', editor), buttons, state, message,
-    element('small', 'ロールプレイ生成は準備中です。入力の確定は端末への保存のみです。', 'character-muted'));
+    element('small', connected ? '入力の確定後、保存済み入力を確認して送信します。' :
+      'Layla未接続。入力確定は端末への保存です。', 'character-muted'));
   node.onsubmit = event => { event.preventDefault(); };
   const unsubscribe = drafts.subscribe(refresh);
   refresh();

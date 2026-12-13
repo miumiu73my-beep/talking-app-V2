@@ -5,6 +5,13 @@ import type { PromptParts } from '../llm/request.ts';
 import { planTurn } from '../chat/turns.ts';
 import type { Generation, RoleplayTurn } from '../core/domain/conversation.ts';
 
+export class GenerationSaveError extends Error {
+  constructor(phase: 'before-send' | 'result') {
+    super(phase === 'before-send' ? '送信前の保存に失敗しました。推論は開始していません。' :
+      '受信結果の保存に失敗しました。原文を保持しているため保存を再試行できます。');
+  }
+}
+
 type Outcome = 'completed' | 'stopped' | 'timeout' | 'error';
 export type GenerationReport = {
   outcome: Outcome; generation: Generation;
@@ -40,7 +47,7 @@ export class Generate {
   get running() { return this.active !== null; }
   get activeText(): string | null { return this.active?.raw ?? null; }
   get connection() { return this.port.connection(); }
-  stop(): void { this.active?.cancel('stopped'); }
+  stop(): void { if (this.active?.phase !== 'saving') this.active?.cancel('stopped'); }
 
   subscribe(listener: () => void) {
     this.listeners.add(listener);
@@ -134,7 +141,11 @@ export class Generate {
         data.generations.push(generation);
       }, 'ai');
       // Persist the crash/restart gate before handing the request to the bridge.
-      await this.saves.flush();
+      try { await this.saves.flush(); }
+      catch (error) {
+        if (!generation.turn) throw error;
+        throw new GenerationSaveError('before-send');
+      }
       let sentAt: number | null = null;
       let firstEventAt: number | null = null;
       let firstTextAt: number | null = null;
@@ -144,7 +155,8 @@ export class Generate {
         generation.turn.dispatch = 'attempted';
         generation.state = 'streaming';
         generation.nativeEnd = 'unknown';
-        await this.persistResult(generation);
+        try { await this.persistResult(generation); }
+        catch { throw new GenerationSaveError('before-send'); }
       }
       if (active.stopReason === null) {
         sentAt = this.clock();
@@ -163,12 +175,13 @@ export class Generate {
             }
           }, controller.signal);
           const response = await Promise.race([completion, stopped]);
-          if (typeof response === 'string') outcome = response;
+          if (active.stopReason !== null) outcome = active.stopReason;
+          else if (typeof response === 'string') outcome = response;
           else {
             result = response;
             if (response.content && firstTextAt === null) firstTextAt = this.clock();
             active.raw = response.content;
-            outcome = response.terminal === 'confirmed' && response.content.trim() ? 'completed' : 'error';
+            outcome = response.terminal === 'confirmed' && !response.incomplete && response.content.trim() ? 'completed' : 'error';
           }
         } catch {
           outcome = active.stopReason ?? 'error';
@@ -189,7 +202,11 @@ export class Generate {
         this.report?.({ outcome, prior, generation: structuredClone(generation),
           timing: { sentAt, firstEventAt, firstTextAt, endedAt }, exactTokens: result?.exactTokens });
       } catch { /* An observer failure must not prevent saving the candidate. */ }
-      await this.persistResult(generation);
+      try { await this.persistResult(generation); }
+      catch (error) {
+        if (!generation.turn) throw error;
+        throw new GenerationSaveError('result');
+      }
       return generation;
     } finally {
       this.active = null;

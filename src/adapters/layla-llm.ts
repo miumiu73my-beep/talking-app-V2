@@ -34,7 +34,8 @@ export class LaylaLlm implements LlmPort {
       if (delta?.content) receive({ type: 'content', delta: delta.content });
     }
     const final = await stream.finalChatCompletion();
-    const content = final.choices[0]?.message.content;
-    return { content: content ?? '', terminal: 'confirmed' };
+    const choice = final.choices[0];
+    return { content: choice?.message.content ?? '', terminal: signal.aborted || !choice ? 'unknown' : 'confirmed',
+      incomplete: choice?.finish_reason !== 'stop' };
   }
 }

@@ -185,6 +185,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         current: () => ({ ...composer.read(), position }),
         changed(value) { drafts.update(scope, { ...value, position }); },
         confirmed() {
+          generation.refresh();
           const follow = after === null && nearBottom();
           if ((after !== null || !follow) && list.querySelector('[data-message-id]')) {
             after = boundary(list.lastElementChild);
@@ -201,7 +202,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
           position = null;
           log.scrollTop = log.scrollHeight;
         },
-      });
+      }, generator.connected);
       let scrollTimer: ReturnType<typeof setTimeout> | undefined;
       const capturePosition = () => {
         if (composer.busy() || composer.pending()) return;

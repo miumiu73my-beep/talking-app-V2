@@ -37,6 +37,25 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     }).finally(() => { pending = false; refresh(); });
   });
   start.hidden = !service.mock;
+  const local = element('input');
+  local.type = 'checkbox';
+  const startLocal = action('ローカル生成を開始', () => {
+    if (pending || !local.checked) return;
+    try {
+      const offer = service.prepare(scope);
+      if (offer.links.length > 1 && !window.confirm('保存済み未送信入力 ' + offer.links.length + '件を古い順にまとめて送信しますか？')) return;
+      pending = true;
+      warning.textContent = '';
+      refresh();
+      void service.run(scope, local.checked, offer.targetId).then(undefined, (error: unknown) => {
+        warning.textContent = error instanceof Error ? error.message : '生成に失敗しました。';
+      }).finally(() => { pending = false; refresh(); });
+    } catch (error) { warning.textContent = error instanceof Error ? error.message : '送信できません。'; }
+  });
+  local.onchange = () => refresh();
+  const connection = element('div', undefined, 'chat-generation-status');
+  if (service.connected) connection.append(label('Layla本体でローカル推論を選択しました', local), startLocal);
+  else if (!service.mock) connection.append(element('p', 'Layla未接続', 'character-muted'));
   const stop = action('停止要求', () => { service.stop(scope); refresh(); });
   const retry = action('候補の保存を再試行', () => void session.exclusive(() => chat.retry()).then(
     () => { warning.textContent = ''; refresh(); },
@@ -66,7 +85,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
         request.map(message => message.role + '\n' + message.content).join('\n\n');
     } catch (error) { preview.textContent = error instanceof Error ? error.message : '確認できませんでした。'; }
   }), preview);
-  node.append(phaseText, plan, start, stream, warning, candidates);
+  node.append(connection, phaseText, plan, start, stream, warning, candidates);
 
   function refresh() {
     const pin = follow?.();
@@ -76,6 +95,8 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     stop.hidden = !current;
     stop.disabled = !current || current.phase === 'stopping' || current.phase === 'saving';
     start.disabled = pending || service.blocked || service.running;
+    startLocal.disabled = !local.checked || pending || service.blocked || service.running || service.state !== 'saved';
+    startLocal.title = local.checked ? '' : 'Layla本体のローカル推論を選択し、確認してください。';
     retry.hidden = service.state !== 'failed';
     stream.hidden = !current;
     const text = current?.raw ?? '';

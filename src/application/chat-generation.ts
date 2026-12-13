@@ -1,4 +1,4 @@
-import { contextBudget, contextSize, defaultContext } from '../llm/context-budget.ts';
+import { budgetMessage, contextBudget, contextSize, defaultContext } from '../llm/context-budget.ts';
 import { prefix } from '../diagnostics/metrics.ts';
 import { planTurn } from '../chat/turns.ts';
 import { buildRoleplay, fixedRoleplay } from '../llm/roleplay-prompt.ts';
@@ -14,6 +14,7 @@ export class ChatGeneration {
   private readonly engine: Generate;
   private readonly saves: Saves;
   constructor(engine: Generate, saves: Saves) { this.engine = engine; this.saves = saves; }
+  get connected() { return this.engine.connection === 'layla-bridge'; }
   get mock() { return this.engine.connection === 'mock'; }
   get version() { return this.saves.dataVersion; }
   get running() { return this.engine.running; }
@@ -56,6 +57,16 @@ export class ChatGeneration {
     const prior = this.saves.priorRequest(scope.roomId, scope.branchId);
     return { request, count: plan.links.length, budget: plan.budget, prefix: prior ? prefix(prior, request) : null,
       variableAt: plan.parts.variable.length ? plan.parts.fixed.length + plan.parts.confirmed.length + 1 : null };
+  }
+
+  async run(scope: ConversationScope, localConfirmed: boolean, expectedTarget: string, retryId?: string, timeout = 180_000) {
+    if (!this.connected || !localConfirmed) throw new Error('Layla本体でローカル推論を選んだことを確認してください。');
+    if (this.running || this.blocked) throw new Error('生成中、または前回の推論終了が未確認です。');
+    const plan = this.prepare(scope, retryId);
+    if (plan.targetId !== expectedTarget) throw new Error('保存済み入力が変わりました。送信対象を確認してください。');
+    if (plan.budget.reason) throw new Error(budgetMessage(plan.budget.reason));
+    return this.engine.start({ ...scope, id: crypto.randomUUID(), timeoutMs: timeout, localConfirmed,
+      links: plan.links, prompt: plan.parts, ...(retryId === undefined ? {} : { retryId }) });
   }
 
   async runMock(scope: ConversationScope, timeout = 15_000) {

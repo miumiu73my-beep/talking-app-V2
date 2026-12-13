@@ -10,10 +10,12 @@ import { createMetrics } from '../src/application/diagnostic-metrics.ts';
 import { measureStorage } from '../src/application/measured-storage.ts';
 import { Saves } from '../src/application/saves.ts';
 
+const bridgeWindow = new EventTarget();
+
 function simulatedHost(t) {
   const db = new DatabaseSync(':memory:');
   const commands = [];
-  const host = new EventTarget();
+  const host = bridgeWindow;
   const files = [];
   const dispatch = (id, event, data) => host.dispatchEvent(new MessageEvent('message', {
     data: JSON.stringify({ id, event, data }),
@@ -96,4 +98,39 @@ test('real SDK with simulated bridge: local SQLite → legacy preview → stream
   assert.equal(reloaded.snapshot().checkpoints[0].reason, 'before-restore');
   const former = await services.storage.load(reloaded.snapshot().checkpoints[0].revision);
   assert.equal(former.data.generations.at(-1).raw, '桜🌸');
+});
+
+test('ordinary chat checks local consent and context, then sends only durable inputs through the Layla bridge', { timeout: 8000 }, async t => {
+  const { Chat } = await import('../src/application/chat.ts');
+  const { ChatGeneration } = await import('../src/application/chat-generation.ts');
+  const { story } = await import('./domain-fixture.js');
+  const host = simulatedHost(t);
+  const services = openLaylaSession();
+  const saves = new Saves(services.storage);
+  await saves.open();
+  saves.edit(data => Object.assign(data, story()));
+  await saves.flush();
+  const scope = { roomId: 'room', branchId: 'root' };
+  const chat = new Chat(saves);
+  const engine = new Generate(services.llm, saves);
+  const roleplay = new ChatGeneration(engine, saves);
+  await chat.confirm({ ...scope, id: 'unsent', text: '会話🌸' });
+  await assert.rejects(roleplay.run(scope, false, 'unsent'), /確認/);
+  roleplay.setContextLength(256);
+  await assert.rejects(roleplay.run(scope, true, 'unsent'), /文脈予算/);
+  roleplay.setContextLength(8192);
+  const offer = roleplay.preview(scope);
+  const running = roleplay.run(scope, true, 'unsent');
+  await assert.rejects(roleplay.run(scope, true, 'unsent'), /生成中/);
+  const candidate = await running;
+  assert.equal(candidate.turn.dispatch, 'responded');
+  const sends = host.commands.filter(command => command.cmd === 'send_message_v2');
+  assert.equal(sends.length, 1);
+  const sent = JSON.parse(sends[0].data);
+  assert.deepEqual(sent.messages, offer.request);
+  assert.equal(sent.messages.at(-1).content, '自由入力\n会話🌸');
+  assert.deepEqual(Object.keys(sent).sort(), ['messages', 'model', 'stream']);
+  const durable = (await services.storage.load()).data;
+  assert.equal(durable.messages.at(-1).sent, null);
+  assert.equal(durable.generations[0].raw, '桜🌸');
 });
