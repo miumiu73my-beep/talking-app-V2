@@ -4,7 +4,7 @@ import { normalizeLabel, speakerTable } from '../core/domain/speaker-codes.ts';
 
 export type OutputFormat = 1 | 2;
 export type Segment = Message['display'][number];
-export type OutputIssue = { kind: 'format' | 'speaker' | 'incomplete' | 'control' | 'suspect'; line: number; text: string };
+export type OutputIssue = { kind: 'format' | 'speaker' | 'incomplete' | 'control' | 'suspect' | 'kind' | 'pace'; line: number; text: string };
 export type ParsedOutput = { items: { line: number; part: Segment }[]; issues: OutputIssue[] };
 
 const code = /^[ \t]*([CATNＣＡＴＮ])([0-9０-９]*)[ \t]*[:：][ \t]?(.*)$/u;

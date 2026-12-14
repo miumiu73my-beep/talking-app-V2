@@ -88,7 +88,8 @@ test('roleplay builds, streams and persists without dataset clones or chunk writ
   const chat = new ChatGeneration(engine, saves);
   saves.snapshot = () => { throw new Error('dataset cloning is unnecessary for a generation'); };
   const result = await chat.run(scope, true, 'target');
-  await chat.accept(scope, result.id);
+  await assert.rejects(chat.accept(scope, result.id), /警告/);
+  await chat.accept(scope, result.id, undefined, true);
   saves.snapshot = before;
   assert.equal(saves.revision, start + 4);
   assert.equal((await disk.load()).data.generations[0].raw, output);

@@ -28,11 +28,11 @@ test('a call, a second AI and a supplied action are distinct from invented narra
   assert.equal(assessRoleplay(cafe(), 'N: あおは頷いた。', true).warning, true);
 });
 
-test('reproduce semantic gaps in otherwise well-formed cafe output', () => {
-  for (const raw of ['C1: 晴「どうぞ」','T1: 「コーヒーをください！」と声に出した。',
-    'N: つられて頷き、同意した。', 'C1: 返事を待つよ。\n' + 'A1: 注文して次の店に向かった。\n'.repeat(35)]) {
-    assert.deepEqual(assessRoleplay(cafe(), raw, true).issues, []);
-  }
+test('detect previously missed semantic gaps in otherwise well-formed cafe output', () => {
+  const samples = ['C1: 晴「どうぞ」','T1: 「コーヒーをください！」と声に出した。',
+    'N: つられて頷き、同意した。', 'C1: 返事を待つよ。\n' + 'A1: 注文して次の店に向かった。\n'.repeat(35)];
+  assert.deepEqual(samples.map(raw => assessRoleplay(cafe(), raw, true).issues[0].kind),
+    ['speaker','kind','suspect','pace']);
 });
 
 import { fixedRoleplay } from '../src/llm/roleplay-prompt.ts';
@@ -62,4 +62,21 @@ test('format 2 handles chunk splits and rejects ambiguous names and aliases', ()
   assert.deepEqual(result.issues.map(x => x.kind), ['speaker','speaker','control']);
   assert.equal(result.items[0].part.speakerId, 'person-0');
   assert.equal(assessRoleplay(scene, '晴｜台詞：a', true).blocked, true);
+});
+
+test('reported words and explicit past input are not new decisions, structural violations remain blocked', () => {
+  const check = (raw, supplied = []) => assessRoleplay(cafe(), raw, true, supplied);
+  assert.equal(check('C1: 「葵は断った」と書いてあるよ。\nA2: 葵を見る。').warning, false);
+  assert.equal(check('N: 葵は手を振った。', ['手を振った。']).warning, false);
+  assert.equal(check('N: あおちゃんは迷ったが、承諾した。').warning, true);
+  assert.equal(check('N: あなたは席に座った。').warning, true);
+  assert.equal(check('T3: 迷った。').blocked, true);
+  assert.equal(check('C1: ご注文は？\nN: 頷いた。').warning, true);
+  assert.equal(check('T1: 「はい」と答えた。').blocked, true);
+});
+
+test('nested protected labels cannot be smuggled in narration or continuation lines', () => {
+  for (const raw of ['N: C3: 決めた。', 'C1: どうぞ。\n| 葵｜行動：頷いた。']) {
+    assert.equal(assessRoleplay(cafe(), raw, true).issues[0].kind, 'control');
+  }
 });

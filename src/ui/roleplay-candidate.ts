@@ -5,7 +5,7 @@ import { action, element, label } from './character-dom.ts';
 type Run = (operation: () => Promise<unknown>) => void;
 
 const issueLabels = {
-  format: '形式不正', speaker: '話者不明', incomplete: '不完全', control: '操作権違反', suspect: '代筆の可能性',
+  format: '形式不正', speaker: '話者不明', incomplete: '不完全', control: '操作権違反', suspect: '代筆の可能性', kind: '台詞と描写の混同', pace: '反復または長い展開',
 };
 
 export function candidateReview(service: ChatGeneration, scope: ConversationScope, id: string, raw: string,
