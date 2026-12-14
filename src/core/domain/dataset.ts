@@ -1,4 +1,4 @@
-import { metadata, asset, character, legacyCharacter, legacyVariant, episode, loreBook, loreEntry, preferences, scenario, scenarioCast, scenarioV2, scenarioCastV2, episodeV2, worldV2, variant, world } from './catalog.ts';
+import { metadata, asset, character, legacyCharacter, legacyVariant, episode, loreBook, loreEntry, preferences, preferencesV5, scenario, scenarioCast, scenarioV2, scenarioCastV2, episodeV2, worldV2, variant, world } from './catalog.ts';
 import { branch, chatRoom, roomV2, legacyRoom, checkpoint, draft, draftV3, generation, generationV4, generationV5, memory, message, messageV3 } from './conversation.ts';
 import { array, id, integer, nullable, object, oneOf, text } from './schema.ts';
 import type { Shape } from './schema.ts';
@@ -17,9 +17,9 @@ export const collections = {
   loreEntries: array(loreEntry), assets: array(asset), preferences: array(preferences),
   checkpoints: array(checkpoint), drafts: array(draft), legacyImports: array(legacyImport),
 };
-export const collectionsV5 = { ...collections, generations: array(generationV5) };
+export const collectionsV5 = { ...collections, preferences: array(preferencesV5), generations: array(generationV5) };
 export const datasetV5 = object({ schemaVersion: oneOf(5), ...collectionsV5 });
-export const collectionsV4 = { ...collections, generations: array(generationV4) };
+export const collectionsV4 = { ...collectionsV5, generations: array(generationV4) };
 export const datasetV4 = object({ schemaVersion: oneOf(4), ...collectionsV4 });
 export const collectionsV3 = { ...collectionsV4, messages: array(messageV3), drafts: array(draftV3) };
 export const datasetV3 = object({ schemaVersion: oneOf(3), ...collectionsV3 });

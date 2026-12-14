@@ -50,9 +50,21 @@ export const asset = object({
   ...metadata, roomId: nullable(id), fileName: text, mime: oneOf('image/png', 'image/jpeg', 'image/webp', 'image/gif'),
   bytes: integer,
 });
-export const preferences = object({
+const preferenceFields = {
   ...metadata, appearance: oneOf('system', 'light', 'dark'), replyLength: oneOf('short', 'standard', 'long'),
+};
+export const preferencesV5 = object(preferenceFields);
+const generationOptions = object({
+  context: (value: unknown): value is number => integer(value) && value >= 256 && value <= 2097152,
+  rooms: array(object({ roomId: id, format: oneOf('number', 'name', 'baseline'),
+    quality: object({ preset: oneOf('fast', 'standard', 'quality', 'custom'), custom: object({
+      length: string, ratio: string, thoughts: string, style: string, viewpoint: string, tense: string, pace: string, initiative: string,
+    }) }),
+  })),
 });
+const extendedPreferences = object({ ...preferenceFields, generation: generationOptions });
+export const preferences: Rule<Shape<typeof extendedPreferences> | (Shape<typeof preferencesV5> & { generation?: never })> =
+  (value): value is Shape<typeof preferences> => preferencesV5(value) || extendedPreferences(value);
 
 export type Character = Shape<typeof character>;
 export type CharacterVariant = Shape<typeof variant>;

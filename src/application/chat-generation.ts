@@ -1,3 +1,4 @@
+import { recordMeta, touch } from './catalog-record.ts';
 import { initialQuality, presetInstructions } from '../llm/quality-preset.ts';
 import type { QualitySettings } from '../llm/quality-preset.ts';
 export { customFields } from '../llm/quality-preset.ts';
@@ -21,14 +22,39 @@ export class ChatGeneration {
     this.fixed.delete(scope.roomId);
   }
   private readonly qualities = new Map<string, QualitySettings>();
-  private readonly auto = new Set<string>();
+  private readonly auto = new Map<string, boolean>();
+  private local = false;
+  get authorized() { this.syncEpoch(); return this.connected && this.local; }
+  authorize(value: boolean) {
+    this.syncEpoch();
+    this.local = value && this.connected && !this.blocked;
+  }
+  hasPolicy(scope: ConversationScope) { this.syncEpoch(); return this.auto.has(scope.roomId); }
+
+  async saveOptions(scope: ConversationScope) {
+    const options = { roomId: scope.roomId, format: this.mode(scope), quality: this.quality(scope) };
+    const now = new Date().toISOString();
+    this.saves.edit(data => {
+      const prior = data.preferences.find(row => !row.deletedAt);
+      const rooms = prior?.generation?.rooms.filter(row => row.roomId !== scope.roomId) ?? [];
+      rooms.push(options);
+      const generation = { context: this.limit, rooms };
+      if (prior) Object.assign(prior, { generation, updatedAt: touch(prior.updatedAt, now) });
+      else data.preferences.push({ ...recordMeta(crypto.randomUUID(), now), appearance: 'system', replyLength: 'standard', generation });
+    });
+    await this.saves.flush();
+  }
   private limit = defaultContext;
   private epoch = -1;
   private readonly fixed = new Map<string, ReturnType<typeof fixedRoleplay>>();
   private readonly engine: Generate;
   private readonly saves: Saves;
   constructor(engine: Generate, saves: Saves) { this.engine = engine; this.saves = saves; }
-  get connected() { return this.engine.connection === 'layla-bridge'; }
+  get connected() {
+    const available = this.engine.connection === 'layla-bridge';
+    if (!available) this.local = false;
+    return available;
+  }
   get mock() { return this.engine.connection === 'mock'; }
   get version() { return this.saves.dataVersion; }
   get running() { return this.engine.running; }
@@ -77,6 +103,13 @@ export class ChatGeneration {
       this.modes.clear();
       this.auto.clear();
       this.qualities.clear();
+      this.local = false;
+      const options = this.saves.generationOptions();
+      this.limit = options?.context ?? defaultContext;
+      for (const row of options?.rooms ?? []) {
+        this.modes.set(row.roomId, row.format);
+        this.qualities.set(row.roomId, row.quality);
+      }
     }
   }
 
@@ -92,8 +125,8 @@ export class ChatGeneration {
     this.qualities.set(scope.roomId, structuredClone(value));
   }
 
-  get contextLength() { return this.limit; }
-  setContextLength(value: number) { this.limit = contextSize(value); }
+  get contextLength() { this.syncEpoch(); return this.limit; }
+  setContextLength(value: number) { this.syncEpoch(); this.limit = contextSize(value); }
 
   preview(scope: ConversationScope) {
     const plan = this.prepare(scope);
@@ -111,9 +144,10 @@ export class ChatGeneration {
     const promptBuildMs = performance.now() - began;
     if (plan.targetId !== expectedTarget) throw new Error('保存済み入力が変わりました。送信対象を確認してください。');
     if (plan.budget.reason) throw new Error(budgetMessage(plan.budget.reason));
-    const automatic = this.auto.has(scope.roomId);
+    const automatic = this.autoAccept(scope);
     const candidate = await this.engine.start({ ...scope, id: crypto.randomUUID(), timeoutMs: timeout, localConfirmed,
       format: this.mode(scope) === 'name' ? 2 : 1, links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
+    if (candidate.nativeEnd === 'unknown' || candidate.state === 'failed') this.local = false;
     if (automatic && candidate.state === 'completed') {
       const assessment = this.review(scope, candidate.id);
       if (!assessment.blocked && !assessment.warning) await this.accept(scope, candidate.id);
@@ -121,11 +155,10 @@ export class ChatGeneration {
     return candidate;
   }
 
-  autoAccept(scope: ConversationScope) { this.syncEpoch(); return this.auto.has(scope.roomId); }
+  autoAccept(scope: ConversationScope) { this.syncEpoch(); return this.auto.get(scope.roomId) ?? false; }
   setAutoAccept(scope: ConversationScope, value: boolean) {
     this.syncEpoch();
-    if (value) this.auto.add(scope.roomId);
-    else this.auto.delete(scope.roomId);
+    this.auto.set(scope.roomId, value);
   }
 
   review(scope: ConversationScope, id: string, revised?: string) {

@@ -57,6 +57,10 @@ export class Saves {
     return undefined;
   }
 
+  generationOptions() {
+    return structuredClone(this.current.preferences.find(row => !row.deletedAt)?.generation);
+  }
+
   roomOptions() {
     return this.current.rooms.filter(room => room.deletedAt === null).map(({ id, name }) => ({ id, name }));
   }

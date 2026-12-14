@@ -92,7 +92,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       const opening = renderOpening(snapshot);
       if (opening) log.append(opening);
       const list = element('div', undefined, 'chat-messages');
-      const fallback: DraftValue = { input: '', position: null, mode: userActors.length === 1 ? 'dialogue' : 'free',
+      const fallback: DraftValue = { input: '', position: null, mode: 'free',
         actorId: userActors.length === 1 ? userActors[0]?.characterId ?? null : null };
       const restored = drafts.value(scope, fallback);
       const pending = service.pendingInput(scope);
@@ -193,6 +193,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       };
       const generation = renderChatGeneration(service, generator, session, scope, () =>
         after === null && nearBottom() ? () => { log.scrollTop = log.scrollHeight; } : undefined, historyChanged);
+      menuContent.prepend(generation.settings);
       log.append(generation.node);
       dispose = () => { thumbs.reset(); generation.dispose(); };
 
@@ -208,7 +209,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
             scrollTimer = setTimeout(capturePosition, 160);
           }
         },
-      }, generator.connected);
+      }, generation);
       let scrollTimer: ReturnType<typeof setTimeout> | undefined;
       const capturePosition = () => {
         if (composer.busy() || composer.pending()) return;

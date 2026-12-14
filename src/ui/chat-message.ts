@@ -23,7 +23,7 @@ export function renderMessage(message: Message, cast: ReadonlyMap<string, Speake
   row.dataset.messageId = message.id;
   row.dataset.sequence = String(message.sequence);
   row.dataset.origin = message.origin;
-  if (message.composition?.mode === 'direction' || message.composition?.mode === 'free') {
+  if (message.composition?.mode === 'direction' || (message.composition?.mode === 'free' && !message.composition.actorId)) {
     row.append(element('small', message.composition.mode === 'direction' ? '進行指示' : '自由入力', 'chat-provenance'));
   }
   let previous: { speakerId: string | null; side: string; group: HTMLElement; body: HTMLElement } | undefined;

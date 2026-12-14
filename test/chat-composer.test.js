@@ -25,3 +25,17 @@ test('imported composition cannot forge a character or impersonate AI authorship
   data.messages[1].origin = 'ai';
   assert.throws(() => decodeDataset(data), /composition/);
 });
+
+test('attributed free input keeps the selected player while old unassigned entries remain readable', () => {
+  const data = story();
+  const scene = data.rooms[0].snapshot;
+  const attributed = prepareInput(scene, 'こんにちは。手を振る。', 'free', 'hero');
+  assert.deepEqual(attributed.composition, { mode: 'free', actorId: 'hero' });
+  assert.equal(attributed.display[0].speakerId, 'hero');
+  assert.throws(() => prepareInput(scene, 'こんにちは', 'free', 'missing'), /ユーザー/);
+  assert.equal(prepareInput(scene, '旧入力', 'free', null).display[0].kind, 'narration');
+  Object.assign(data.messages[0], attributed);
+  decodeDataset(data);
+  data.messages[0].composition.actorId = null;
+  assert.throws(() => decodeDataset(data), /composition/);
+});

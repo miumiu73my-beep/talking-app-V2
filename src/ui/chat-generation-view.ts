@@ -55,16 +55,38 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   };
 
   const local = element('input');
-  local.type = 'checkbox';
-  const startLocal = action('ローカル生成を開始', () => {
-    if (pending || !local.checked) return;
+  local.checked = service.authorized;
+  const ready = () => {
+    if (!limit.checkValidity() || limit.valueAsNumber !== service.contextLength) { warning.textContent = "コンテキスト長を確認してください。"; return false; }
+    if (service.blocked || service.running || !service.connected) {
+      warning.textContent = service.blocked ? 'Laylaの完全再起動を確認してください。' :
+        !service.connected ? 'Layla未接続です。' : '生成または保存中です。';
+      return false;
+    }
+    if (!service.authorized) {
+      if (!window.confirm('Layla本体で端末内のローカルモデルを選択しましたか？ モデル変更は検知できません。変更時はチャットメニューで確認を取り消してください。')) return false;
+      service.authorize(true);
+      local.checked = service.authorized;
+    }
+    if (!service.hasPolicy(scope)) {
+      auto.checked = window.confirm('このルームで検査を通過した警告のない応答を自動採用しますか？ キャンセルで毎回手動確認します。');
+      service.setAutoAccept(scope, auto.checked);
+    }
+    return service.authorized;
+  };
+  const send = (target?: string) => {
     try {
+      if (!service.authorized) throw new Error('ローカル推論の確認が必要です。入力は保存済みです。');
       const offer = service.offer(scope);
       if (offer.count > 1 && !window.confirm('保存済み未送信入力 ' + offer.count + '件を古い順にまとめて送信しますか？')) return;
-      perform(() => service.run(scope, local.checked, offer.targetId));
+      perform(() => service.run(scope, service.authorized, target ?? offer.targetId));
     } catch (error) { warning.textContent = error instanceof Error ? error.message : '送信できません。'; }
+  };
+  local.type = 'checkbox';
+  const startLocal = action('ローカル生成を開始', () => {
+    if (ready()) send();
   });
-  local.onchange = () => refresh();
+  local.onchange = () => { service.authorize(local.checked); refresh(); };
   const connection = element('div', undefined, 'chat-generation-status');
   const auto = element('input');
   auto.type = 'checkbox';
@@ -74,7 +96,8 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     service.setAutoAccept(scope, auto.checked);
   };
   if (service.connected) connection.append(label('Layla本体でローカル推論を選択しました', local), startLocal,
-    label('警告のない候補を自動採用', auto));
+    label('警告のない候補を自動採用', auto),
+    element('small', '確認はこの起動中のみ。SDKはモデルの変更を検知できません。変更時はチェックを外して再確認してください。'));
   else if (!service.mock) connection.append(element('p', 'Layla未接続', 'character-muted'));
   const stop = action('停止要求', () => { service.stop(scope); refresh(); });
   const retry = action('候補の保存を再試行', () => void session.exclusive(() => chat.retry()).then(
@@ -86,7 +109,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   const plan = element('details');
   const preview = element('pre', undefined, 'chat-text');
   const limit = element('input');
-  limit.type = 'number'; limit.min = '256'; limit.step = '1'; limit.value = String(service.contextLength);
+  limit.type = 'number'; limit.required = true; limit.max = "2097152"; limit.min = "256"; limit.step = '1'; limit.value = String(service.contextLength);
   const warningBudget = element('p', undefined, 'character-muted');
   limit.onchange = () => {
     try { service.setContextLength(limit.valueAsNumber); warningBudget.textContent = ''; }
@@ -105,7 +128,15 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
         request.map(message => message.role + '\n' + message.content).join('\n\n');
     } catch (error) { preview.textContent = error instanceof Error ? error.message : '確認できませんでした。'; }
   }), preview);
-  node.append(connection, phaseText, plan, start, stream, warning, candidates);
+  const settings = element('details', undefined, 'chat-generation-settings');
+  const saved = element('small');
+  settings.append(element('summary', '生成の詳細設定'), connection, plan,
+    action('生成設定を保存', () => {
+      if (!limit.checkValidity() || limit.valueAsNumber !== service.contextLength) { saved.textContent = 'コンテキスト長を確認してください。'; return; }
+      void session.exclusive(() => service.saveOptions(scope)).then(() => { saved.textContent = '保存済み'; },
+        () => { saved.textContent = '設定の保存に失敗しました。再試行してください。'; });
+    }), saved, element('p', '文脈長はアプリ共通、方式とプリセットはルーム別。Layla本体の設定は変わりません。', 'character-muted'));
+  node.append(phaseText, start, stream, warning, candidates);
 
   function refresh() {
     if (disposed) return;
@@ -113,6 +144,8 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     const current = service.live(scope);
     const label = !current && service.running ? '別のルームまたは診断で生成中' : generationLabels(current?.phase, service.blocked);
     if (phase.textContent !== label) phase.textContent = label;
+    phase.hidden = label === '待機中';
+    local.checked = service.authorized;
     stop.hidden = !current;
     stop.disabled = !current || current.phase === 'stopping' || current.phase === 'saving';
     start.disabled = pending || service.blocked || service.running;
@@ -154,12 +187,13 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
         if (item.turn && resolution === 'open' && item.state !== 'pending' && item.state !== 'streaming') {
           card.ontoggle = () => {
             if (!card.open || card.querySelector('.candidate-review')) return;
-            card.append(candidateReview(service, scope, item.id, item.raw, () => local.checked, perform));
+            card.append(candidateReview(service, scope, item.id, item.raw, ready, perform));
           };
         } else if (item.turn && resolution === 'discarded') {
           card.append(action('同じ入力で再試行', () => perform(() => {
             const offer = service.offer(scope, item.id);
-            return service.run(scope, local.checked, offer.targetId, item.id);
+            if (!ready()) return Promise.resolve();
+            return service.run(scope, service.authorized, offer.targetId, item.id);
           })));
         } else if (!item.turn) {
           for (const name of ['採用', '破棄', '再生成']) {
@@ -179,5 +213,5 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     timeout = setTimeout(() => { timeout = undefined; refresh(); }, 65);
   });
   refresh();
-  return { node, refresh, dispose: () => { disposed = true; unsubscribe(); clearTimeout(timeout); } };
+  return { node, refresh, settings, ready: () => !pending && ready(), send, connected: service.connected, dispose: () => { disposed = true; unsubscribe(); clearTimeout(timeout); } };
 }

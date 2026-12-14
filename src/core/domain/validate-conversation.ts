@@ -52,11 +52,11 @@ export function validateConversation(data: Dataset, check: (valid: unknown, deta
     'Invalid outbound role for message origin');
     if (message.composition) {
       const { mode, actorId } = message.composition;
-      const characterMode = mode !== 'free' && mode !== 'direction';
+      const characterMode = mode !== 'direction' && (mode !== 'free' || actorId !== null);
       const part = message.display[0];
       check(message.origin === 'user' && message.generationId === null && message.display.length === 1 &&
         (characterMode ? actorId !== null && controls.get(message.roomId)?.get(actorId) === 'user-only' : actorId === null) &&
-        part?.kind === (characterMode ? mode : 'narration') && part?.speakerId === actorId, 'Invalid user composition');
+        part?.kind === (characterMode ? mode === 'free' ? 'dialogue' : mode : 'narration') && part?.speakerId === actorId, 'Invalid user composition');
     }
     for (const segment of message.display) {
       if (segment.kind === 'narration') {

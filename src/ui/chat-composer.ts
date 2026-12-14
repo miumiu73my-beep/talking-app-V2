@@ -13,20 +13,22 @@ export type ComposerValue = { input: string; mode: InputMode; actorId: string | 
 export type ComposerEvents = { confirmed: () => void; changed: (value: ComposerValue) => void; current: () => DraftValue };
 
 export function renderComposer(service: Chat, session: DiagnosticSession, scope: ConversationScope, drafts: ChatDrafts, actors: Speaker[],
-  initial: ComposerValue, events: ComposerEvents, connected = false) {
+  initial: ComposerValue, events: ComposerEvents, generation: {
+    connected: boolean; ready: () => boolean; send: (id: string) => void;
+  }) {
   const node = element('form', undefined, 'chat-composer');
   const speaker = element('select');
   speaker.add(new Option('担当を選択', ''));
   for (const actor of actors) speaker.add(new Option(actor.profile.name + (actors.filter(member =>
     member.profile.name === actor.profile.name).length > 1 ? ' ／ ' + actor.characterId.slice(0, 8) : ''), actor.characterId));
-  speaker.value = initial.actorId ?? '';
+  speaker.value = initial.actorId ?? (actors.length === 1 ? actors[0]?.characterId ?? '' : '');
   const mode = element('select');
   for (const item of inputModes) mode.add(new Option(modeLabels[item], item));
   mode.value = initial.mode;
   const editor = element('textarea');
   editor.placeholder = '物語への入力';
   editor.value = initial.input;
-  editor.rows = 3;
+  editor.rows = 1;
   const count = element('small', undefined, 'character-muted');
   const state = element('p', undefined, 'chat-save-state character-muted');
   state.setAttribute('role', 'status');
@@ -41,11 +43,13 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
     actorId: speaker.value || null });
   const refresh = () => {
     const data = read();
-    const named = ['dialogue', 'action', 'thought'].includes(data.mode);
+    const named = data.mode !== 'direction' && (data.mode !== 'free' || actors.length > 0);
     editor.readOnly = busy || pending !== undefined;
     speaker.disabled = busy || pending !== undefined || !named || actors.length < 2;
     mode.disabled = busy || pending !== undefined;
     confirm.disabled = busy || Boolean(pending) || !data.input.trim() || (named && !data.actorId) || composing;
+    saveOnly.disabled = confirm.disabled;
+    editor.placeholder = data.mode === 'free' ? 'メッセージを入力' : modeLabels[data.mode] + 'を入力';
     confirm.title = named && !data.actorId ? 'ユーザー担当を選んでください。' : '';
     retry.hidden = pending === undefined;
     retry.disabled = busy;
@@ -55,6 +59,7 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
     }
     draftRetry.hidden = drafts.state(scope) !== 'failed' || !!pending;
     draftRetry.disabled = busy;
+    state.dataset.clean = String(!busy && !pending && drafts.state(scope) === "saved");
     state.textContent = busy ? '保存中…' : pending ? '保存失敗。原文を保持しています。'
       : { dirty: '下書きに未保存の変更があります。', saving: '下書きを保存中…',
         failed: '下書きの保存失敗。原文を保持しています。', saved: '保存済み' }[drafts.state(scope)];
@@ -64,8 +69,11 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
   speaker.onchange = mode.onchange = changed;
   editor.addEventListener('compositionstart', () => { composing = true; refresh(); });
   editor.addEventListener('compositionend', () => { composing = false; changed(); });
-  const submit = async () => {
-    if (busy || composing) return;
+  let sendAfterSave = false;
+  const submit = async (send: boolean) => {
+    if (busy || composing || (!pending && confirm.disabled)) return;
+    if (send && !generation.ready()) return;
+    sendAfterSave = send;
     const data = read();
     const request = pending ?? { ...scope, id: crypto.randomUUID(), text: data.input, mode: data.mode, actorId: data.actorId };
     busy = true;
@@ -79,15 +87,17 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
       drafts.completed(scope);
       if (actors.length === 1) speaker.value = actors[0]?.characterId ?? '';
       events.confirmed();
-      message.textContent = connected ? '入力を保存しました。チャットの「ローカル生成を開始」から送信できます。' :
-        '入力を保存しました。Layla未接続のため生成は利用できません。';
+      message.textContent = send ? '' : '入力を保存しました。未送信です。';
+      tools.open = false;
+      if (send) generation.send(request.id);
     } catch (error) {
       pending = service.pendingInput(scope) ?? pending;
       message.textContent = error instanceof Error ? error.message : '保存できませんでした。';
     } finally { busy = false; if (!pending) drafts.resume(scope); refresh(); }
   };
-  const confirm = action('入力を確定', () => void submit(), 'character-primary');
-  const retry = action('確定の保存を再試行', () => void submit());
+  const confirm = action(generation.connected ? '送信' : '保存', () => void submit(generation.connected), 'character-primary');
+  const saveOnly = action('入力を確定', () => void submit(false));
+  const retry = action('確定の保存を再試行', () => void submit(sendAfterSave));
   const draftRetry = action('下書きを再試行', () => void drafts.save(scope).catch(() => refresh()));
   const archive = action('原稿を退避', () => {
     const file = { name: 'talking-novel-v2-chat-draft.json', mime: 'application/json' as const,
@@ -108,17 +118,18 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
     editor.value = '';
     changed();
   });
-  const selectors = element('div', undefined, 'chat-composer-options');
-  selectors.append(label('ユーザー担当', speaker), label('入力モード', mode), count);
-  const buttons = element('div', undefined, 'chat-composer-actions');
   const tools = element('details', undefined, 'chat-input-tools');
   const toolActions = element('div', undefined, 'chat-composer-actions');
-  toolActions.append(copy, clear, archive);
-  tools.append(element('summary', '原稿の操作'), toolActions);
-  buttons.append(confirm, retry, draftRetry, tools);
-  node.append(selectors, label('メッセージ入力', editor), buttons, state, message,
-    element('small', connected ? '入力の確定後、保存済み入力を確認して送信します。' :
-      'Layla未接続。入力確定は端末への保存です。', 'character-muted'));
+  toolActions.append(label('入力モード', mode), count, copy, clear, archive, saveOnly,
+    element('small', '「入力を確定」は保存のみ。後でチャットメニューから送信できます。'));
+  const more = element('summary', '＋');
+  more.setAttribute('aria-label', '追加操作');
+  tools.append(more, toolActions);
+  const row = element('div', undefined, 'chat-input-row');
+  row.append(label('メッセージ入力', editor), confirm);
+  if (actors.length > 1) node.append(label('ユーザー担当', speaker));
+  node.append(tools, row, retry, draftRetry, state, message);
+  if (!generation.connected) node.append(element('small', 'Layla未接続。入力は保存のみです。'));
   node.onsubmit = event => { event.preventDefault(); };
   const unsubscribe = drafts.subscribe(refresh);
   refresh();
