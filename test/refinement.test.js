@@ -104,3 +104,9 @@ test('compact notices retain all detailed reasons and no raw lines in the summar
   assert.doesNotMatch(summaryFor(result, false), /未確定の文/);
   assert.equal(summaryFor(assessRoleplay(cafe(), 'C1: おはよう。', true), false), '');
 });
+
+test('unquoted greetings in thoughts, implied quoted replies and a conflicting protected label require intervention', () => {
+  assert.equal(assessRoleplay(cafe(), 'T1: こんにちは！', true).blocked, true);
+  assert.equal(assessRoleplay(cafe(), 'N: 「はい」と返事をした。', true).warning, true);
+  assert.equal(assessRoleplay(cafe(), 'C1: 葵「はい」', true).issues[0].kind, 'control');
+});

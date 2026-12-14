@@ -80,3 +80,45 @@ test('an altered prior visible context invalidates acceptance and retry even whe
   await assert.rejects(gen.accept(scope, candidate.id), /末尾/);
   assert.throws(() => gen.offer(scope, candidate.id), /再試行/);
 });
+
+test('Japanese candidates keep their format after switching back, restoring and editing', async () => {
+  const { gen, start, disk } = await setup('地の文：夕暮れ。');
+  gen.setMode(scope, 'name');
+  const row = await start();
+  assert.equal(row.turn.format, 2);
+  gen.setMode(scope, 'number');
+  const again = new Saves(disk);
+  await again.open();
+  const app = new ChatGeneration(new Generate({ connection: () => 'unavailable' }, again), again);
+  assert.equal(app.review(scope,row.id).blocked,false);
+  await assert.rejects(app.accept(scope, row.id, '花｜台詞：同意します。', true), /操作権/);
+  await app.accept(scope, row.id, '地の文：夕陽が沈む。');
+  const { data } = await disk.load();
+  assert.equal(data.generations[0].raw, '地の文：夕暮れ。');
+  assert.equal(data.messages.at(-1).sent.content, '地の文：夕陽が沈む。');
+  const { decodeBackup, exportBackup } = await import('../src/core/domain/backup.ts');
+  const backup = await exportBackup(data, new Date().toISOString());
+  assert.deepEqual((await decodeBackup(backup)).dataset.generations, data.generations);
+});
+
+test('wrong-format protected speaker is still a hard violation, not editable into adoption', async () => {
+  const { gen, start } = await setup('花｜台詞：勝手に返事をする。');
+  gen.setAutoAccept(scope,true);
+  const row = await start();
+  await assert.rejects(gen.accept(scope,row.id,'N: 夕方。',true), /操作権違反/);
+});
+
+test('schema 5 request records survive migration unchanged but reject later format tags', async () => {
+  const { start, disk } = await setup('N: 穏やかな朝。');
+  await start();
+  const { data } = await disk.load();
+  const v5 = { ...data, schemaVersion: 5 };
+  const { upgradeDataset } = await import('../src/core/domain/upgrade.ts');
+  const { decodeDataset } = await import('../src/core/domain/validate.ts');
+  const before = structuredClone(v5);
+  const upgraded = decodeDataset(upgradeDataset(v5));
+  assert.deepEqual(upgraded.generations, v5.generations);
+  assert.deepEqual(v5, before);
+  v5.generations[0].turn.format = 2;
+  assert.throws(() => decodeDataset(upgradeDataset(v5)));
+});

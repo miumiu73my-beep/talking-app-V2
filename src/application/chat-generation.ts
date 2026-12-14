@@ -146,9 +146,10 @@ export class ChatGeneration {
     if (plan.budget.reason) throw new Error(budgetMessage(plan.budget.reason));
     const automatic = this.autoAccept(scope);
     const candidate = await this.engine.start({ ...scope, id: crypto.randomUUID(), timeoutMs: timeout, localConfirmed,
+      comparison: { variant: this.mode(scope), preset: this.quality(scope).preset },
       format: this.mode(scope) === 'name' ? 2 : 1, links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
     if (candidate.nativeEnd === 'unknown' || candidate.state === 'failed') this.local = false;
-    if (automatic && candidate.state === 'completed') {
+    if (automatic && this.autoAccept(scope) && candidate.state === 'completed') {
       const assessment = this.review(scope, candidate.id);
       if (!assessment.blocked && !assessment.warning) await this.accept(scope, candidate.id);
     }

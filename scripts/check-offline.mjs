@@ -124,6 +124,21 @@ try {
       JSON.stringify(JSON.stringify({ id, ...reply })) + '}));' });
     const simulatedStream = async (id, index) => {
       await delay(100);
+      if (index === 4) {
+        await dispatch(id, { event: 'on_message', data: { delta: '冬🌙｜台詞：あのベンチはどう？' } });
+        await dispatch(id, { event: 'on_message_end', data: {} });
+        return;
+      }
+      if (index === 2 || index === 3) {
+        const chunks = index === 2 ? ['C','1: 灯台まで一緒に歩こう。\nA1: 海沿いの道を指さす。\n','T1: 間に合いそうだ。\nN: 遠くで汽笛が響いた。'] :
+          ['冬🌙｜台詞：少し休もうか。\n', '地の文：春🌸は頷いた。\n', 'C: 番号なし\n'.repeat(50)];
+        for (const delta of chunks) {
+          await dispatch(id, { event: 'on_message', data: { delta } });
+          await delay(240);
+        }
+        await dispatch(id, { event: 'on_message_end', data: {} });
+        return;
+      }
       await dispatch(id, { event: 'on_message', data: { delta: index === 1 ? 'N: 風が' : 'N: 途中' } });
       await delay(index === 1 ? 120 : 800);
       await dispatch(id, { event: 'on_message', data: { delta: index === 1 ? '吹いた。\nC1: おはよう。' : '遅延の断片' } });
@@ -352,7 +367,7 @@ input("ルーム名（必須）","灯台の物語🌊",document.querySelector("#
 const editor = field("メッセージ入力",chat);
 editor.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
 input("メッセージ入力", "春の台詞🌸\\n<em>原文</em>",chat);
-if (!button("入力を確定",chat).disabled) throw new Error("IME composition did not inhibit confirmation");
+if (!button("送信",chat).disabled || !button("入力を確定",chat).disabled) throw new Error("IME composition did not inhibit confirmation");
 editor.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true}));
 editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));`);
       await until('return screen("chat").querySelector(".chat-save-state").textContent === "保存済み";', 'draft not persisted');
@@ -402,15 +417,31 @@ return modes;`);
 
     async function exerciseRoleplay() {
       enableGeneration = true;
+      const directory = process.env.TNV_CHAT_SCREENSHOTS;
+      const captureChat = async (name, width, height, theme) => {
+        await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+        await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
+        await evaluate('const chat = screen("chat"); group("チャットメニュー",chat).open=false; chat.querySelector(".chat-log").scrollTop=1e7;');
+        await delay(100);
+        assert.equal(await evaluate('return document.documentElement.scrollWidth <= innerWidth && screen("chat").querySelector(".chat-composer").getBoundingClientRect().bottom <= innerHeight+1;'), true);
+        if (!directory) return;
+        await mkdir(directory, { recursive: true });
+        const image = await call('Page.captureScreenshot', { format: 'png' });
+        await writeFile(join(directory, name + '.png'), Buffer.from(image.data, 'base64'));
+      };
+      acceptDialog = false;
       await evaluate('button("前回のルームから再開",screen("home")).click();');
       await until('return screen("chat").querySelector("h2")?.textContent === "灯台の物語🌊";', 'roleplay room failed to reopen');
       assert.equal(await evaluate('return button("ローカル生成を開始",screen("chat")).disabled;'), true);
       await evaluate(`const chat=screen("chat");
+const menu=group("チャットメニュー",chat); menu.open=true;
+const options=group("生成の詳細設定",chat); options.open=true;
 const settings=group("送信プレビュー",chat); settings.open=true;
+if (!settings.getBoundingClientRect().height) throw new Error("generation options unavailable");
 const consent=field("Layla本体でローカル推論を選択しました",chat); consent.checked=true;
 consent.dispatchEvent(new Event("change"));
 const length=field("Layla本体のコンテキスト長",chat); length.value="256"; length.dispatchEvent(new Event("change"));
-button("ローカル生成を開始",chat).click();`);
+button("ローカル生成を開始",chat).click(); menu.open=false;`);
       await until('return screen("chat").innerText.includes("文脈予算を超えて");', 'context overrun was not shown');
       assert.equal(generationRequests.length, 0);
       await evaluate(`const chat=screen("chat");
@@ -438,9 +469,52 @@ const start=button("ローカル生成を開始",chat); start.click(); start.cli
       await evaluate('button("候補の保存を再試行",screen("chat")).click();');
       await until('return screen("chat").querySelectorAll(".chat-message").length === 2;', 'adopted response not visible after retry');
       assert.match(await evaluate('return screen("chat").querySelector(".chat-message:last-child").textContent;'), /海風が吹いた/);
-      await evaluate('button("入力を確定",screen("chat")).click();');
+      await evaluate('const chat=screen("chat"); input("文字サイズ","17",chat); group("チャットメニュー",chat).open=false;');
+      const consentCount = dialogs.length;
+      await evaluate('button("送信",screen("chat")).click();');
       await until('return screen("chat").querySelectorAll(".chat-message").length === 3;', 'second input did not confirm');
-      await evaluate('button("ローカル生成を開始",screen("chat")).click();');
+      await until('return !!screen("chat").querySelector(".chat-live .chat-side-ai .chat-speaker");', 'stream did not identify AI');
+      assert.doesNotMatch(await evaluate('return screen("chat").querySelector(".chat-live").innerText;'), /[CATN]1?:/);
+      await until('return !!screen("chat").querySelector(".chat-generation .candidate-review");', 'manual review not visible');
+      assert.equal(dialogs.length, consentCount);
+      await captureChat('candidate',834,1194,'light');
+      assert.match(await evaluate('return screen("chat").querySelector(".candidate-review .chat-speaker").innerText;'), /冬/);
+      assert.equal(await evaluate('return !!screen("chat").querySelector(".candidate-review .chat-side-ai").style.getPropertyValue("--bubble");'), true);
+      assert.doesNotMatch(await evaluate('return screen("chat").querySelector(".candidate-review").innerText;'), /[CATN]1?:/);
+      await evaluate('button("候補を採用",screen("chat").querySelector(".chat-generation")).click();');
+      await until('return screen("chat").querySelectorAll(".chat-message").length === 4;', 'manual review not committed');
+      acceptDialog = true;
+      await evaluate(`const chat=screen("chat");
+const auto=field("警告のない候補を自動採用",chat); auto.click();
+choose("入力モード","自由入力",chat);
+choose("出力形式","人物名と日本語",chat);
+input("メッセージ入力","どこで休もうか。",chat);
+const send=button("送信",chat); send.click(); send.click();`);
+      await until('return !!screen("chat").querySelector(".chat-generation .review-notice");', 'bad output not held');
+      assert.equal(generationRequests.length,3);
+      await captureChat('warning',390,844,'light');
+      assert.equal(await evaluate('return screen("chat").querySelectorAll(".chat-message").length;'),5);
+      assert.equal(await evaluate('return button("候補を採用",screen("chat").querySelector(".chat-generation")).disabled;'),true);
+      assert.doesNotMatch(await evaluate('return screen("chat").innerText;'), /番号なし|C1:|A1:|T1:|N:/);
+      await evaluate('const chat=screen("chat"); group("詳細を確認",chat.querySelector(".chat-generation")).open=true;');
+      assert.match(await evaluate('return screen("chat").innerText;'), /3行目.*形式不正/);
+      await evaluate('button("候補を破棄",screen("chat").querySelector(".chat-generation")).click();');
+      await until('return !screen("chat").querySelector(".chat-generation .candidate-review");', 'discard failed');
+      failSave = true;
+      await evaluate('const chat=screen("chat"); input("メッセージ入力","どこかに座りたいな。",chat); button("送信",chat).click();');
+      await until('return screen("chat").querySelector(".chat-save-state").textContent.includes("保存失敗");', 'combined send did not preserve failed input');
+      assert.equal(generationRequests.length,3);
+      await evaluate('button("確定の保存を再試行",screen("chat")).click();');
+      await until('return screen("chat").querySelectorAll(".chat-message").length === 7;', 'auto acceptance after retry failed');
+      assert.equal(generationRequests.length,4);
+      assert.equal(await evaluate('return screen("chat").querySelector(".chat-message:last-child .chat-speaker").textContent;'), '冬🌙');
+      await captureChat('phone',390,844,'light');
+      await captureChat('split',620,820,'dark');
+      await captureChat('tablet',834,1194,'light');
+      await captureChat('landscape',1194,834,'dark');
+      assert.match(JSON.parse(generationRequests[3].data).messages.at(-1).content, /自由入力（人物2）/);
+      assert.equal(await evaluate('return Array.from(screen("chat").querySelectorAll(".chat-message")).filter(m=>m.textContent.includes("どこかに座りたいな。")).length;'),1);
+      await evaluate('const chat=screen("chat"); choose("出力形式","人物番号",chat); input("メッセージ入力","もう少しだけ歩こう。",chat); button("送信",chat).click();');
       await until('return screen("chat").querySelector(".chat-live").innerText.includes("途中");', 'second stream did not start');
       await evaluate('button("停止要求",screen("chat")).click();');
       await until('return screen("chat").innerText.includes("推論終了未確認");', 'native restart gate missing');
@@ -448,6 +522,7 @@ const start=button("ローカル生成を開始",chat); start.click(); start.cli
       const second = JSON.parse(generationRequests[1].data);
       assert.deepEqual(second.messages[0], first.messages[0], 'preset and new input changed the fixed part');
       assert.ok(second.messages.some(row => row.role === 'assistant' && row.content === 'N: 海風が吹いた。'));
+      assert.match(await evaluate('return document.getElementById("diagnostics").textContent;'), /番号.高速.*日本語.高速/);
       await evaluate('button("ホームへ戻る",screen("chat")).click();');
       await call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
       const nav = await call('Page.navigate', { url: loopbackOrigin + '/' });
@@ -459,8 +534,9 @@ const start=button("ローカル生成を開始",chat); start.click(); start.cli
       await until('return screen("chat")?.innerText.includes("推論終了未確認");', 'native restart gate lost on reload');
       await evaluate('const item=group("未採用候補 ／ 停止済み",screen("chat")); item.open=true;');
       assert.doesNotMatch(await evaluate('return screen("chat").innerText;'), /遅延の断片/);
-      assert.equal(await evaluate('return screen("chat").querySelectorAll(".chat-message").length;'), 3);
-      assert.equal(generationRequests.length, 2);
+      assert.equal(await evaluate('return screen("chat").querySelectorAll(".chat-message").length;'), 8);
+      assert.equal(generationRequests.length, 5);
+      assert.equal(await evaluate('return field("Layla本体でローカル推論を選択しました",screen("chat")).checked;'), false);
       console.log('Ordinary chat with simulated Layla: explicit consent, budget, streaming, reviewed adoption, retry, persistence and native-stop gate verified.');
     }
 

@@ -98,6 +98,8 @@ test('roleplay builds, streams and persists without dataset clones or chunk writ
   assert.ok(metric.parserMs >= 0);
   assert.ok(metric.requestBytes > 0);
   assert.equal(metric.renderUpdates, 0);
+  assert.equal(metric.variant, "number");
+  assert.equal(metric.clean, false);
   assert.doesNotMatch(log.export('txt'), /港の灯り|未送信🌱/);
 });
 

@@ -2,7 +2,11 @@ import type { LlmMessage } from '../core/domain/conversation.ts';
 
 export type SaveMetric = { kind: 'storage'; operation: 'load' | 'commit'; ms: number; success: boolean };
 export type Timing = { sentAt: number | null; firstEventAt: number | null; firstTextAt: number | null; endedAt: number };
-export type GenerationMetric = {
+export type Comparison = {
+  variant: 'number' | 'name' | 'baseline'; preset: 'fast' | 'standard' | 'quality' | 'custom';
+  identified: boolean | null; validFormat: boolean; violation: boolean; suspected: boolean; clean: boolean;
+};
+export type GenerationMetric = Partial<Comparison> & {
   kind: 'generation'; outcome: 'completed' | 'stopped' | 'timeout' | 'error';
   ttftMs: number | null; firstEventMs: number | null; totalMs: number | null;
   inputChars: number; outputChars: number; estimatedInputTokens: number; requestBytes: number;
@@ -74,6 +78,28 @@ export function generationMetric(input: Input): GenerationMetric {
     tokensPerSecond: decodeMs && exactOutputTokens !== null ? exactOutputTokens * 1000 / decodeMs : null,
     ...(input.prior ? prefix(input.prior, request) : { commonPrefixChars: null, commonWholeMessages: null }),
   };
+}
+
+export function compareRoleplay(rows: readonly Metric[]) {
+  const groups = new Map<string, GenerationMetric[]>();
+  for (const row of rows) {
+    if (row.kind !== 'generation' || row.outcome !== 'completed' || !row.variant || !row.preset) continue;
+    const key = row.variant + '/' + row.preset;
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  return Array.from(groups, ([condition, group]) => {
+    const count = group.length;
+    const speakers = group.filter(row => row.identified != null);
+    return { condition, count, medianTtftMs: median(group.map(row => row.ttftMs)),
+      medianTotalMs: median(group.map(row => row.totalMs)), medianChars: median(group.map(row => row.outputChars)),
+      speakerSamples: speakers.length,
+      speakerRate: speakers.length ? speakers.filter(row => row.identified).length / speakers.length : null,
+      formatRate: group.filter(row => row.validFormat).length / count,
+      violations: group.filter(row => row.violation).length, suspected: group.filter(row => row.suspected).length,
+      cleanRate: group.filter(row => row.clean).length / count };
+  });
 }
 
 function median(values: (number | null)[]): number | null {

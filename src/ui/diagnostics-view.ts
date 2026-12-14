@@ -27,7 +27,7 @@ export function renderDiagnostics(session: DiagnosticSession): HTMLElement {
   const clear = button('診断ログを消去');
   const metrics = document.createElement('dl');
   const note = document.createElement('p');
-  note.textContent = '合成入力で測定します。推定トークン数は本文のUTF-8バイト数を4で割った目安です。共通部分は送信テキストの比較です。';
+  note.textContent = '全体集計には診断生成も含みます。条件別は通常チャットの完了分です。推定トークン数は本文のUTF-8バイト数を4で割った目安です。共通部分は送信テキストの比較です。';
   const exportArea = document.createElement('textarea');
   exportArea.hidden = true;
   exportArea.readOnly = true;
@@ -38,7 +38,7 @@ export function renderDiagnostics(session: DiagnosticSession): HTMLElement {
   let generating = false;
 
   const refresh = () => {
-    const { connection, storage, blocked, rows, summary } = session.state();
+    const { connection, storage, blocked, rows, summary, comparisons } = session.state();
     const connected = connection === 'layla-bridge';
     const storageLabels = { unloaded: '未確認', saved: '読込済み', dirty: '未保存', saving: '保存中', failed: '保存失敗' };
     details.textContent = (connected ? 'Laylaブリッジ検出' : 'Layla未接続') + ' / SQLite ' + storageLabels[storage];
@@ -73,6 +73,16 @@ export function renderDiagnostics(session: DiagnosticSession): HTMLElement {
       ['生成速度', number(last.charsPerSecond, ' 文字/秒') + ' / ' + number(last.tokensPerSecond, ' トークン/秒')],
       ['直前と共通する文字数', number(last.commonPrefixChars)],
     );
+    const percent = (value: number | null) => value === null ? '対象なし' : number(value * 100, '%');
+    for (const group of comparisons) {
+      const condition = group.condition.replace('number', '番号').replace('name', '日本語').replace('baseline', '旧指示')
+        .replace('fast', '高速').replace('standard', '標準').replace('quality', '品質').replace('custom', 'カスタム');
+      pairs.push([condition + '（完了' + group.count + '件）',
+        '中央値 TTFT ' + number(group.medianTtftMs, ' ms') + ' ／ 総時間 ' + number(group.medianTotalMs, ' ms') +
+        ' ／ ' + number(group.medianChars, '字') + '　話者識別 ' + percent(group.speakerRate) +
+        ' ／ 形式遵守 ' + percent(group.formatRate) + ' ／ 操作権違反 ' + group.violations +
+        ' ／ 代筆疑い ' + group.suspected + ' ／ 警告なし ' + percent(group.cleanRate)]);
+    }
     metrics.replaceChildren(...pairs.flatMap(([name, value]) => {
       const dt = document.createElement('dt');
       const dd = document.createElement('dd');

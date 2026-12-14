@@ -84,3 +84,24 @@ test('storage observer measures success and errors without recording data or rep
     { kind: 'storage', operation: 'load', ms: 5, success: false },
   ]);
 });
+
+test('prompt comparisons isolate chat from probes, exclude narration-only attribution and never export prose', () => {
+  const log = new DiagnosticsLog();
+  const probe = generationMetric(input);
+  const chat = { ...probe, variant: 'name', preset: 'fast', validFormat: true, identified: true,
+    clean: true, violation: false, suspected: false };
+  log.record(probe);
+  log.record(chat);
+  log.record({ ...chat, identified: null, suspected: true, clean: false });
+  log.record({ ...chat, identified: false, clean: false, validFormat: false });
+  log.record({ ...chat, variant: 'number', violation: true, clean: false });
+  const report = JSON.parse(log.export('json'));
+  assert.equal(report.comparisons.length, 2);
+  assert.equal(report.comparisons[0].count, 3);
+  assert.equal(report.comparisons[0].speakerRate, 0.5);
+  assert.equal(report.comparisons[0].cleanRate, 1/3);
+  assert.equal(report.comparisons[0].formatRate, 2/3);
+  assert.equal(report.comparisons[1].violations, 1);
+  assert.match(log.export('txt'), /condition=name\/fast/);
+  assert.doesNotMatch(log.export('json'), /固定|雨🌧/);
+});

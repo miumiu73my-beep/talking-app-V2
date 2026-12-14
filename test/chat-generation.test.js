@@ -102,3 +102,28 @@ test('session confirmation is revocable and never persisted with room generation
   assert.equal(restored.quality(scope).preset, 'fast');
   assert.throws(() => restored.setContextLength(1));
 });
+
+test('shared engine rejects a diagnostic during an active chat and chat while diagnostic is running', async () => {
+  const { DiagnosticSession } = await import('../src/application/diagnostic-session.ts');
+  const { Chat } = await import('../src/application/chat.ts');
+  const { DiagnosticsLog } = await import('../src/diagnostics/log.ts');
+  const saves = new Saves(new MemoryStorage());
+  await saves.open();
+  saves.edit(data => Object.assign(data, story()));
+  const scope = { roomId: 'room', branchId: 'root' };
+  await new Chat(saves).confirm({ ...scope, id: 'turn', text: '一言だけ', mode: 'free', actorId: 'hero' });
+  let finish = Promise.withResolvers();
+  const engine = new Generate({ connection: () => 'layla-bridge', stream: () => finish.promise }, saves);
+  const diagnostics = new DiagnosticSession(saves, engine, new DiagnosticsLog());
+  const chat = new ChatGeneration(engine, saves);
+  const first = chat.run(scope, true, 'turn');
+  await assert.rejects(diagnostics.run('flower', true), /生成中/);
+  finish.resolve({ terminal: 'confirmed', content: 'N: 朝。' });
+  await first;
+  finish = Promise.withResolvers();
+  const second = diagnostics.run('rain', true);
+  await assert.rejects(chat.run(scope, true, 'turn'), /生成中/);
+  finish.resolve({ terminal: 'confirmed', content: '雨が降る。' });
+  await second;
+  assert.equal(saves.snapshot().generations.length, 2);
+});

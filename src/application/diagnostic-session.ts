@@ -24,6 +24,9 @@ export class DiagnosticSession {
   constructor(saves: Saves, generator: Generate, log: DiagnosticsLog, fileExporter?: TextExport) {
     this.saves = saves;
     this.generator = generator;
+    generator.subscribe(() => {
+      if (!generator.running) for (const refresh of this.refreshers) refresh();
+    });
     this.log = log;
     this.fileExporter = fileExporter;
   }

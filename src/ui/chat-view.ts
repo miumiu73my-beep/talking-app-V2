@@ -179,17 +179,27 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       }, settings));
       replace(first);
       menuContent.append(newest);
+      const jump = action('新着メッセージへ ↓', () => newest.click(), 'chat-jump');
+      jump.hidden = true;
+      newest.addEventListener('click', () => { jump.hidden = true; });
       const paging = element('div', undefined, 'chat-paging');
       paging.append(later);
       log.append(older, list, paging);
-      const historyChanged = () => {
+      const historyChanged = (ownInput = false) => {
         const last = boundary(list.lastElementChild);
         if (service.page(scope, last === null ? {} : { after: last, limit: 1 }).rows.length === 0) return;
-        const follow = after === null && nearBottom();
+        if (ownInput) jump.hidden = true;
+        if (ownInput && after !== null) {
+          replace(service.page(scope));
+          position = null;
+          log.scrollTop = log.scrollHeight;
+          return;
+        }
+        const follow = ownInput || (after === null && nearBottom());
         if ((after !== null || !follow) && last !== null) {
           after = last;
           controls();
-          newest.textContent = '新着メッセージへ';
+          jump.hidden = false;
           return;
         }
         if (last === null) replace(service.page(scope));
@@ -208,7 +218,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         current: () => ({ ...composer.read(), position }),
         changed(value) { drafts.update(scope, { ...value, position }); },
         confirmed() {
-          historyChanged();
+          historyChanged(true);
           generation.refresh();
           if (after !== null) {
             position = null;
@@ -268,7 +278,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         thumbs.reset();
       };
       const conversation = element('div', undefined, 'chat-conversation');
-      conversation.append(background, log);
+      conversation.append(background, log, jump);
       if (backgroundId && displayImages(prefs).background) thumbs.watch(background, backgroundId);
       panel.append(header, conversation, composer.node);
       const title = heading.querySelector('h2');

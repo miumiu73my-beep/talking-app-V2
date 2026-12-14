@@ -132,5 +132,12 @@ function validateCatalog(data: Dataset, check: Check): void {
     files.add(asset.fileName);
     check(asset.roomId === null || rooms.has(asset.roomId), 'Unknown asset room');
   }
+  for (const preference of data.preferences) {
+    const targets = new Set<string>();
+    for (const options of preference.generation?.rooms ?? []) {
+      check(rooms.has(options.roomId) && !targets.has(options.roomId), 'Invalid generation preference room');
+      targets.add(options.roomId);
+    }
+  }
   check(data.preferences.filter(record => record.deletedAt === null).length <= 1, 'Multiple active preferences');
 }

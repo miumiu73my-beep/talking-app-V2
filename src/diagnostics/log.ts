@@ -1,4 +1,4 @@
-import { summarize } from './metrics.ts';
+import { summarize, compareRoleplay } from './metrics.ts';
 import type { Metric } from './metrics.ts';
 
 const MAX_ROWS = 100;
@@ -26,7 +26,7 @@ export class DiagnosticsLog {
 
   snapshot() {
     const rows = this.entries.map(entry => ({ ...entry.row }));
-    return { rows, summary: summarize(rows) };
+    return { rows, comparisons: compareRoleplay(rows), summary: summarize(rows) };
   }
 
   export(format: 'txt' | 'json'): string {
@@ -39,6 +39,6 @@ export class DiagnosticsLog {
     if (format === 'json') return JSON.stringify(report);
     const line = (row: object) => Object.entries(row).map(([key, value]) => key + '=' + (value ?? '未取得')).join('  ');
     return ['Talking Novel V2 診断', '推定トークン数は本文UTF-8バイト数÷4の切り上げ。ロール書式の追加分は含まない。',
-      '共通部分は送信文字列の比較。KVキャッシュ命中率は未取得。', line(report.summary), ...report.rows.map(line)].join('\n');
+      '共通部分は送信文字列の比較。KVキャッシュ命中率は未取得。', line(report.summary), ...report.comparisons.map(line), ...report.rows.map(line)].join('\n');
   }
 }

@@ -49,7 +49,9 @@ export function renderSegments(row: HTMLElement, segments: readonly Display[], c
         group.style.setProperty('--bubble', color);
         group.style.setProperty('--bubble-ink', bubbleInk(color));
         group.append(avatar);
-        body.append(element('strong', speaker.profile.name, 'chat-speaker'));
+        const matches = [...cast.values()].filter(person => person.profile.name === speaker.profile.name);
+        const suffix = matches.length > 1 ? '（' + (matches.indexOf(speaker) + 1) + '）' : '';
+        body.append(element('strong', speaker.profile.name + suffix, 'chat-speaker'));
       } else if (view.side === 'unknown') body.append(element('strong', '話者未特定', 'chat-speaker'));
       group.append(body);
       row.append(group);

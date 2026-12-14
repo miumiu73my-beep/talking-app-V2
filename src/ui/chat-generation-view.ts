@@ -72,9 +72,14 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   const local = element('input');
   local.checked = service.authorized;
   const ready = () => {
+    if (service.state === 'failed' && !chat.pendingInput(scope)) {
+      warning.textContent = '先に保存を再試行してください。';
+      refresh();
+      return false;
+    }
     if (!limit.checkValidity() || limit.valueAsNumber !== service.contextLength) { warning.textContent = "コンテキスト長を確認してください。"; return false; }
-    if (service.blocked || service.running || !service.connected) {
-      warning.textContent = service.blocked ? 'Laylaの完全再起動を確認してください。' :
+    if (service.running || service.blocked || !service.connected) {
+      warning.textContent = !service.running && service.blocked ? 'Laylaの完全再起動を確認してください。' :
         !service.connected ? 'Layla未接続です。' : '生成または保存中です。';
       return false;
     }
@@ -93,7 +98,10 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     try {
       if (!service.authorized) throw new Error('ローカル推論の確認が必要です。入力は保存済みです。');
       const offer = service.offer(scope);
-      if (offer.count > 1 && !window.confirm('保存済み未送信入力 ' + offer.count + '件を古い順にまとめて送信しますか？')) return;
+      if (offer.count > 1 && !window.confirm('保存済み未送信入力 ' + offer.count + '件を古い順にまとめて送信しますか？')) {
+        warning.textContent = '入力を保存しました。未送信です。';
+        return;
+      }
       perform(() => service.run(scope, service.authorized, target ?? offer.targetId));
     } catch (error) { warning.textContent = error instanceof Error ? error.message : '送信できません。'; }
   };
@@ -162,12 +170,14 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     if (phase.textContent !== label) phase.textContent = label;
     phase.hidden = label === '待機中';
     local.checked = service.authorized;
+    local.disabled = service.running || service.blocked;
+    auto.disabled = service.running;
     stop.hidden = !current;
     stop.disabled = !current || current.phase === 'stopping' || current.phase === 'saving';
     start.disabled = pending || service.blocked || service.running;
     startLocal.disabled = !local.checked || pending || service.blocked || service.running;
     startLocal.title = local.checked ? '' : 'Layla本体のローカル推論を選択し、確認してください。';
-    retry.hidden = service.state !== 'failed';
+    retry.hidden = !!chat.pendingInput(scope) || service.state !== 'failed';
     stream.hidden = !current;
     const text = current?.raw ?? '';
     if (text !== previousText || streamId !== (current?.id ?? '')) {

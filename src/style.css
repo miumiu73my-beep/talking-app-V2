@@ -284,3 +284,10 @@ main.chat-active > :is(.app-header, .mock-notice) { display: none; }
 @media (max-width: 620px) {
   .chat-cast .chat-avatar:nth-child(n+3) { display: none; }
 }
+.room-heading h2[tabindex="-1"]:focus { outline: none; }
+.chat-composer textarea { resize: none; }
+.chat-jump { position: absolute; bottom: .75rem; right: 1rem; min-height: 44px; padding-inline: 1rem; background: var(--accent); border: none; color: var(--on-accent); border-radius: 24px; }
+.chat-candidate button:disabled { opacity: .5; }
+.chat-candidate summary { padding-block: .35rem; }
+.chat-candidate .review-details, .candidate-review > details { font-size: .92rem; }
+.chat-generation-status > button { min-height: 44px; border: 1px solid var(--stroke); border-radius: 12px; color: var(--accent); background: var(--panel); }

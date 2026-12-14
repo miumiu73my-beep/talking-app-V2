@@ -32,8 +32,11 @@ export function candidateReview(service: ChatGeneration, scope: ConversationScop
   verified.type = 'checkbox';
   const acceptance = action('候補を採用', () => run(() => service.accept(scope, id, editing.open ? editor.value : undefined, verified.checked)), 'accept-reply');
   const warning = label('警告箇所を確認しました', verified);
-  const discard = action('候補を破棄', () => run(() => service.discard(scope, id)));
+  const discard = action('候補を破棄', () => {
+    if (!editing.open || editor.value === raw || window.confirm('修正中の内容を破棄しますか？')) run(() => service.discard(scope, id));
+  });
   const retry = action('同じ入力で再試行', () => {
+    if (editing.open && editor.value !== raw && !window.confirm('修正中の内容を閉じて再試行しますか？')) return;
     if (!localConfirmed()) return;
     run(() => service.run(scope, service.authorized, service.offer(scope, id).targetId, id));
   });
@@ -45,7 +48,9 @@ export function candidateReview(service: ChatGeneration, scope: ConversationScop
       const assessment = editing.open ? service.review(scope, id, editor.value) : original;
       const prohibited = original.issues.some(issue => issue.kind === 'control');
       acceptance.disabled = assessment.blocked || prohibited || (assessment.warning && !verified.checked) || service.state !== 'saved';
-      warning.hidden = !assessment.warning;
+      warning.hidden = !assessment.warning || prohibited || assessment.blocked;
+      acceptance.hidden = prohibited || assessment.blocked;
+      editing.hidden = prohibited || original.issues.some(issue => issue.kind === 'incomplete');
       const summary = summaryFor(assessment, prohibited);
       bubbles.forget(result);
       result.replaceChildren();

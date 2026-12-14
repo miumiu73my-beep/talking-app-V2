@@ -1,3 +1,5 @@
+import type { Comparison } from '../diagnostics/metrics.ts';
+import { assessParsed } from '../llm/control-validation.ts';
 import { OutputParser } from '../llm/roleplay-output.ts';
 import type { LlmPort, StreamResult } from './ports/llm.ts';
 import type { Saves } from './saves.ts';
@@ -15,7 +17,7 @@ export class GenerationSaveError extends Error {
 
 type Outcome = 'completed' | 'stopped' | 'timeout' | 'error';
 export type GenerationReport = {
-  outcome: Outcome; generation: Generation;
+  outcome: Outcome; generation: Generation; comparison?: Comparison;
   timing: { sentAt: number | null; firstEventAt: number | null; firstTextAt: number | null; endedAt: number };
   prior: readonly Generation['request'][number][] | undefined;
   exactTokens: StreamResult['exactTokens'];
@@ -29,6 +31,7 @@ export type LiveGeneration = { id: string; roomId: string; branchId: string; raw
   structured?: number; phase: 'preparing' | 'waiting' | 'streaming' | 'stopping' | 'saving' };
 type Active = LiveGeneration & { parser: OutputParser | undefined; parserMs: number; renderUpdates: number; cancel: (reason: 'stopped' | 'timeout') => void; stopReason: 'stopped' | 'timeout' | null };
 type Start = { id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number;
+  comparison?: Pick<Comparison, 'variant' | 'preset'>;
   format?: RoleplayTurn['format']; links?: RoleplayTurn['inputs']; retryId?: string; promptBuildMs?: number };
 type Events = { clock?: () => number; date?: () => string; report?: (report: GenerationReport) => void };
 
@@ -233,7 +236,18 @@ export class Generate {
       generation.error = outcome === 'timeout' ? 'timeout' : outcome === 'error' ? stale ? 'context-changed' : 'generation-error' : null;
       generation.updatedAt = this.date();
       try {
-        this.report?.({ outcome, prior, generation: structuredClone(generation),
+        let comparison: Comparison | undefined;
+        if (input.comparison && snapshot && active.parser && outcome === 'completed') {
+          const { userText } = this.saves.roleplayCandidate(input, generation.id);
+          const result = assessParsed(snapshot, active.parser.finish(true), userText, input.format ?? 1);
+          const kinds = new Set(result.issues.map(issue => issue.kind));
+          const ambiguous = kinds.has('format') || kinds.has('speaker');
+          comparison = { ...input.comparison,
+            identified: ambiguous ? false : result.items.some(row => row.part.speakerId !== null) ? true : null,
+            validFormat: !ambiguous && !kinds.has('kind'), violation: kinds.has('control'),
+            suspected: kinds.has('suspect'), clean: !result.blocked && !result.warning };
+        }
+        this.report?.({ outcome, prior, ...(comparison ? { comparison } : {}), generation: structuredClone(generation),
           timing: { sentAt, firstEventAt, firstTextAt, endedAt }, exactTokens: result?.exactTokens,
           ...(input.promptBuildMs !== undefined ? { promptBuildMs: input.promptBuildMs } : {}),
           ...(active.parser ? { parserMs: active.parserMs, renderUpdates: active.renderUpdates } : {}) });
