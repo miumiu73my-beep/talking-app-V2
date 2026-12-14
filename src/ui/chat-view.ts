@@ -11,7 +11,7 @@ import type { Chat } from '../application/chat.ts';
 import type { CharacterImages } from '../application/character-images.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import type { Message } from '../core/domain/conversation.ts';
-import { renderMessage } from './chat-message.ts';
+import { renderMessage, renderSegments } from './chat-message.ts';
 import { action, element } from './character-dom.ts';
 import { monogram } from './character-card.ts';
 import { thumbnailView } from './character-thumbnails.ts';
@@ -58,13 +58,16 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         if (member.appearance.iconId) asset(avatar, member.appearance.iconId);
         cast.append(avatar);
       }
+      heading.className = 'room-heading';
       const menu = element('details', undefined, 'chat-menu');
 
       const backgroundId = snapshot.episode?.details.backgroundId ?? snapshot.scenario.display.backgroundId;
       const background = element('div', undefined, 'chat-background');
       background.setAttribute('aria-hidden', 'true');
       const menuContent = element('div', undefined, 'chat-menu-content');
-      menu.append(element('summary', 'チャットメニュー'), menuContent);
+      const menuToggle = element('summary', 'チャットメニュー');
+      menuToggle.setAttribute('aria-label', 'チャットメニュー');
+      menu.append(menuToggle, menuContent);
       menuContent.append(displayControls(prefs, value => {
         const previous = displayImages(prefs);
         prefs = value;
@@ -84,7 +87,10 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         }
       }));
       const routes = element('div', undefined, 'chat-routes');
-      routes.append(action('ルーム一覧へ戻る', back), action('ホームへ戻る', home));
+      const roomsButton = action('ルーム一覧へ戻る', back, 'chat-back');
+      roomsButton.setAttribute('aria-label', 'ルーム一覧へ戻る');
+      routes.append(roomsButton);
+      menuContent.append(action('ホームへ戻る', home));
       header.append(routes, heading, cast, menu);
       const log = element('div', undefined, 'chat-log');
       log.tabIndex = 0;
@@ -172,7 +178,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         if (target) { target.tabIndex = -1; target.focus({ preventScroll: true }); }
       }, settings));
       replace(first);
-      routes.append(newest);
+      menuContent.append(newest);
       const paging = element('div', undefined, 'chat-paging');
       paging.append(later);
       log.append(older, list, paging);
@@ -191,7 +197,8 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         position = null;
         log.scrollTop = log.scrollHeight;
       };
-      const generation = renderChatGeneration(service, generator, session, scope, () =>
+      const generation = renderChatGeneration(service, generator, session, scope,
+        { render: (row, segments) => renderSegments(row, segments, speakers, asset), forget }, () =>
         after === null && nearBottom() ? () => { log.scrollTop = log.scrollHeight; } : undefined, historyChanged);
       menuContent.prepend(generation.settings);
       log.append(generation.node);

@@ -1,4 +1,5 @@
 import { renderChatQuality } from './chat-quality.ts';
+import type { BubbleView } from './roleplay-candidate.ts';
 import { candidateReview } from './roleplay-candidate.ts';
 import type { Chat, ConversationScope } from '../application/chat.ts';
 import type { ChatGeneration } from '../application/chat-generation.ts';
@@ -14,22 +15,36 @@ export function generationLabels(phase: 'preparing' | 'waiting' | 'streaming' | 
   return blocked ? '推論終了未確認。Laylaの完全再起動を確認してください。' : '待機中';
 }
 
-export function renderChatGeneration(chat: Chat, service: ChatGeneration, session: DiagnosticSession, scope: ConversationScope, follow?: () => (() => void) | undefined,
+export function renderChatGeneration(chat: Chat, service: ChatGeneration, session: DiagnosticSession, scope: ConversationScope, bubbles: BubbleView, follow?: () => (() => void) | undefined,
   historyChanged?: () => void) {
   const node = element('div', undefined, 'chat-generation');
   const phase = element('p', undefined, 'character-muted');
   phase.setAttribute('role', 'status');
   const warning = element('p', undefined, 'character-status');
-  const liveText = element('p', undefined, 'chat-text');
+  const liveText = element('div');
   const parsedProgress = element('small', undefined, 'character-muted');
   const stream = element('div', undefined, 'chat-candidate chat-live');
-  stream.append(element('strong', '生成中の原文'), parsedProgress, liveText);
+  stream.append(element('strong', '生成中・未採用'), parsedProgress, liveText);
   const candidates = element('div');
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let candidateVersion = -1;
+  let displayed: ReturnType<Chat['candidates']> = [];
+  let storageFailed = false;
   let pending = false;
   let disposed = false;
   let previousText = '';
+  let streamId = '';
+  let completeCount = 0;
+  const complete = element('div');
+  const partial = element('div');
+  liveText.append(complete, partial);
+  const archive = element('details');
+  archive.append(element('summary', '過去の生成候補'));
+  archive.hidden = true;
+  const archived = element('div');
+  archive.append(archived);
+  const clear = (node: HTMLElement) => { bubbles.forget(node); node.replaceChildren(); };
+
 
   const start = action('Mockストリーミングを開始', () => {
     if (pending) return;
@@ -136,6 +151,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
       void session.exclusive(() => service.saveOptions(scope)).then(() => { saved.textContent = '保存済み'; },
         () => { saved.textContent = '設定の保存に失敗しました。再試行してください。'; });
     }), saved, element('p', '文脈長はアプリ共通、方式とプリセットはルーム別。Layla本体の設定は変わりません。', 'character-muted'));
+  settings.append(archive);
   node.append(phaseText, start, stream, warning, candidates);
 
   function refresh() {
@@ -154,24 +170,53 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     retry.hidden = service.state !== 'failed';
     stream.hidden = !current;
     const text = current?.raw ?? '';
-    if (text !== previousText) {
-      liveText.textContent = text;
+    if (text !== previousText || streamId !== (current?.id ?? '')) {
+      if (current?.id !== streamId || !text.startsWith(previousText)) {
+        clear(complete);
+        completeCount = 0;
+        streamId = current?.id ?? '';
+      }
       previousText = text;
+      clear(partial);
+      const preview = current?.preview;
+      if (preview) {
+        // Continuations can still extend the last item. Only repaint the open tail.
+        const stable = Math.max(0, preview.parts.length - 1);
+        if (stable < completeCount) { clear(complete); completeCount = 0; }
+        if (stable > completeCount) bubbles.render(complete, preview.parts.slice(completeCount, stable));
+        completeCount = stable;
+        bubbles.render(partial, preview.parts.slice(stable));
+        parsedProgress.textContent = preview.uncertain ? ' ／ 話者・形式を確認中' : preview.limited ? ' ／ 先頭100項目' : '';
+      } else if (service.mock) partial.textContent = text;
       if (current) service.noteRender(scope, current.id);
     }
-    const summary = current?.structured === undefined ? '' : '認識した項目 ' + current.structured + '件';
-    if (parsedProgress.textContent !== summary) parsedProgress.textContent = summary;
-    if (candidateVersion !== service.version) {
+    if (candidateVersion !== service.version || (current === null && candidates.dataset.active)) {
       candidateVersion = service.version;
-      candidates.replaceChildren(...chat.candidates(scope).map(item => {
+      candidates.dataset.active = current?.id ?? '';
+      const rows = chat.candidates(scope).filter(item => item.id !== current?.id);
+      // Draft saves also bump dataVersion. Keep open candidate edits intact.
+      const unchanged = rows.length === displayed.length && rows.every((item, index) => {
+        const prior = displayed[index];
+        return prior && item.id === prior.id && item.state === prior.state && item.raw === prior.raw &&
+          item.nativeEnd === prior.nativeEnd && item.turn?.resolution === prior.turn?.resolution;
+      });
+      if (unchanged && storageFailed === (service.state === 'failed')) { pin?.(); return; }
+      displayed = rows;
+      storageFailed = service.state === 'failed';
+      const latest = rows[0];
+      clear(candidates);
+      clear(archived);
+      for (const item of rows) {
         const card = element('details', undefined, 'chat-candidate');
         const state = item.error === 'timeout' ? 'タイムアウト' : item.state === 'failed' ? '生成エラー'
           : item.state === 'stopped' ? '停止済み' : item.state === 'completed' ? '生成完了' : item.state === 'pending' ? '送信準備済み' : '中断';
         const source = element('p', item.raw, 'chat-text');
         const resolution = item.turn?.resolution;
         const status = resolution === 'accepted' ? '採用済み' : resolution === 'discarded' ? '破棄済み' : '未採用候補';
-        card.append(element('summary', status + ' ／ ' + state + (service.state === 'failed' && resolution !== 'open' && item.turn ? '（保存待ち）' : '')), element('small',
-          item.nativeEnd === 'unknown' ? '話者未確定・推論終了未確認' : '話者未確定の原文'), source,
+        const visible = latest === item && (!resolution || resolution === 'open');
+        const details = element('details', undefined, 'review-details');
+        card.append(element('summary', status + ' ／ ' + state));
+        details.append(element('summary', '詳細を確認'), element('strong', '生成原文'), source,
           action('候補をコピー', () => {
             void (async () => {
               try { await navigator.clipboard.writeText(item.raw); }
@@ -185,26 +230,34 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
             })();
           }));
         if (item.turn && resolution === 'open' && item.state !== 'pending' && item.state !== 'streaming') {
-          card.ontoggle = () => {
+          const expand = () => {
             if (!card.open || card.querySelector('.candidate-review')) return;
-            card.append(candidateReview(service, scope, item.id, item.raw, ready, perform));
+            card.append(candidateReview(service, scope, item.id, item.raw, ready, perform, bubbles, details));
           };
+          card.ontoggle = expand;
+          card.open = visible;
+          expand();
         } else if (item.turn && resolution === 'discarded') {
+          card.append(details);
           card.append(action('同じ入力で再試行', () => perform(() => {
             const offer = service.offer(scope, item.id);
             if (!ready()) return Promise.resolve();
             return service.run(scope, service.authorized, offer.targetId, item.id);
           })));
-        } else if (!item.turn) {
-          for (const name of ['採用', '破棄', '再生成']) {
-            const button = action(name, () => {});
-            button.disabled = true;
-            button.title = '過去の未連携候補または開発用Mockです。';
-            card.append(button);
+        } else {
+          card.append(details);
+          if (!item.turn) {
+            for (const name of ['採用', '破棄', '再生成']) {
+              const button = action(name, () => {});
+              button.disabled = true;
+              button.title = '過去の未連携候補または開発用Mockです。';
+              card.append(button);
+            }
           }
         }
-        return card;
-      }));
+        (visible ? candidates : archived).append(card);
+      }
+      archive.hidden = !archived.children.length;
     }
     pin?.();
   }

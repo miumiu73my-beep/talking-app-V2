@@ -26,8 +26,14 @@ export function renderMessage(message: Message, cast: ReadonlyMap<string, Speake
   if (message.composition?.mode === 'direction' || (message.composition?.mode === 'free' && !message.composition.actorId)) {
     row.append(element('small', message.composition.mode === 'direction' ? '進行指示' : '自由入力', 'chat-provenance'));
   }
+  renderSegments(row, message.display, cast, image);
+  if (message.origin === 'legacy') row.append(element('small', '旧版の原文', 'chat-provenance'));
+  return row;
+}
+
+export function renderSegments(row: HTMLElement, segments: readonly Display[], cast: ReadonlyMap<string, Speaker>, image: Avatar) {
   let previous: { speakerId: string | null; side: string; group: HTMLElement; body: HTMLElement } | undefined;
-  for (const segment of message.display) {
+  for (const segment of segments) {
     const view = segmentPresentation(segment, cast);
     const id = view.speaker?.characterId ?? null;
     if (!previous || previous.speakerId !== id || previous.side !== view.side) {
@@ -54,6 +60,4 @@ export function renderMessage(message: Message, cast: ReadonlyMap<string, Speake
     text.append(element('p', segment.text, 'chat-text'));
     previous.body.append(text);
   }
-  if (message.origin === 'legacy') row.append(element('small', '旧版の原文', 'chat-provenance'));
-  return row;
 }

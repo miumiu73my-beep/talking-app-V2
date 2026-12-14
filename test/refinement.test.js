@@ -80,3 +80,27 @@ test('nested protected labels cannot be smuggled in narration or continuation li
     assert.equal(assessRoleplay(cafe(), raw, true).issues[0].kind, 'control');
   }
 });
+
+import { summaryFor } from '../src/ui/roleplay-candidate.ts';
+
+test('stream preview withholds code fragments and protected or unknown speakers without affecting final parsing', () => {
+  for (const [format, start, rest, bad] of [[1,'C','1: おはよう','A3: 手を振る'], [2,'楓｜','台詞：おはよう','葵｜行動：手を振る']]) {
+    const parser = new OutputParser(cafe(), format);
+    parser.append(start);
+    assert.equal(parser.preview().uncertain, true);
+    assert.deepEqual(parser.preview().parts, []);
+    parser.append(rest);
+    assert.equal(parser.preview().parts[0].text, 'おはよう');
+    parser.append('\n' + bad + '\nC99: 不明\n');
+    assert.equal(parser.preview().parts.length, 1);
+    assert.equal(parser.finish(true).items.length, 2);
+  }
+});
+
+test('compact notices retain all detailed reasons and no raw lines in the summary', () => {
+  const result = assessRoleplay(cafe(), 'A: 未確定の文\n'.repeat(120), true);
+  assert.equal(result.issues.length, 120);
+  assert.equal(result.blocked, true);
+  assert.doesNotMatch(summaryFor(result, false), /未確定の文/);
+  assert.equal(summaryFor(assessRoleplay(cafe(), 'C1: おはよう。', true), false), '');
+});

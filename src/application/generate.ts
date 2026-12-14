@@ -25,6 +25,7 @@ export type GenerationReport = {
 };
 
 export type LiveGeneration = { id: string; roomId: string; branchId: string; raw: string;
+  preview?: ReturnType<OutputParser['preview']>;
   structured?: number; phase: 'preparing' | 'waiting' | 'streaming' | 'stopping' | 'saving' };
 type Active = LiveGeneration & { parser: OutputParser | undefined; parserMs: number; renderUpdates: number; cancel: (reason: 'stopped' | 'timeout') => void; stopReason: 'stopped' | 'timeout' | null };
 type Start = { id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number;
@@ -62,7 +63,7 @@ export class Generate {
     const active = this.active;
     if (!active || active.roomId !== roomId || active.branchId !== branchId) return null;
     const { id, raw, phase } = active;
-    return { id, roomId, branchId, raw, phase, ...(active.parser ? { structured: active.parser.view().segments } : {}) };
+    return { id, roomId, branchId, raw, phase, ...(active.parser ? { structured: active.parser.view().segments, preview: active.parser.preview() } : {}) };
   }
 
   noteRender(roomId: string, branchId: string, id: string): void {
