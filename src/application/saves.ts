@@ -164,12 +164,12 @@ export class Saves {
         throw new Error('会話の内容または末尾が変更されたか、候補を採用できない状態です。');
       }
       const room = this.requireChatTarget(scope);
-      const original = assessRoleplay(room.snapshot, item.raw, true, userText);
+      const original = assessRoleplay(room.snapshot, item.raw, true, userText, turn.format);
       if (original.issues.some(issue => issue.kind === 'control')) {
         throw new Error('明確な操作権違反がある候補は採用できません。再試行または破棄してください。');
       }
       const content = reply.revised ?? item.raw;
-      const assessment = reply.revised === undefined ? original : assessRoleplay(room.snapshot, content, true, userText);
+      const assessment = reply.revised === undefined ? original : assessRoleplay(room.snapshot, content, true, userText, turn.format);
       if (assessment.blocked || (assessment.warning && !reply.confirmedWarning)) {
         throw new Error('出力形式、操作権、警告の有無を確認してください。');
       }

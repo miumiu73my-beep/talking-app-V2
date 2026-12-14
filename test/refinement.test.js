@@ -34,3 +34,32 @@ test('reproduce semantic gaps in otherwise well-formed cafe output', () => {
     assert.deepEqual(assessRoleplay(cafe(), raw, true).issues, []);
   }
 });
+
+import { fixedRoleplay } from '../src/llm/roleplay-prompt.ts';
+import { OutputParser } from '../src/llm/roleplay-output.ts';
+
+test('examples follow non-contiguous AI codes, avoid protected names and retain the baseline', () => {
+  const scene = cafe();
+  scene.cast.reverse();
+  const rules = fixedRoleplay(scene).rules;
+  assert.match(rules, /C3: .*\nA3: .*\nC4:/);
+  assert.doesNotMatch(rules, /[CAT][12]:/);
+  assert.match(rules, /人物2 "葵" ユーザー専用/);
+  assert.equal(rules, fixedRoleplay(scene).rules);
+  assert.doesNotMatch(fixedRoleplay(scene, 'headings', 'baseline').rules, /書式例/);
+  assert.match(fixedRoleplay(scene, 'headings', 'name').rules, /晴｜台詞：.*\n晴｜行動：.*\n楓｜台詞：/);
+});
+
+test('format 2 handles chunk splits and rejects ambiguous names and aliases', () => {
+  const scene = cafe();
+  const parser = new OutputParser(scene, 2);
+  parser.append('楓｜台');
+  parser.append('詞：どうぞ。\n晴｜心理：いい香り。\n地の文：朝。');
+  assert.deepEqual(parser.finish(true).items.map(i => i.part.speakerId), ['person-0','person-1',null]);
+  scene.cast[2].profile.aliases = '晴';
+  scene.cast[3].profile.name = '楓';
+  const result = assessRoleplay(scene, '晴｜台詞：a\n楓｜行動：b\n人物1｜台詞：c\n葵｜心理：d', true, [], 2);
+  assert.deepEqual(result.issues.map(x => x.kind), ['speaker','speaker','control']);
+  assert.equal(result.items[0].part.speakerId, 'person-0');
+  assert.equal(assessRoleplay(scene, '晴｜台詞：a', true).blocked, true);
+});

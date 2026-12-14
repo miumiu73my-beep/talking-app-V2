@@ -34,14 +34,17 @@ const generationFields = {
   raw: string, error: nullable(text), request: array(llmMessage),
 };
 export const generationV4 = object(generationFields);
-const turn = object({
+const turnFields = {
   inputs: array(object({ messageId: id, requestIndex: integer })),
   basis: array(id),
   dispatch: oneOf('prepared', 'attempted', 'responded'),
   resolution: oneOf('open', 'accepted', 'discarded'),
   acceptedId: nullable(id),
-  format: oneOf(1),
-});
+};
+const turn = object({ ...turnFields, format: oneOf(1, 2) });
+const oldTurn = object({ ...generationFields, turn: object({ ...turnFields, format: oneOf(1) }) });
+export const generationV5: Rule<Shape<typeof oldTurn> | Shape<typeof generationV4>> =
+  (value): value is Shape<typeof generationV5> => generationV4(value) || oldTurn(value);
 const roleplayGeneration = object({ ...generationFields, turn });
 export type RoleplayTurn = Shape<typeof turn>;
 export const generation: Rule<Shape<typeof roleplayGeneration> | (Shape<typeof generationV4> & { turn?: never })> =

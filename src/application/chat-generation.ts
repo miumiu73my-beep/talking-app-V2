@@ -5,6 +5,7 @@ import { assessRoleplay } from '../llm/control-validation.ts';
 import { budgetMessage, contextBudget, contextSize, defaultContext } from '../llm/context-budget.ts';
 import { prefix } from '../diagnostics/metrics.ts';
 import { planTurn } from '../chat/turns.ts';
+import type { PromptMode } from '../llm/roleplay-prompt.ts';
 import { buildRoleplay, fixedRoleplay } from '../llm/roleplay-prompt.ts';
 import { assembleRequest } from '../llm/request.ts';
 import type { ConversationScope } from './chat.ts';
@@ -12,6 +13,13 @@ import type { Generate } from './generate.ts';
 import type { Saves } from './saves.ts';
 
 export class ChatGeneration {
+  private readonly modes = new Map<string, PromptMode>();
+  mode(scope: ConversationScope): PromptMode { this.syncEpoch(); return this.modes.get(scope.roomId) ?? 'number'; }
+  setMode(scope: ConversationScope, mode: PromptMode) {
+    this.syncEpoch();
+    this.modes.set(scope.roomId, mode);
+    this.fixed.delete(scope.roomId);
+  }
   private readonly qualities = new Map<string, QualitySettings>();
   private readonly auto = new Set<string>();
   private limit = defaultContext;
@@ -50,7 +58,7 @@ export class ChatGeneration {
     this.syncEpoch();
     let fixed = this.fixed.get(scope.roomId);
     if (!fixed) {
-      fixed = fixedRoleplay(room.snapshot);
+      fixed = fixedRoleplay(room.snapshot, 'headings', this.mode(scope));
       if (this.fixed.size >= 8) {
         const oldest = this.fixed.keys().next().value;
         if (oldest !== undefined) this.fixed.delete(oldest);
@@ -66,6 +74,7 @@ export class ChatGeneration {
     if (this.epoch !== this.saves.restoreVersion) {
       this.epoch = this.saves.restoreVersion;
       this.fixed.clear();
+      this.modes.clear();
       this.auto.clear();
       this.qualities.clear();
     }
@@ -104,7 +113,7 @@ export class ChatGeneration {
     if (plan.budget.reason) throw new Error(budgetMessage(plan.budget.reason));
     const automatic = this.auto.has(scope.roomId);
     const candidate = await this.engine.start({ ...scope, id: crypto.randomUUID(), timeoutMs: timeout, localConfirmed,
-      links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
+      format: this.mode(scope) === 'name' ? 2 : 1, links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
     if (automatic && candidate.state === 'completed') {
       const assessment = this.review(scope, candidate.id);
       if (!assessment.blocked && !assessment.warning) await this.accept(scope, candidate.id);
@@ -122,9 +131,9 @@ export class ChatGeneration {
   review(scope: ConversationScope, id: string, revised?: string) {
     const { item, userText } = this.saves.roleplayCandidate(scope, id);
     const room = this.saves.roomRecord(scope.roomId);
-    if (!room || item.turn?.format !== 1) throw new Error('この候補の解析形式には対応していません。');
+    if (!room || !item.turn) throw new Error('この候補の解析形式には対応していません。');
     const complete = item.state === 'completed' && item.nativeEnd === 'confirmed';
-    return assessRoleplay(room.snapshot, revised ?? item.raw, complete, userText);
+    return assessRoleplay(room.snapshot, revised ?? item.raw, complete, userText, item.turn.format);
   }
 
   async accept(scope: ConversationScope, id: string, revised?: string, confirmedWarning = false) {

@@ -39,7 +39,7 @@ export class JournalReplay {
 
   apply(batch: unknown): void {
     const version = Array.isArray(batch) ? 1 : isRecord(batch) ? batch.schemaVersion : undefined;
-    const changes = version === 1 ? batch : isRecord(batch) && (version === 2 || version === 3 || version === 4 || version === SCHEMA_VERSION) ? batch.changes : undefined;
+    const changes = version === 1 ? batch : isRecord(batch) && (version === 2 || version === 3 || version === 4 || version === 5 || version === SCHEMA_VERSION) ? batch.changes : undefined;
     if (!Array.isArray(changes)) throw new Error('Malformed or unsupported storage batch');
     const seen = new Set<string>();
     for (const change of changes as unknown[]) {
@@ -55,7 +55,7 @@ export class JournalReplay {
       } else {
         if (!isRecord(change.record) || change.record.id !== change.id) throw new Error('Storage record ID mismatch');
         const collection = change.collection as Collection;
-        const record = version === 1 || version === 2 || version === 3 || version === 4 ? upgradeRecord(version, collection, change.record) : change.record;
+        const record = version === 1 || version === 2 || version === 3 || version === 4 || version === 5 ? upgradeRecord(version, collection, change.record) : change.record;
         if (!collections[collection]([record])) throw new Error('Malformed storage record');
         table.set(change.id, record);
       }

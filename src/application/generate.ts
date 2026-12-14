@@ -28,7 +28,7 @@ export type LiveGeneration = { id: string; roomId: string; branchId: string; raw
   structured?: number; phase: 'preparing' | 'waiting' | 'streaming' | 'stopping' | 'saving' };
 type Active = LiveGeneration & { parser: OutputParser | undefined; parserMs: number; renderUpdates: number; cancel: (reason: 'stopped' | 'timeout') => void; stopReason: 'stopped' | 'timeout' | null };
 type Start = { id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number;
-  links?: RoleplayTurn['inputs']; retryId?: string; promptBuildMs?: number };
+  format?: RoleplayTurn['format']; links?: RoleplayTurn['inputs']; retryId?: string; promptBuildMs?: number };
 type Events = { clock?: () => number; date?: () => string; report?: (report: GenerationReport) => void };
 
 export class Generate {
@@ -124,7 +124,7 @@ export class Generate {
       nativeEnd: 'unknown', raw: '', error: null, request,
       ...(input.links ? { state: 'pending' as const, nativeEnd: 'not-started' as const,
         turn: { inputs: structuredClone(input.links), basis, dispatch: 'prepared' as const, resolution: 'open' as const,
-          acceptedId: null, format: 1 as const } } : {}),
+          acceptedId: null, format: input.format ?? 1 } } : {}),
     };
     const snapshot = input.links ? this.saves.roomRecord(input.roomId)?.snapshot : undefined;
     const controller = new AbortController();
@@ -132,7 +132,7 @@ export class Generate {
     const stopped = new Promise<'stopped' | 'timeout'>(resolve => { notifyStop = resolve; });
     const active: Active = {
       id: input.id, roomId: input.roomId, branchId: input.branchId, phase: 'preparing', raw: '', stopReason: null,
-      parser: snapshot ? new OutputParser(snapshot) : undefined, parserMs: 0, renderUpdates: 0,
+      parser: snapshot ? new OutputParser(snapshot, input.format) : undefined, parserMs: 0, renderUpdates: 0,
       cancel: reason => {
         if (active.stopReason !== null) return;
         active.stopReason = reason;
@@ -203,7 +203,7 @@ export class Generate {
             if (response.content && firstTextAt === null) firstTextAt = this.clock();
             if (active.parser && snapshot && active.raw !== response.content) {
               const now = performance.now();
-              active.parser = new OutputParser(snapshot);
+              active.parser = new OutputParser(snapshot, input.format);
               active.parser.append(response.content);
               active.parserMs += performance.now() - now;
             }

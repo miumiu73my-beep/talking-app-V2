@@ -1,12 +1,14 @@
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
 import type { Message } from '../core/domain/conversation.ts';
-import { castCodes } from '../core/domain/speaker-codes.ts';
+import { normalizeLabel, speakerTable } from '../core/domain/speaker-codes.ts';
 
+export type OutputFormat = 1 | 2;
 export type Segment = Message['display'][number];
 export type OutputIssue = { kind: 'format' | 'speaker' | 'incomplete' | 'control' | 'suspect'; line: number; text: string };
 export type ParsedOutput = { items: { line: number; part: Segment }[]; issues: OutputIssue[] };
 
 const code = /^[ \t]*([CATNＣＡＴＮ])([0-9０-９]*)[ \t]*[:：][ \t]?(.*)$/u;
+const japanese = /^(?:([^|｜]+)[|｜](台詞|行動|心理)|地の文)[:：][ \t]?(.*)$/u;
 const continuation = /^[ \t]*[|｜][ \t]?(.*)$/u;
 
 export class OutputParser {
@@ -17,8 +19,10 @@ export class OutputParser {
   private previous: Segment | undefined;
   private ended = false;
 
-  constructor(snapshot: RoomSnapshot) {
-    this.speakers = new Map(castCodes(snapshot).map(({ code, member }) => [code, member.characterId]));
+  private readonly format: OutputFormat;
+  constructor(snapshot: RoomSnapshot, format: OutputFormat = 1) {
+    this.format = format;
+    this.speakers = new Map(speakerTable(snapshot).map(({ code, label, member }) => [format === 1 ? code : normalizeLabel(label), member.characterId]));
   }
 
   append(delta: string): void {
@@ -58,6 +62,17 @@ export class OutputParser {
     const more = continuation.exec(text);
     if (more && this.previous) { this.previous.text += '\n' + (more[1] ?? ''); return; }
     this.previous = undefined;
+    if (this.format === 2) {
+      const match = japanese.exec(text.trimStart());
+      const content = match?.[3];
+      if (!match || !content?.trim()) { this.issue('format', text); return; }
+      const speaker = match[1] ? this.speakers.get(normalizeLabel(match[1])) : null;
+      if (speaker === undefined) { this.issue('speaker', text); return; }
+      const kind = match[2] === '台詞' ? 'dialogue' : match[2] === '行動' ? 'action' : match[2] === '心理' ? 'thought' : 'narration';
+      this.previous = { kind, speakerId: speaker, text: content };
+      this.parsed.items.push({ line: this.line, part: this.previous });
+      return;
+    }
     const match = code.exec(text);
     const label = match?.[1]?.normalize('NFKC');
     const number = match?.[2]?.normalize('NFKC');
@@ -73,8 +88,8 @@ export class OutputParser {
   }
 }
 
-export function parseRoleplay(snapshot: RoomSnapshot, raw: string, complete: boolean) {
-  const parser = new OutputParser(snapshot);
+export function parseRoleplay(snapshot: RoomSnapshot, raw: string, complete: boolean, format: OutputFormat = 1) {
+  const parser = new OutputParser(snapshot, format);
   parser.append(raw);
   return parser.finish(complete);
 }

@@ -7,6 +7,12 @@ const presets = { fast: '高速', standard: '標準', quality: '品質重視', c
 export function renderChatQuality(service: ChatGeneration, scope: ConversationScope) {
   const values = service.quality(scope);
   const group = element('fieldset');
+  const format = element('select');
+  format.add(new Option('人物番号（改善版）', 'number'));
+  format.add(new Option('人物名と日本語ラベル', 'name'));
+  format.add(new Option('旧固定指示（比較用）', 'baseline'));
+  format.value = service.mode(scope);
+  format.onchange = () => service.setMode(scope, format.value === 'name' ? 'name' : format.value === 'baseline' ? 'baseline' : 'number');
   const mode = element('select');
   for (const [key, title] of Object.entries(presets)) mode.add(new Option(title, key));
   mode.value = values.preset;
@@ -26,7 +32,7 @@ export function renderChatQuality(service: ChatGeneration, scope: ConversationSc
     if (choice) { values.preset = choice; update(); }
   };
   form.hidden = values.preset !== 'custom';
-  group.append(element('legend', 'ロールプレイ設定'), label('生成プリセット', mode),
+  group.append(element('legend', 'ロールプレイ設定'), label('出力形式', format), label('生成プリセット', mode),
     element('small', '返信量は目安です。Layla本体の推論パラメーターはそのまま使用します。'), form);
   return group;
 }

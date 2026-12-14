@@ -41,7 +41,7 @@ test('STEP 2 text backup and room snapshot upgrade without touching original tex
   const old = v1();
   const json = await backupV1(old);
   const result = await decodeBackup(json);
-  assert.equal(result.dataset.schemaVersion, 5);
+  assert.equal(result.dataset.schemaVersion, 6);
   assert.equal(result.dataset.characters[0].profile.description, '共通');
   assert.equal(result.dataset.characters[0].profile.voice, '穏やか');
   assert.equal(result.dataset.characters[0].profile.age, '');
@@ -70,6 +70,8 @@ test('mixed SQLite journal upgrades historical revisions and rolls back safely',
     composition: { mode: 'dialogue', actorId: 'hero' } };
   const v4 = JSON.stringify({ schemaVersion: 4, changes: [{ collection: 'messages', id: composed.id, record: composed }] });
   db.prepare('INSERT INTO tnv2_journal VALUES (4, ?, ?)').run('step-5', v4);
+  const v5 = JSON.stringify({ schemaVersion: 5, changes: [{ collection: 'messages', id: composed.id, record: composed }] });
+  db.prepare('INSERT INTO tnv2_journal VALUES (5, ?, ?)').run('step-6', v5);
   const port = new SQLiteStorage(async (query, params = []) => {
     const statement = db.prepare(query);
     if (/^SELECT|^PRAGMA user_version$/.test(query)) return statement.all(...params);
@@ -80,9 +82,12 @@ test('mixed SQLite journal upgrades historical revisions and rolls back safely',
   await saves.open();
   assert.equal(saves.snapshot().messages[0].sent.content, '送信履歴は維持');
   const backup3 = await decodeBackup(await backupV1({ ...story(), schemaVersion: 3 }));
-  assert.equal(backup3.dataset.schemaVersion, 5);
+  assert.equal(backup3.dataset.schemaVersion, 6);
   const backup4 = await decodeBackup(await backupV1({ ...story(), schemaVersion: 4 }));
-  assert.equal(backup4.dataset.schemaVersion, 5);
+  assert.equal(backup4.dataset.schemaVersion, 6);
+  const backup5 = await decodeBackup(await backupV1({ ...story(), schemaVersion: 5 }));
+  assert.equal(backup5.dataset.schemaVersion, 6);
+  assert.deepEqual((await port.load(5)).data.messages[1], composed);
   assert.deepEqual((await port.load(4)).data.messages[1], composed);
   assert.equal(saves.snapshot().worlds[0].description, '更新した現在の世界');
   assert.equal(saves.snapshot().rooms[0].snapshot.world.description, '日本語');
@@ -96,7 +101,7 @@ test('mixed SQLite journal upgrades historical revisions and rolls back safely',
   await recovery.restoreRevision(1, preview.expectedRevision, 'before-restore', now);
   assert.equal((await port.load()).data.characters[0].profile.age, '');
   assert.equal(db.prepare('SELECT payload FROM tnv2_journal WHERE revision=1').get().payload, raw);
-  db.prepare('INSERT INTO tnv2_journal VALUES (8, ?, ?)').run('bad', '{"schemaVersion":77,"changes":[]}');
+  db.prepare('INSERT INTO tnv2_journal VALUES (9, ?, ?)').run('bad', '{"schemaVersion":77,"changes":[]}');
   assert.equal(db.prepare('SELECT payload FROM tnv2_journal WHERE revision=2').get().payload, rawV2);
   await assert.rejects(port.load(), /unsupported/);
   assert.equal((await port.load(1)).data.characters[0].profile.name, '花');
