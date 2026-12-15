@@ -12,9 +12,9 @@ type Custom = Record<keyof typeof customFields, string>;
 export type QualitySettings = { preset: Preset; custom: Custom };
 
 export const presetDefaults = {
-  fast: { length: '100〜250字程度', direction: '短い台詞1〜2個と必要な行動だけで返答を待つ。', reserve: 512 },
-  standard: { length: '250〜500字程度', direction: '台詞と短い描写で、展開を急がず選択を待つ。', reserve: 768 },
-  quality: { length: '500〜1,000字程度', direction: '必要に応じて情景やAI担当者の心理を描き、ユーザーの決断は本人に委ねる。', reserve: 1536 },
+  fast: { length: '100〜250字程度', direction: '短い台詞1〜2個と最小限の行動。心理は必要時のみ。返答を待つ。', reserve: 512 },
+  standard: { length: '250〜500字程度', direction: '今回の入力に台詞と短い描写で一度だけ反応し、選択を待つ。', reserve: 768 },
+  quality: { length: '500〜1,000字程度', direction: '必要に応じて情景やAI担当者の心理を描き、ユーザーの決断は本人に委ねて返答を待つ。', reserve: 1536 },
   custom: { length: '', direction: '', reserve: 1024 },
 } as const;
 

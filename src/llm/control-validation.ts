@@ -60,15 +60,23 @@ export function assessParsed(snapshot: RoomSnapshot, parsed: ReturnType<typeof p
     }
   }
   const seen = new Map<string, number>();
+  let repliesAfterQuestion = -1;
   for (const { line, part } of parsed.items) {
     if (part.speakerId !== null && !aiCanControl(roles.get(part.speakerId))) {
       issues.push({ kind: 'control', line, text: part.text });
       continue;
     }
     const content = normalize(part.text);
-    const times = (seen.get(content) ?? 0) + 1;
-    seen.set(content, times);
-    if (times === 3 || (parsed.items.length > 16 && line === parsed.items[16]?.line)) {
+    let end = content.length;
+    while (end && /[。、.!?・\s]/u.test(content.charAt(end - 1))) end--;
+    const key = content.slice(0, end) || content;
+    const times = (seen.get(key) ?? 0) + 1;
+    seen.set(key, times);
+    // A question can be rhetorical or addressed to another actor. Only flag extended dialogue.
+    const dialogue = part.kind === 'dialogue';
+    if (dialogue && repliesAfterQuestion >= 0) repliesAfterQuestion++;
+    if (dialogue && repliesAfterQuestion < 0 && /\?[」』"]?$/u.test(content)) repliesAfterQuestion = 0;
+    if ((dialogue && repliesAfterQuestion === 2) || times === 3 || (parsed.items.length > 16 && line === parsed.items[16]?.line)) {
       issues.push({ kind: 'pace', line, text: part.text });
     }
     if ((part.kind === 'thought' || part.kind === 'action') && (voiced.test(content) || greeting.test(content))) {

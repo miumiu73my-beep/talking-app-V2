@@ -122,3 +122,44 @@ test('schema 5 request records survive migration unchanged but reject later form
   v5.generations[0].turn.format = 2;
   assert.throws(() => decodeDataset(upgradeDataset(v5)));
 });
+
+test('3436 characters survive a simulated deadline, late events and restart before explicit retry', async () => {
+  const { saves, disk } = await setup('');
+  const partial = 'N: ' + '波'.repeat(3433);
+  let calls = 0;
+  let late;
+  const port = { connection: () => 'layla-bridge', stream: async (_, emit, signal) => {
+    if (++calls > 1) return { terminal: 'confirmed', content: 'N: 静かな港。' };
+    emit({type:'content', delta:partial.slice(0,1000)});
+    emit({type:'content', delta:partial.slice(1000)});
+    late = () => emit({type:'content',delta:'遅延'});
+    return new Promise(resolve => signal.addEventListener('abort', () => resolve({ terminal:'confirmed',content:'' })));
+  } };
+  const reports = [];
+  const gen = new ChatGeneration(new Generate(port, saves, {report:r => reports.push(r)}), saves);
+  gen.setAutoAccept(scope,true);
+  const id = gen.offer(scope).targetId;
+  const timeout = await gen.run(scope,true,id,undefined,10);
+  late();
+  assert.equal(timeout.error,'timeout');
+  assert.equal(reports[0].outcome,'timeout');
+  assert.equal(timeout.nativeEnd,'unknown');
+  assert.equal(timeout.turn.resolution,'open');
+  assert.equal(calls,1);
+  const reopened = new Saves(disk);
+  await reopened.open();
+  const engine = new Generate(port,reopened);
+  const app = new ChatGeneration(engine,reopened);
+  assert.equal(app.blocked,true);
+  await assert.rejects(app.accept(scope,timeout.id,undefined,true));
+  await assert.rejects(app.run(scope,true,id,timeout.id),/未確認/);
+  await engine.hostRestarted();
+  const retry = await app.run(scope,true,id,timeout.id);
+  assert.equal(calls,2);
+  assert.equal(retry.state,'completed');
+  assert.deepEqual(timeout.turn.inputs,retry.turn.inputs);
+  assert.deepEqual(timeout.request,retry.request);
+  const { data } = await disk.load();
+  assert.equal(data.generations[0].raw,partial);
+  assert.equal(data.messages.filter(m => m.id === id).length,1);
+});

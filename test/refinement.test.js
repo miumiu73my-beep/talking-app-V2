@@ -110,3 +110,19 @@ test('unquoted greetings in thoughts, implied quoted replies and a conflicting p
   assert.equal(assessRoleplay(cafe(), 'N: 「はい」と返事をした。', true).warning, true);
   assert.equal(assessRoleplay(cafe(), 'C1: 葵「はい」', true).issues[0].kind, 'control');
 });
+
+test('examples end at the question, extended question exchanges and repeated lines require review', () => {
+  for (const mode of ['number', 'name']) {
+    const rules = fixedRoleplay(cafe(), 'headings', mode).rules;
+    assert.match(rules, /今日はどうする？\nユーザー専用/);
+    assert.match(rules, /全員や全種類/);
+  }
+  const query = 'C1: 葵さん、どうする？';
+  assert.equal(assessRoleplay(cafe(), query, true).warning, false);
+  for (const raw of [query + '\nC2: では出よう。\nC1: そうしよう。', 'C1: どうぞ。\nC1: どうぞ！\nC1: どうぞ…']) {
+    const result = assessRoleplay(cafe(), raw, true);
+    assert.equal(result.blocked, false);
+    assert.equal(result.issues[0].kind, 'pace');
+    assert.equal(result.issues[0].line, 3);
+  }
+});

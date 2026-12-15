@@ -33,10 +33,10 @@ function example(snapshot: RoomSnapshot, mode: PromptMode) {
       '台詞はC、行動はA、心理はTの直後に必ず人物番号を付け、半角コロンで区切る。地の文だけは番号なしのN。各行にコードを付ける。',
     '心理には声に出さない思いだけを書く。本文に話者ラベルを重ねない。Markdownは使わない。',
     '書式例（状況や台詞は流用しない）',
+    (names ? '地の文：' : 'N: ') + '朝の光が差し込む。',
     first && say(first) + 'おはよう。',
     first && (names ? first.label + '｜行動：' : 'A' + first.code + ': ') + '手を振る。',
     second && say(second) + '今日はどうする？',
-    (names ? '地の文：' : 'N: ') + '朝の光が差し込む。',
   ].filter(Boolean).join('\n');
 }
 
@@ -59,7 +59,7 @@ export function fixedRoleplay(snapshot: RoomSnapshot, style: PromptStyle = 'head
       ] : [
         example(snapshot, mode),
         'ユーザー専用・操作禁止の台詞、行動、心理、感情、反応、同意・拒否や意思決定を地の文でも補わない。未入力の返事を作らない。',
-        '一回の応答だけを書き、反復や先の展開を避け、ユーザーの返答を待つ位置で終える。標準は台詞と短い描写で250〜500字程度。今回の文体・返信量指定があれば固定制約の範囲で優先。',
+        '今回の入力に一度だけ反応する。必要な人物と描写だけを選び、全員や全種類を毎回出さない。ユーザーへの問いかけや選択を促した所で終了し、AI同士の会話を続けない。反復しない。標準は短い描写と台詞で250〜500字が目安。指定の文体・返信量より返答待ちを優先。',
       ]),
       writing.allowExtras ? '無名のモブは既存人物と区別して情景内で言及できる。モブに人物コードや台詞を割り当てない。' : '未登録のモブキャラクターを追加しない。',
       textFields({ 世界の規則: details.rules, 世界の禁止事項: details.prohibitions, 固定ルール: scenario.rules,
