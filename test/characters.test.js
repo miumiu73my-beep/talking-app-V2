@@ -64,3 +64,21 @@ test('write failures retain pending changes in memory without reporting success'
   assert.equal(chars.state, 'saved');
   assert.equal((await disk.load()).data.characters[0].id, 'new-char');
 });
+
+test('simple book keeps free text, detailed settings and old rooms independently', async () => {
+  const saves = new Saves(new MemoryStorage());
+  await saves.open();
+  saves.edit(data => Object.assign(data, story()));
+  await saves.flush();
+  const service = new Characters(saves);
+  const basic = { profile: blankProfile('晴'), tags: [], favorite: false };
+  assert.deepEqual(service.detail(await service.create(basic)).profile, basic.profile);
+  const hero = service.detail('hero');
+  const notes = '  ## メモ\n≡ 雨🌧️\n'.repeat(1200);
+  await service.update(hero.id, hero.updatedAt, { ...basic, profile: { ...hero.profile, notes } });
+  assert.deepEqual(service.detail('hero').profile, { ...hero.profile, notes });
+  assert.equal(saves.snapshot().rooms[0].snapshot.cast[0].profile.notes, '');
+  const { fixedRoleplay } = await import('../src/llm/roleplay-prompt.ts');
+  assert.ok(fixedRoleplay(createRoomSnapshot(saves.snapshot(), 'story', null)).cast.includes(JSON.stringify(notes)));
+  await assert.rejects(service.create(info('   ')), /キャラクター名/);
+});

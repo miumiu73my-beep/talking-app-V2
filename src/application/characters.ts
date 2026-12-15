@@ -1,5 +1,5 @@
 import { cleanTags, editTime, searchKey } from '../characters/catalog.ts';
-import type { Character } from '../core/domain/catalog.ts';
+import type { Asset, Character } from '../core/domain/catalog.ts';
 import { blankAppearance, profile } from '../core/domain/profile.ts';
 import type { Profile } from '../core/domain/profile.ts';
 import type { Saves } from './saves.ts';
@@ -47,13 +47,18 @@ export class Characters {
         || a.id.localeCompare(b.id));
   }
 
-  async create(input: CharacterInput): Promise<string> {
+  async create(input: CharacterInput, prepareIcon?: () => Promise<Asset>): Promise<string> {
     const values = this.input(input);
+    const icon = await prepareIcon?.();
     const id = this.newId();
     const time = this.now();
-    this.saves.edit(data => data.characters.push({
-      ...values, id, createdAt: time, updatedAt: time, deletedAt: null, appearance: blankAppearance(),
-    }));
+    this.saves.edit(data => {
+      if (icon && !data.assets.some(asset => asset.id === icon.id)) data.assets.push(icon);
+      data.characters.push({
+        ...values, id, createdAt: time, updatedAt: time, deletedAt: null,
+        appearance: { ...blankAppearance(), iconId: icon?.id ?? null },
+      });
+    });
     await this.retry();
     return id;
   }

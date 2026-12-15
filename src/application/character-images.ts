@@ -24,6 +24,20 @@ export class CharacterImages {
     if (this.saves.readCharacter(base.id)?.updatedAt !== base.updatedAt || base.deletedAt !== null) {
       throw new Error('キャラクターの最新設定を開き直してください。');
     }
+    const asset = await this.prepare(source, kind);
+    const { id, createdAt: time } = asset;
+    this.saves.edit(data => {
+      const character = requireCharacter(data.characters, base.id, base.updatedAt);
+      if (!data.assets.some(item => item.id === id)) data.assets.push(asset);
+      character.updatedAt = editTime(character.updatedAt, time);
+      if (kind === 'icon') character.appearance.iconId = id;
+      else if (!character.appearance.imageIds.includes(id)) character.appearance.imageIds.push(id);
+    });
+    await this.saves.flush();
+  }
+
+  /** Only publish this asset in the same edit as its character reference. */
+  async prepare(source: ImageBytes, kind: ImageKind): Promise<Asset> {
     const edge = kind === 'icon' ? imageLimits.iconEdge : imageLimits.galleryEdge;
     const bytes = await this.resize(source, rasterInfo(source), edge);
     const info = rasterInfo(bytes);
@@ -47,14 +61,7 @@ export class CharacterImages {
     const time = new Date().toISOString();
     const asset: Asset = { id, fileName, bytes: bytes.length, mime: info.mime, roomId: null,
       createdAt: time, updatedAt: time, deletedAt: null };
-    this.saves.edit(data => {
-      const character = requireCharacter(data.characters, base.id, base.updatedAt);
-      if (!existing) data.assets.push(asset);
-      character.updatedAt = editTime(character.updatedAt, time);
-      if (kind === 'icon') character.appearance.iconId = id;
-      else if (!character.appearance.imageIds.includes(id)) character.appearance.imageIds.push(id);
-    });
-    await this.saves.flush();
+    return existing ?? asset;
   }
 
   async display(id: string): Promise<{ bytes: ImageBytes; mime: string } | null> {

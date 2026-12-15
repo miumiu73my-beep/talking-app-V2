@@ -81,3 +81,21 @@ test('concurrent writers stage independent image files and never overwrite a sha
   assert.equal(durable.data.characters[0].appearance.iconId, durable.data.assets[0].id);
   assert.equal(durable.data.rooms[0].snapshot.cast[0].appearance.iconId, null);
 });
+
+test('a new character and verified icon share a single commit, read failure publishes neither', async () => {
+  const { Characters } = await import('../src/application/characters.ts');
+  const disk = new MemoryStorage();
+  const saves = new Saves(disk);
+  await saves.open();
+  const service = new Characters(saves);
+  let readable = false;
+  const images = new CharacterImages(saves, { async write() {}, async read() { return readable ? png : null; } }, async bytes => bytes);
+  const create = () => service.create(story().characters[0], () => images.prepare(png, 'icon'));
+  await assert.rejects(create(), /読み戻し/);
+  assert.equal(service.list().length, 0);
+  readable = true;
+  const id = await create();
+  const { revision, data } = await disk.load();
+  assert.equal(revision, 1);
+  assert.equal(service.detail(id).appearance.iconId, data.assets[0].id);
+});

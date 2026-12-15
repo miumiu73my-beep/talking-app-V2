@@ -291,3 +291,7 @@ main.chat-active > :is(.app-header, .mock-notice) { display: none; }
 .chat-candidate summary { padding-block: .35rem; }
 .chat-candidate .review-details, .candidate-review > details { font-size: .92rem; }
 .chat-generation-status > button { min-height: 44px; border: 1px solid var(--stroke); border-radius: 12px; color: var(--accent); background: var(--panel); }
+
+.character-editor .character-book { min-height: clamp(10rem, 26dvh, 22rem); resize: vertical; line-height: 1.65; }
+.character-advanced > summary { color: var(--accent); padding-block: 10px; }
+.character-editor input[type=file]::file-selector-button { font: inherit; border: none; border-radius: 6px; padding: 6px 10px; background: var(--panel); color: var(--accent); }

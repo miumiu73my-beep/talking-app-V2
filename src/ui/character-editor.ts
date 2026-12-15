@@ -1,3 +1,4 @@
+import { imageLimits } from '../core/domain/raster.ts';
 import type { CharacterInput } from '../application/characters.ts';
 import type { Character } from '../core/domain/catalog.ts';
 import { blankProfile, detailGroups } from '../core/domain/profile.ts';
@@ -6,14 +7,14 @@ import { charCount, profilePreview } from '../core/domain/profile-preview.ts';
 import { action, element, label } from './character-dom.ts';
 
 export type EditorActions = {
-  save: (input: CharacterInput) => Promise<void>;
+  save: (input: CharacterInput, icon?: File) => Promise<void>;
   retry: () => Promise<void>;
   hasPending: () => boolean;
   archive: (content: string) => Promise<void>;
   close: () => void;
 };
 
-export type EditorSection = { title: string; element: HTMLElement; unsaved?: () => boolean; dispose?: () => void };
+export type EditorSection = { quick?: HTMLElement; title: string; element: HTMLElement; unsaved?: () => boolean; dispose?: () => void };
 
 export function renderCharacterEditor(base: Character | undefined, events: EditorActions, extras: EditorSection[] = []) {
   const initial: CharacterInput = {
@@ -32,9 +33,11 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
   const favorite = element('input');
   favorite.type = 'checkbox';
   favorite.checked = initial.favorite;
-  const mode = element('select');
-  mode.add(new Option('詳細入力', 'detail'));
-  mode.add(new Option('自由記述', 'free'));
+  const advanced = element('details', undefined, 'character-advanced');
+  advanced.append(element('summary', '詳細設定'));
+  const icon = element('input');
+  icon.type = 'file';
+  icon.accept = 'image/png,image/jpeg,image/webp';
   const preview = element('details', undefined, 'character-preview');
   const output = element('pre');
   const copyArea = element('textarea');
@@ -81,32 +84,46 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
     changed(key, textarea.value !== initial.profile[key]);
   };
 
-  const sections: { title: string; node: HTMLDetailsElement }[] = [];
+  const book = element('textarea', undefined, 'character-book');
+  book.placeholder = '性格や口調、人物関係、台詞の例などを自由に記入できます。';
+  book.value = profile.notes;
+  const bookLength = element('small', charCount(book.value) + '文字');
+  book.oninput = () => assign('notes', book, bookLength);
+  inputs.append(label('キャラクター名（必須）', name), label('キャラクターブック（任意）', book));
+  if (!base) {
+    const clear = action('選択を解除', () => { icon.value = ''; changed('icon', false); clear.hidden = true; });
+    clear.hidden = true;
+    icon.onchange = () => {
+      clear.hidden = !icon.files?.length;
+      changed('icon', !clear.hidden);
+    };
+    inputs.append(label('アイコン画像（任意）', icon), clear);
+  } else {
+    for (const extra of extras) if (extra.quick) inputs.append(extra.quick);
+    inputs.append(element('p', '紹介・口調などの詳細設定も保持されます。', 'character-muted'));
+  }
+  const nameLength = element('small', charCount(name.value) + '文字');
+  const metrics = element('p', undefined, 'character-muted');
+  metrics.append('名前 ', nameLength, ' ／ ブック ', bookLength);
   for (const [title, fields] of detailGroups) {
     const part = element('details', undefined, 'character-edit-group');
-    part.open = title === '基本情報' || title === '自由記述';
-    part.append(element('summary', title));
-    if (title === '基本情報') part.append(label('キャラクター名（必須）', name),
-      label('タグ（読点・カンマで区切る）', tags), label('お気に入り', favorite));
+    part.append(element('summary', title === '自由記述' ? '紹介' : title));
     for (const [key, title] of fields) {
+      if (key === 'notes') continue;
       const field = element('textarea');
       field.value = profile[key];
       const metric = element('small', charCount(field.value) + '文字', 'character-muted');
       const titled = label(title, field);
       titled.append(metric);
-      part.append(titled);
+      if (key === 'aliases') {
+        field.rows = 1;
+        field.placeholder = '読点で区切って入力。代筆の検出にも使います。';
+        advanced.append(titled, label('タグ（読点・カンマで区切る）', tags), label('お気に入り', favorite));
+      } else part.append(titled);
       field.oninput = () => assign(key, field, metric);
     }
-    sections.push({ title, node: part });
-    inputs.append(part);
+    advanced.append(part);
   }
-  mode.onchange = () => {
-    for (const { title, node } of sections) {
-      node.hidden = mode.value === 'free' && title !== '基本情報' && title !== '自由記述';
-    }
-  };
-  const nameLength = element('small', charCount(name.value) + '文字', 'character-muted');
-  name.parentElement?.append(nameLength);
   name.oninput = () => {
     nameLength.textContent = charCount(name.value) + '文字';
     changed('name', name.value !== initial.profile.name);
@@ -116,7 +133,7 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
   for (const extra of extras) {
     const group = element('details', undefined, 'character-edit-group');
     group.append(element('summary', extra.title), extra.element);
-    inputs.append(group);
+    advanced.append(group);
   }
   window.addEventListener('beforeunload', unload);
   preview.append(element('summary', 'LLM送信用の人物設定'), count, output);
@@ -169,7 +186,11 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
       () => { report.textContent = '共有できませんでした。入力のコピーを試してください。'; });
   });
   const toolbar = element('div', undefined, 'character-editor-actions');
-  toolbar.append(save, retry, cancel, copy, rescue);
+  toolbar.append(save, retry, cancel);
+  const tools = element('div', undefined, 'actions');
+  tools.append(copy, rescue);
+  advanced.append(metrics, preview, tools, copyArea);
+  inputs.append(advanced);
 
   async function submit(isRetry: boolean) {
     if (busy || (!isRetry && pending)) return;
@@ -184,11 +205,16 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
     report.textContent = '保存中…';
     try {
       if (isRetry) await events.retry();
-      else await events.save(read());
+      else {
+        const file = icon.files?.[0];
+        if (file && (!file.size || file.size > imageLimits.inputBytes)) throw new Error('12 MiB以下の画像を選択してください。');
+        await events.save(read(), file);
+      }
       finish();
     } catch (error) {
       pending = events.hasPending();
       retry.hidden = !pending;
+      if (pending) toolbar.before(tools, copyArea);
       const message = error instanceof Error ? error.message : '保存できませんでした。';
       report.textContent = pending ? '保存失敗。画面の入力を保持しています。 ' + message : message;
     } finally {
@@ -198,7 +224,6 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
     }
   }
   editor.onsubmit = event => { event.preventDefault(); void submit(false); };
-  editor.append(element('h3', base ? 'プロフィールを編集' : 'キャラクターを作成'), label('入力モード', mode),
-    inputs, preview, report, copyArea, toolbar);
+  editor.append(element('h3', base ? 'プロフィールを編集' : 'キャラクターを作成'), inputs, report, toolbar);
   return { element: editor, requestClose };
 }

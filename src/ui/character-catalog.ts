@@ -153,11 +153,13 @@ export function renderCharacterCatalog(service: Characters, session: DiagnosticS
     }), renderCastPreview(base.id, base.profile.name)] : [];
     let versionBeforeSave = service.dataVersion;
     const form = renderCharacterEditor(base, {
-      async save(input) {
+      async save(input, icon) {
         versionBeforeSave = service.dataVersion;
         await session.exclusive(async () => {
           if (baseline) await service.update(baseline.id, baseline.updatedAt, input);
-          else await service.create(input);
+          else await service.create(input, icon
+            ? async () => images.prepare(new Uint8Array(await icon.arrayBuffer()), 'icon')
+            : undefined);
         });
       },
       hasPending: () => service.state === 'failed' && service.dataVersion !== versionBeforeSave,

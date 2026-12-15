@@ -242,7 +242,7 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
         await evaluate('button("＋ 新規作成").click(); input("キャラクター名（必須）","冬🌙",form()); button("閉じる", form()).click();');
         assert.match(dialogs.at(-1), /未保存/);
         assert.equal(await evaluate('return !!form() && getComputedStyle(document.querySelector(".character-catalog")).display === "none";'), true);
-        await evaluate('input("自由記述・キャラブック","## メモ\\n<em>文章</em>\\n≡🌙",form());');
+        await evaluate('input("キャラクターブック（任意）","## メモ\\n<em>文章</em>\\n≡🌙",form());');
         failSave = true;
         await evaluate('button("保存",form()).click();');
         await until('return form()?.innerText.includes("保存失敗");', 'save error did not appear');
@@ -263,14 +263,14 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
         await until('return !!form();', 'saved catalog did not reopen editor');
         assert.equal(await evaluate('return getComputedStyle(document.querySelector(".character-catalog")).display === "none";'), width < 760);
         if (width === 834) {
-          await evaluate(`const section = group("画像・カラー", form()); section.open = true;
+          await evaluate(`group("詳細設定", form()).open = true; const section = group("画像・カラー", form()); section.open = true;
 const canvas = document.createElement("canvas"); canvas.width = 800; canvas.height = 400;
 const ctx = canvas.getContext("2d"); ctx.fillStyle = "#673399"; ctx.fillRect(0,0,800,400);
 const image = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
 const payload = new DataTransfer(); payload.items.add(new File([image],"fixture.png",{type:"image/png"}));
-const picker = field("アイコンを登録", section); picker.files = payload.files; picker.dispatchEvent(new Event("change"));
+const picker = field("アイコンを変更（選択時に保存）", form()); picker.files = payload.files; picker.dispatchEvent(new Event("change"));
 section.scrollIntoView();`);
-          await until('return group("画像・カラー",form()).innerText.includes("保存済み");', 'image write did not succeed');
+          await until('return form().innerText.includes("保存済み");', 'image write did not succeed');
           await until('const img = group("画像・カラー",form()).querySelector("img"); return img?.naturalWidth === 384 && img.naturalHeight === 192;',
             'scaled image was not visible or aspect ratio changed');
           assert.equal(files.size, 1);

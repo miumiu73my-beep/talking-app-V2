@@ -89,11 +89,13 @@ export function renderAppearance(base: Character, service: Characters, session: 
   reference.onchange = () => upload(reference, 'gallery');
   color.oninput = () => { dirty = true; renderBubbles(); };
   panel.append(
-    label('アイコンを登録', icon), label('立ち絵・参考画像を追加', reference), gallery,
+    label('立ち絵・参考画像を追加', reference), gallery,
     label('吹き出しカラー', color),
     action('色を保存', () => void run(() => images.update(source, appearance => { appearance.bubbleColor = color.value; }), true)),
     action('自動配色に戻す', () => void run(() => images.update(source, appearance => { appearance.bubbleColor = null; }), true)),
-    action('編集中の色を取り消す', () => { dirty = false; refresh(); }), previews, status);
+    action('編集中の色を取り消す', () => { dirty = false; refresh(); }), previews);
   refresh();
-  return { title: '画像・カラー', element: panel, unsaved: () => busy || dirty, dispose: () => thumbnails.reset() };
+  const quick = element('div');
+  quick.append(label('アイコンを変更（選択時に保存）', icon), status);
+  return { quick, title: '画像・カラー', element: panel, unsaved: () => busy || dirty, dispose: () => thumbnails.reset() };
 }
