@@ -1,12 +1,13 @@
 import type { CharacterVariant } from '../core/domain/catalog.ts';
 import type { Variants } from '../application/variants.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
-import { detailFields, inheritProfile } from '../core/domain/profile.ts';
+import { detailFields, inheritProfile, variantBook } from '../core/domain/profile.ts';
 import { formatProfile } from '../core/domain/profile-preview.ts';
 import { action, element, label } from './character-dom.ts';
 
 export function renderVariants(service: Variants, session: DiagnosticSession, characterId: string) {
   const panel = element('div');
+  const controls = element('fieldset', undefined, 'character-edit-inputs');
   const choices = element('select');
   const worlds = element('select');
   const newWorld = element('input');
@@ -21,6 +22,8 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
   let draft = inheritProfile();
   let dirty = false;
   let busy = false;
+  let pendingSelection: string | undefined;
+  let copiedFrom: string | undefined;
   let selected: CharacterVariant | undefined;
 
   function sync() {
@@ -38,7 +41,8 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
     worlds.disabled = current !== '' || busy;
     duplicate.disabled = !current || busy;
     remove.disabled = !current || busy;
-    retry.hidden = service.state !== 'failed';
+    retry.hidden = pendingSelection === undefined && service.state !== 'failed';
+    controls.disabled = busy || !retry.hidden;
   }
   function preview() {
     if (!comparison.open) return;
@@ -51,7 +55,33 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
     const details = element('details');
     details.append(element('summary', '項目ごとの継承と上書き'));
     const base = service.base(characterId);
+    const common = base?.profile.notes ?? '';
+    const mode = element('select');
+    mode.add(new Option('共通をコピーして追記', 'append'));
+    mode.add(new Option('このAUの記述で置換', 'replace'));
+    mode.add(new Option('共通をそのまま継承', 'inherit'));
+    mode.value = draft.notes === null ? 'append' : 'replace';
+    const book = element('textarea', undefined, 'character-book');
+    book.value = draft.notes ?? '';
+    book.placeholder = 'この世界での役割、能力、関係など';
+    const help = element('p', undefined, 'character-muted');
+    const apply = (edited: boolean) => {
+      const strategy = mode.value === 'inherit' || mode.value === 'replace' ? mode.value : 'append';
+      book.disabled = strategy === 'inherit';
+      help.textContent = strategy === 'inherit' ? '保存済みの共通ブックに追従します。入力欄の内容は保存されません。'
+        : strategy === 'replace' ? 'このAUでは入力欄の全文を使います。空欄で保存すると明示的な空になります。'
+        : '空欄なら継承。追記すると保存済みの共通ブックを一度だけコピーし、以後は独立します。';
+      copiedFrom = strategy === 'append' && book.value ? common : undefined;
+      if (!edited) return;
+      draft.notes = variantBook(common, book.value, strategy);
+      dirty = true;
+      preview();
+    };
+    apply(false);
+    book.oninput = mode.onchange = () => apply(true);
+    fields.append(label('ブックの扱い', mode), help, label('AU固有の設定', book));
     for (const [key, title] of [['name', '名前'], ...detailFields] as const) {
+      if (key === 'notes') continue;
       const inherit = element('input');
       inherit.type = 'checkbox';
       inherit.checked = draft[key] === null;
@@ -86,10 +116,11 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
   async function run(work: () => Promise<void>) {
     if (busy) return;
     busy = true;
+    controls.disabled = retry.disabled = true;
     panel.setAttribute('aria-busy', 'true');
     try { await session.exclusive(work); feedback.textContent = '保存済み'; }
     catch (error) { feedback.textContent = error instanceof Error ? error.message : '保存できませんでした。'; }
-    finally { busy = false; panel.removeAttribute('aria-busy'); sync(); }
+    finally { busy = retry.disabled = false; panel.removeAttribute('aria-busy'); sync(); }
   }
 
   choices.onchange = () => {
@@ -105,10 +136,20 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
   }));
   const save = action('AU差分を保存', () => void run(async () => {
     const value = selected;
-    const controls = { ...draft };
-    if (value) await service.update(value, controls);
-    else current = await service.create(characterId, worlds.value, controls);
-    choose(current);
+    if (copiedFrom !== undefined && copiedFrom !== service.base(characterId)?.profile.notes) {
+      throw new Error('共通ブックが更新されました。追記内容を控えて開き直してください。');
+    }
+    const before = new Set(service.list(characterId).map(item => item.id));
+    try {
+      if (value) await service.update(value, { ...draft });
+      else current = await service.create(characterId, worlds.value, { ...draft });
+      choose(current);
+    } catch (error) {
+      if (service.state === 'failed') {
+        pendingSelection = value?.id ?? service.list(characterId).find(item => !before.has(item.id))?.id;
+      }
+      throw error;
+    }
   }), 'character-primary');
   const duplicate = action('差分を複製', () => void run(async () => {
     const value = selected;
@@ -120,10 +161,23 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
     const value = selected;
     if (value && window.confirm('このAU差分を論理削除しますか？')) void run(async () => { await service.delete(value); choose(''); });
   });
-  const retry = action('AU保存を再試行', () => void run(async () => { await service.retry(); choose(current); }));
-  const reset = action('編集中の差分を取り消す', () => choose(current));
-  panel.append(label('新しいAU名', newWorld), addWorld, label('編集する差分', choices),
-    label('適用先のAU', worlds), fields, comparison, save, reset, label('複製先のAU', duplicateWorld), duplicate, remove, retry, feedback);
+  const retry = action('AU保存を再試行', () => void run(async () => {
+    await service.retry();
+    if (pendingSelection !== undefined) {
+      choose(pendingSelection);
+      pendingSelection = undefined;
+    }
+  }));
+  const reset = action('編集中の差分を取り消す', () => {
+    if (!dirty || window.confirm('未保存のAU編集を破棄しますか？')) choose(current);
+  });
+  const register = element('details');
+  register.append(element('summary', '新しいAUを登録'), label('新しいAU名', newWorld), addWorld);
+  const manage = element('details');
+  manage.append(element('summary', '複製・削除'), label('複製先のAU', duplicateWorld), duplicate, remove);
+  controls.append(label('編集する差分', choices), label('適用先のAU', worlds), register, fields, comparison,
+    save, reset, manage);
+  panel.append(controls, retry, feedback);
   choose('');
   return { title: 'AU設定', element: panel, unsaved: () => dirty || busy };
 }

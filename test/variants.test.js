@@ -32,3 +32,28 @@ test('AU changes, inheritance and copies retain isolated profiles and old rooms'
   await assert.rejects(service.create('hero', 'absent', overrides), /利用できません/);
   await assert.rejects(service.create('hero', world, { ...overrides, name: '' }), /空欄/);
 });
+
+test('AU book appends a single independent copy, inherits when empty and preserves explicit blank', async () => {
+  const { variantBook } = await import('../src/core/domain/profile.ts');
+  const common = '  共通\n≡ 花  ';
+  assert.equal(variantBook(common, '', 'append'), null);
+  assert.equal(variantBook(common, '別世界', 'inherit'), null);
+  assert.equal(variantBook(common, '', 'replace'), '');
+  assert.equal(variantBook('', '別世界', 'append'), '別世界');
+  const saves = new Saves(new MemoryStorage());
+  await saves.open();
+  const data = story();
+  data.characters[0].profile.notes = common;
+  saves.edit(d => Object.assign(d, data));
+  await saves.flush();
+  const service = new Variants(saves);
+  const prev = service.list('hero')[0];
+  const notes = variantBook(common, '## 雪🌙', 'append');
+  await service.update(prev, { ...prev.overrides, notes });
+  const next = service.list('hero')[0];
+  assert.deepEqual(next.overrides, { ...prev.overrides, notes: common + '\n\n## 雪🌙' });
+  assert.equal(service.base('hero').profile.notes, common);
+  assert.equal(saves.snapshot().rooms[0].snapshot.cast[0].profile.notes, '');
+  await assert.rejects(service.update(prev, inheritProfile()), /最新/);
+  assert.equal(service.preview('hero', next.overrides).notes, notes);
+});

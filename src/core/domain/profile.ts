@@ -60,3 +60,11 @@ export function applyAppearance(base: Appearance, overrides: AppearanceOverrides
 export function omitImages<T extends Appearance | AppearanceOverrides>(display: T): T {
   return { ...display, iconId: null, imageIds: display.imageIds === null ? null : [] };
 }
+
+// Version 6 stores one resolved override. Appending is an explicit, one-time copy.
+export function variantBook(common: string, entry: string, mode: 'append' | 'replace' | 'inherit'): string | null {
+  if (mode === 'inherit') return null;
+  if (mode === 'replace') return entry;
+  if (!entry) return null;
+  return common ? common + '\n\n' + entry : entry;
+}
