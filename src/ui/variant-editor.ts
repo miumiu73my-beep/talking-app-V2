@@ -2,8 +2,16 @@ import type { CharacterVariant } from '../core/domain/catalog.ts';
 import type { Variants } from '../application/variants.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { detailFields, inheritProfile, variantBook } from '../core/domain/profile.ts';
-import { formatProfile } from '../core/domain/profile-preview.ts';
+import type { Profile } from '../core/domain/profile.ts';
 import { action, element, label } from './character-dom.ts';
+
+function describe(profile: Profile) {
+  const lines = ['名前　' + profile.name];
+  for (const [key, title] of detailFields) {
+    if (profile[key]) lines.push(title + '　' + profile[key]);
+  }
+  return lines.join('\n');
+}
 
 export function renderVariants(service: Variants, session: DiagnosticSession, characterId: string) {
   const panel = element('div');
@@ -15,7 +23,7 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
   feedback.setAttribute('role', 'status');
   const fields = element('div');
   const comparison = element('details');
-  const compareText = element('pre');
+  const compareText = element('pre', undefined, 'variant-comparison');
   comparison.append(element('summary', '共通設定とAU適用後を比較'), compareText);
   const duplicateWorld = element('select');
   let current = '';
@@ -47,9 +55,15 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
   function preview() {
     if (!comparison.open) return;
     const base = service.base(characterId);
-    if (base) compareText.textContent = '共通設定\n' + formatProfile(base.profile) +
-      '\n\nAU適用後\n' + formatProfile(service.preview(characterId, draft));
+    if (base) compareText.textContent = '共通設定\n' + describe(base.profile) +
+      '\n\nAU適用後\n' + describe(service.preview(characterId, draft));
   }
+  function markDirty() {
+    dirty = true;
+    feedback.textContent = 'AU差分に未保存の変更があります。';
+    preview();
+  }
+
   function drawFields() {
     fields.replaceChildren();
     const details = element('details');
@@ -74,8 +88,7 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
       copiedFrom = strategy === 'append' && book.value ? common : undefined;
       if (!edited) return;
       draft.notes = variantBook(common, book.value, strategy);
-      dirty = true;
-      preview();
+      markDirty();
     };
     apply(false);
     book.oninput = mode.onchange = () => apply(true);
@@ -94,10 +107,9 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
       inherit.onchange = () => {
         text.disabled = inherit.checked;
         draft[key] = inherit.checked ? null : text.value;
-        dirty = true;
-        preview();
+        markDirty();
       };
-      text.oninput = () => { draft[key] = text.value; dirty = true; preview(); };
+      text.oninput = () => { draft[key] = text.value; markDirty(); };
       details.append(row);
     }
     fields.append(details);
@@ -109,6 +121,7 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
     selected = service.list(characterId).find(item => item.id === current);
     draft = selected ? { ...selected.overrides } : inheritProfile();
     dirty = false;
+    feedback.textContent = '';
     sync();
     drawFields();
   }
@@ -118,7 +131,10 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
     busy = true;
     controls.disabled = retry.disabled = true;
     panel.setAttribute('aria-busy', 'true');
-    try { await session.exclusive(work); feedback.textContent = '保存済み'; }
+    try {
+      await session.exclusive(work);
+      feedback.textContent = dirty ? 'AU差分に未保存の変更があります。' : '保存済み';
+    }
     catch (error) { feedback.textContent = error instanceof Error ? error.message : '保存できませんでした。'; }
     finally { busy = retry.disabled = false; panel.removeAttribute('aria-busy'); sync(); }
   }
@@ -175,8 +191,10 @@ export function renderVariants(service: Variants, session: DiagnosticSession, ch
   register.append(element('summary', '新しいAUを登録'), label('新しいAU名', newWorld), addWorld);
   const manage = element('details');
   manage.append(element('summary', '複製・削除'), label('複製先のAU', duplicateWorld), duplicate, remove);
+  const actions = element('div', undefined, 'variant-actions');
+  actions.append(save, reset);
   controls.append(label('編集する差分', choices), label('適用先のAU', worlds), register, fields, comparison,
-    save, reset, manage);
+    actions, manage);
   panel.append(controls, retry, feedback);
   choose('');
   return { title: 'AU設定', element: panel, unsaved: () => dirty || busy };

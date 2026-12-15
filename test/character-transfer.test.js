@@ -73,3 +73,25 @@ test('Markdown wraps imported raw text in a fence that cannot be closed by file 
   assert.ok(file.content.includes(raw));
   assert.ok(file.content.endsWith('\n~~~~~\n'));
 });
+
+test('common and AU books round-trip separately with legacy fields, rejecting tampered JSON', async () => {
+  const { saves, service } = await setup();
+  const book = '## 設定\n≡ 波と地図 🌊\n'.repeat(300);
+  const variant = book + '\n雪の町';
+  saves.edit(data => {
+    data.characters[0].profile.notes = book;
+    data.variants[0].overrides.notes = variant;
+  });
+  await saves.flush();
+  const { content } = await service.export(['hero'], 'json', true);
+  const envelope = JSON.parse(content);
+  envelope.payload = envelope.payload.replace('雪の町','別の町');
+  await assert.rejects(service.preview(JSON.stringify(envelope),'json',''),/チェックサム/);
+  await service.preview(content,'json','');
+  await service.apply();
+  const data = saves.snapshot();
+  assert.deepEqual(data.characters[1].profile,data.characters[0].profile);
+  assert.equal(data.characters[1].profile.notes,book);
+  assert.equal(data.variants[1].overrides.notes,variant);
+  assert.equal(data.rooms[0].snapshot.cast[0].profile.notes,'');
+});

@@ -223,6 +223,16 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
       }
       assert.fail(message);
     }
+    async function captureEditor(name, scroll) {
+      await evaluate(scroll);
+      await delay(200);
+      assert.equal(await evaluate('return document.documentElement.scrollWidth <= innerWidth;'), true, name);
+      const directory = process.env.TNV_CHAT_SCREENSHOTS;
+      if (!directory) return;
+      await mkdir(directory, { recursive: true });
+      const image = await call('Page.captureScreenshot', { format: 'png' });
+      await writeFile(join(directory, name + '.png'), Buffer.from(image.data, 'base64'));
+    }
     for (const [width, height, theme] of [[390, 844, 'light'], [834, 1194, 'dark'], [1194, 834, 'light'], [620, 820, 'dark']]) {
       await call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
       await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
@@ -242,11 +252,27 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
         await evaluate('button("＋ 新規作成").click(); input("キャラクター名（必須）","冬🌙",form()); button("閉じる", form()).click();');
         assert.match(dialogs.at(-1), /未保存/);
         assert.equal(await evaluate('return !!form() && getComputedStyle(document.querySelector(".character-catalog")).display === "none";'), true);
-        await evaluate('input("キャラクターブック（任意）","## メモ\\n<em>文章</em>\\n≡🌙",form());');
+        assert.equal(await evaluate('return group("詳細設定", form()).open;'),false);
+        await evaluate('input("キャラクターブック（任意）","港町の灯台守。\\n穏やかで聞き上手。古い地図を集めている。\\n\\n「今夜は星がよく見えそうだね」",form());');
+        await captureEditor('simple-book','field("キャラクター名（必須）",form()).blur(); window.scrollTo(0,0);');
+        assert.equal(await evaluate(`const editor=form();
+const text="≡灯台🌙".repeat(4000);
+input("キャラクターブック（任意）",text,editor);
+const details=group("詳細設定",editor);
+details.open=true;
+input("口調","穏やか",editor);
+input("紹介・従来の説明","海辺の町の灯台守",editor);
+details.open=false;
+return field("キャラクターブック（任意）",editor).value === text;`),true);
+        await evaluate('input("キャラクターブック（任意）","<em>文章</em>",form()); group("詳細設定",form()).open=true; group("LLM送信用の人物設定",form()).open=true;');
+        await until('return group("LLM送信用の人物設定",form()).textContent.includes("<em>文章</em>");', 'raw preview missing');
+        assert.equal(await evaluate('return !form().querySelector("em");'),true);
+        await evaluate('group("詳細設定",form()).open=false; input("キャラクターブック（任意）","## 灯台守\\n古い地図を集めている。\\n≡🌙",form());');
         failSave = true;
         await evaluate('button("保存",form()).click();');
         await until('return form()?.innerText.includes("保存失敗");', 'save error did not appear');
         assert.equal(await evaluate('return field("キャラクター名（必須）", form()).value;'), '冬🌙');
+        assert.equal(await evaluate('return button("未保存入力を退避",form()).matches(":enabled");'),true);
         await evaluate('button("保存を再試行", form()).click();');
         await until('return !form() && cards().includes("冬🌙");', 'save retry did not create one record');
         assert.deepEqual(await evaluate('return cards();'), ['冬🌙']);
@@ -259,10 +285,14 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
         if (scenarios) await exerciseScenarios();
         await evaluate('go("characters");');
       } else {
-        await evaluate('const first = document.querySelector(".character-card"); first.querySelector("details").open = true; button("編集", first).click();');
+        await evaluate('const first = [...document.querySelectorAll(".character-card")].find(c=>c.querySelector("h3").textContent==="冬🌙"); first.querySelector("details").open = true; button("編集", first).click(); first.querySelector("details").open=false;');
         await until('return !!form();', 'saved catalog did not reopen editor');
         assert.equal(await evaluate('return getComputedStyle(document.querySelector(".character-catalog")).display === "none";'), width < 760);
+        assert.deepEqual(await evaluate('return [group("詳細設定",form()).open,field("口調",form()).value,field("紹介・従来の説明",form()).value,field("キャラクターブック（任意）",form()).value];'),
+          [false, '穏やか', '海辺の町の灯台守', '## 灯台守\n古い地図を集めている。\n≡🌙']);
+        assert.equal(await evaluate('return document.documentElement.scrollWidth <= innerWidth;'),true);
         if (width === 834) {
+          await captureEditor('details', 'group("詳細設定",form()).open=true; group("詳細設定",form()).scrollIntoView();');
           await evaluate(`group("詳細設定", form()).open = true; const section = group("画像・カラー", form()); section.open = true;
 const canvas = document.createElement("canvas"); canvas.width = 800; canvas.height = 400;
 const ctx = canvas.getContext("2d"); ctx.fillStyle = "#673399"; ctx.fillRect(0,0,800,400);
@@ -274,13 +304,27 @@ section.scrollIntoView();`);
           await until('const img = group("画像・カラー",form()).querySelector("img"); return img?.naturalWidth === 384 && img.naturalHeight === 192;',
             'scaled image was not visible or aspect ratio changed');
           assert.equal(files.size, 1);
-          await evaluate(`const section = group("AU設定", form()); section.open = true;
+          await evaluate(`group("画像・カラー",form()).open=false; const section = group("AU設定", form()); section.open = true; group("新しいAUを登録",section).open=true;
 input("新しいAU名","雪の町",section); button("AUを登録",section).click();`);
           await until('return field("適用先のAU",form()).selectedOptions[0]?.textContent === "雪の町";', 'registered AU was not selected');
+          await evaluate(`const section = group("AU設定",form());
+group("新しいAUを登録",section).open=false;
+input("AU固有の設定","雪の町では、山小屋の管理人をしている。",section);
+group("共通設定とAU適用後を比較",section).open=true;`);
+          await until('return group("共通設定とAU適用後を比較",form()).innerText.includes("山小屋");','AU preview unavailable');
+          assert.match(await evaluate('return group("AU設定",form()).innerText;'), /AU差分に未保存/);
+          await captureEditor('au', 'group("AU設定",form()).scrollIntoView();');
+          assert.equal(await evaluate('return button("AU差分を保存",form()).getBoundingClientRect().width>0;'),true);
+          failSave=true;
           await evaluate(`const section = group("AU設定",form());
 const toggle = field("年齢を共通設定から継承",section);
 toggle.checked = false; toggle.dispatchEvent(new Event("change"));
 input("年齢","何百年も前から",section); button("AU差分を保存",section).click();`);
+          await until('return !button("AU保存を再試行",form()).hidden;', 'AU save failure not shown');
+          await evaluate('button("AU保存を再試行",form()).click();');
+          await until('return field("ブックの扱い",form()).value==="replace" && button("AU保存を再試行",form()).hidden;', 'AU retry did not reselect saved record');
+          assert.match(await evaluate('return field("AU固有の設定",form()).value;'), /≡🌙\n\n雪の町/);
+          assert.equal(await evaluate('return field("年齢",group("AU設定",form())).value;'), '何百年も前から');
           await until('return field("編集する差分",form()).options.length === 2;', 'variant did not save');
         }
         acceptDialog = true;
@@ -457,6 +501,8 @@ const start=button("ローカル生成を開始",chat); start.click(); start.cli
       const first = JSON.parse(generationRequests[0].data);
       assert.deepEqual(Object.keys(first).sort(), ['messages', 'model', 'stream']);
       assert.equal(first.model, 'layla');
+      assert.match(first.messages[0].content, /≡🌙/);
+      assert.doesNotMatch(first.messages[0].content, /山小屋/);
       assert.match(first.messages.at(-1).content, /春の台詞🌸/);
       assert.equal(await evaluate('return screen("chat").querySelectorAll(".chat-message").length;'), 1);
       await evaluate('group("未採用候補 ／ 生成完了",screen("chat")).open=true;');

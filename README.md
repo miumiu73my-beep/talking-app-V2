@@ -6,6 +6,8 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 STEP 6では、保存済み入力からLayla本体で選択したローカルモデルへ送信し、生成候補を確認・採用できます。通常ブラウザではLayla未接続と表示します。修正前のiPadで利用者が生成と保存を確認しました。今回の修正版は実機再検証待ちです。
 
+- [R7〜R11の修正記録](docs/step-6-refinement-2-progress.md)
+- [簡易ブックと生成品質の再検証](docs/step-6-refinement-2-device.md)
 - [実機報告後の修正記録](docs/step-6-refinement-progress.md)
 - [再検証と旧版復帰の注意](docs/step-6-refinement-device.md)
 - [プロンプト比較仕様](docs/step-6-prompt-comparison.md)
