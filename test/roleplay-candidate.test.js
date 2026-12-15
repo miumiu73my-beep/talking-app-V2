@@ -163,3 +163,14 @@ test('3436 characters survive a simulated deadline, late events and restart befo
   assert.equal(data.generations[0].raw,partial);
   assert.equal(data.messages.filter(m => m.id === id).length,1);
 });
+
+test('implicit emotional reactions cannot auto-commit, and revisions are checked again', async () => {
+  const { gen, start, disk } = await setup('N: 花の声が震えている。');
+  gen.setAutoAccept(scope,true);
+  const row = await start();
+  assert.equal((await disk.load()).data.generations[0].turn.resolution,'open');
+  await assert.rejects(gen.accept(scope,row.id,'N: 全員が出発した。'),/警告/);
+  await assert.rejects(gen.accept(scope,row.id,'A1: 頷いた。',true),/操作権/);
+  await gen.accept(scope,row.id,'N: 風が吹いた。');
+  assert.equal((await disk.load()).data.generations[0].raw,row.raw);
+});

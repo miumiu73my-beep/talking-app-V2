@@ -126,3 +126,34 @@ test('examples end at the question, extended question exchanges and repeated lin
     assert.equal(result.issues[0].line, 3);
   }
 });
+
+test('unprovided reactions and completed group actions are warnings in both formats', () => {
+  const scene = cafe();
+  scene.cast[2].profile.name = '藍';
+  for (const text of ['藍の声が震えている。','藍が不安そうな表情を浮かべている。',
+    '三人が出発の準備を整えた。','全員で歩き出した。','あおさんの肩が震えた。','声が震えた。','藍は出発を決心した。']) {
+    for (const [format,prefix] of [[1,'N: '],[2,'地の文：']]) {
+      const report = assessRoleplay(scene,prefix + text,true,['どうしようかな……。'],format);
+      assert.equal(report.blocked,false);
+      assert.equal(report.issues[0]?.kind,'suspect',text);
+      assert.equal(assessRoleplay(scene,prefix + text,true,[text],format).warning,false);
+    }
+  }
+  assert.equal(assessRoleplay(scene,'N: 藍は不安だ。',true,['藍は不安だったの？']).warning,true);
+  assert.equal(assessRoleplay(scene,'T3: 不安だ。',true,['不安だ。']).blocked,true);
+});
+
+test('AI feelings, conjecture, calls and supplied predicates remain available', () => {
+  for (const raw of ['T1: 葵は不安かもしれない。','C2: 葵さん、緊張している？','C1: 葵は不安なの？',
+    'A1: 声が震えた。','T1: 自分の方が緊張している。','N: 楓が不安そうな表情を浮かべた。',
+    'C1: 葵に聞こう。','T2: 葵の声が震えている気がする。','N: 葵の声が震えた。','N: 葵は不安だった。']) {
+    assert.deepEqual(assessRoleplay(cafe(),raw,true,['声が震えた。','不安だった。']).issues,[],raw);
+  }
+});
+
+test('an appended question does not mask a separate assertion in the same line', () => {
+  assert.equal(assessRoleplay(cafe(),'C1: 葵の声が震えているけど、どうしたの？',true).warning,true);
+  for (const raw of ['T1: もしかして、葵が不安なのかもしれない。','C1: 葵の声が聞こえて、僕は緊張した。']) {
+    assert.deepEqual(assessRoleplay(cafe(),raw,true).issues,[]);
+  }
+});

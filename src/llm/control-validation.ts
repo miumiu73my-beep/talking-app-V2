@@ -4,31 +4,11 @@ import { normalizeLabel, speakerTable } from '../core/domain/speaker-codes.ts';
 import { parseRoleplay } from './roleplay-output.ts';
 import type { OutputIssue, OutputFormat } from './roleplay-output.ts';
 
-const action = /言[うっい]|答え|返[事答]|叫[ぶん]|呟|頷|うなず|微笑|笑[うっい]|泣[くい]|走[るっ]|歩[くい]|立ち|座[るっ]|振[るっ]|触れ|閉じ|開け|思[うっい]|感じ|考え|決め|選[ぶん]|同意|承諾|拒[むん否]|断[るっ]|受け入れ|了承|怖が|喜[ぶん]|悲し|焦[るっ]|安心|驚[くい]|赤らめ|黙[るっ]|応じ|口を開|つぶや|見[るた]|[「『]/u;
-const subject = /^\s*(?:さん|君|くん|ちゃん|様)?(?:は|が|も)\s*/u;
-const implied = /^(?:つられて|思わず|それに応じて|誘われるまま|小さく|静かに|うれしそうに|嬉しそうに|しばらく迷って)?(?:頷|うなず|首を[横縦]に|首を振|微笑み返|笑い返|答え|返事を|同意|承諾|拒否|了承|応じ|[「『].{0,80}[」』]と(?:答|返|言))/u;
+import { reactionCheck } from './reaction-check.ts';
+
 const voiced = /^[「『"].{1,200}[」』"](?:$|と(?:声|言|叫|話|答|告|口))/u;
 const greeting = /^(?:おはよう(?:ございます)?|こんにちは|こんばんは|おやすみ(?:なさい)?|いらっしゃいませ)[!。、?]*$/u;
 const normalize = normalizeLabel;
-
-function questionable(sentence: string, names: Set<string>, narration: boolean, supplied: readonly string[]) {
-  if (!sentence || supplied.some(value => value.includes(sentence))) return false;
-  // Ignore reported words inside paired quotes when looking for an acting subject.
-  const outside = sentence.replace(/「[^「」]*」|『[^『』]*』|"[^"]*"/gu, '「」');
-  if (narration && implied.test(outside)) return true;
-  for (const name of names) {
-    let start = 0;
-    for (let at = outside.indexOf(name); at !== -1; at = outside.indexOf(name, start)) {
-      start = at + name.length;
-      const tail = outside.slice(start);
-      const match = subject.exec(tail);
-      if (!match) continue;
-      const predicate = tail.slice(match[0].length).trimStart();
-      if (action.test(predicate.slice(0, 64)) && !supplied.some(value => value === predicate)) return true;
-    }
-  }
-  return false;
-}
 
 export function assessRoleplay(snapshot: RoomSnapshot, raw: string, complete: boolean, userText: readonly string[] = [], format: OutputFormat = 1) {
   const parsed = parseRoleplay(snapshot, raw, complete, format);
@@ -45,7 +25,8 @@ export function assessParsed(snapshot: RoomSnapshot, parsed: ReturnType<typeof p
       owners.set(name, (owners.get(name) ?? new Set<string>()).add(member.characterId));
     }
   }
-  const supplied = userText.map(text => normalize(text).replace(/[。！？!?]+$/u, ''));
+  const questionable = reactionCheck(protectedNames, userText.map(normalize),
+    snapshot.cast.some(member => member.control === 'user-only'));
   const issues: OutputIssue[] = [...parsed.issues];
   // A wrong format must not disguise an explicit protected speaker on edit.
   const alternative = parsed.issues.filter(issue => issue.kind === 'format' &&
@@ -97,8 +78,8 @@ export function assessParsed(snapshot: RoomSnapshot, parsed: ReturnType<typeof p
         const protectedLabel = ids.size === 1 && [...ids].every(id => !aiCanControl(roles.get(id)));
         issues.push({ kind: protectedLabel ? 'control' : 'speaker', line: line + offset, text: value });
       }
-      for (const sentence of text.split(/[。！？!?\n]/u)) {
-        if (questionable(sentence.trim(), protectedNames, part.kind === 'narration', supplied)) {
+      for (const sentence of text.match(/[^。!?\n]+[。!?]*/gu) ?? []) {
+        if (questionable(sentence.trim(), part.kind === 'narration')) {
           issues.push({ kind: 'suspect', line: line + offset, text: value });
         }
       }
