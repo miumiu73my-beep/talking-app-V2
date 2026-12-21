@@ -5,11 +5,13 @@ export type StreamEvent = { type: 'inference' } | { type: 'content'; delta: stri
 export type StreamResult = {
   content: string;
   terminal: 'confirmed' | 'unknown';
+  sdkFinish?: 'stop' | 'tool_calls';
   incomplete?: boolean;
   exactTokens?: { input: number; output: number };
 };
 
 export interface LlmPort {
+  laylaVersion?(): Promise<string>;
   connection(): Connection;
   stream(
     messages: readonly LlmMessage[], receive: (event: StreamEvent) => void, signal: AbortSignal,

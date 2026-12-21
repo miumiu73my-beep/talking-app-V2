@@ -20,6 +20,7 @@ export type GenerationReport = {
   outcome: Outcome; generation: Generation; comparison?: Comparison;
   timing: { sentAt: number | null; firstEventAt: number | null; firstTextAt: number | null; endedAt: number };
   prior: readonly Generation['request'][number][] | undefined;
+  sdkFinish?: StreamResult['sdkFinish'];
   exactTokens: StreamResult['exactTokens'];
   promptBuildMs?: number;
   parserMs?: number;
@@ -248,7 +249,7 @@ export class Generate {
             suspected: kinds.has('suspect'), clean: !result.blocked && !result.warning };
         }
         this.report?.({ outcome, prior, ...(comparison ? { comparison } : {}), generation: structuredClone(generation),
-          timing: { sentAt, firstEventAt, firstTextAt, endedAt }, exactTokens: result?.exactTokens,
+          timing: { sentAt, firstEventAt, firstTextAt, endedAt }, exactTokens: result?.exactTokens, sdkFinish: result?.sdkFinish,
           ...(input.promptBuildMs !== undefined ? { promptBuildMs: input.promptBuildMs } : {}),
           ...(active.parser ? { parserMs: active.parserMs, renderUpdates: active.renderUpdates } : {}) });
       } catch { /* An observer failure must not prevent saving the candidate. */ }

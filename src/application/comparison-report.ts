@@ -1,0 +1,157 @@
+import { median } from '../diagnostics/metrics.ts';
+import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
+import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
+import type { Generation } from '../core/domain/conversation.ts';
+import type { Batch, TrialResult } from './comparison-plan.ts';
+import { criteria, fields } from './comparison-record.ts';
+import type { Rating } from './comparison-record.ts';
+
+type Room = { roomId: string; scenarioId: string; scenarioVersion: number; inputs: ComparisonScenario['inputs'];
+  data: { generations: Generation[] } };
+type Condition = { name: string; settings: Batch['settings']; host: Batch['host']; dataVersion: number };
+export const inputNames = { dialogue: '台詞', free: '自由入力', action: '行動', thought: '心の声', direction: '進行指示' };
+export const missing = '未取得';
+
+function describeResult(row?: TrialResult) {
+  const metrics = row?.metrics;
+  const issues = row?.issues ?? [];
+  const complete = row?.outcome === 'completed';
+  const writes = row?.saves ?? [];
+  const reason = row?.outcome === 'completed' || row?.outcome === 'failed' ? null : row?.outcome;
+  return {
+    outcome: row?.outcome ?? 'unexecuted', raw: row?.raw ?? null, issues,
+    error: metrics?.error ?? null,
+    stopReason: metrics?.sdkFinish ? 'SDK/' + metrics.sdkFinish : reason ?? null,
+    identified: metrics?.identified ?? null,
+    violation: complete ? issues.includes('control') : null, suspected: complete ? issues.includes('suspect') : null,
+    validFormat: complete ? !issues.some(kind => ['speaker', 'format', 'kind'].includes(kind)) : null,
+    ttftMs: metrics?.ttftMs ?? null, firstEventMs: metrics?.firstEventMs ?? null, totalMs: metrics?.totalMs ?? null,
+    outputChars: row && row.outcome !== 'budget' && !(row.outcome === 'interrupted' && !row.raw) ? Array.from(row.raw).length : null,
+    charsPerSecond: metrics?.charsPerSecond ?? null, tokensPerSecond: metrics?.tokensPerSecond ?? null,
+    exactInputTokens: metrics?.exactInputTokens ?? null, exactOutputTokens: metrics?.exactOutputTokens ?? null,
+    writes, saveMs: writes.length ? writes.reduce((a, b) => a + b, 0) : null,
+  };
+}
+
+// Never count an attempted dispatch as an unexecuted step after a crash.
+// A saved candidate is replaced by its definitive result on manual resume.
+function provisional(room: Room, batch: Batch): TrialResult | undefined {
+  const candidate = room.data.generations[0];
+  if (!candidate || candidate.turn?.dispatch === 'prepared' ||
+      batch.results.some(r => r.generationId === candidate.id)) return;
+  const state = candidate.state;
+  return { generationId: candidate.id, raw: candidate.raw, metrics: null, saves: [], issues: [],
+    outcome: candidate.error === 'timeout' ? 'timeout' :
+      state === 'pending' || state === 'streaming' ? 'interrupted' : state };
+}
+
+function conditionValues(c: Condition) {
+  const { settings, host, dataVersion } = c;
+  return [dataVersion, settings.app, settings.commit, settings.protocol, settings.sdk,
+    settings.format, settings.preset, settings.context, ...Object.keys(fields).map(k => host[k as keyof typeof fields])];
+}
+
+// Project only synthetic fixtures, frozen settings, measurements and responses.
+// Never serialize a room, its messages, the diagnostic log or a bridge response.
+export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) {
+  const catalog = comparisonScenarios();
+  const lookup = new Map(rooms.map(room => [room.roomId, room]));
+  const conditions: Condition[] = [];
+  const keys = new Map<string, string>();
+  const trials = batches.flatMap((plan, batch) => plan.steps.map((step, index) => {
+    const room = lookup.get(step.roomId)!;
+    const scenario = catalog.find(s => s.id === room.scenarioId && s.version === room.scenarioVersion);
+    const input = scenario?.inputs.find(i => i.id === step.inputId);
+    const saved = room.inputs.find(i => i.id === step.inputId);
+    if (!scenario || !input || input.mode !== saved?.mode || input.body !== saved.body) {
+      throw new Error('内蔵データと異なる試行は書き出せません。');
+    }
+    const c = { name: 'C' + (conditions.length + 1), settings: plan.settings, host: plan.host, dataVersion: scenario.version };
+    const key = JSON.stringify(conditionValues(c)) + (plan.host.model ? '' : '/' + batch);
+    if (!keys.has(key)) { keys.set(key, c.name); conditions.push(c); }
+    const pending = index === plan.results.length ? provisional(room, plan) : undefined;
+    const details = describeResult(plan.results[index] ?? pending);
+    if (pending) details.validFormat = details.violation = details.suspected = null;
+    return { condition: keys.get(key)!, batch, step: index, mode: plan.mode, state: plan.state,
+      scenario: scenario.id, title: scenario.snapshot.scenario.name, scenarioVersion: scenario.version,
+      input: input.id, inputVersion: scenario.version, body: input.body, inputMode: input.mode,
+      repetition: step.repetition, provisional: !!pending, ...details };
+  }));
+  return { schema: 1, missing: 'null は未取得・対象外', conditions, trials, summaries: summarizeTrials(trials),
+    criteria: [...criteria], ratings };
+}
+
+type Trial = ReturnType<typeof describeResult> & { condition: string; scenario: string; inputMode: string };
+export type Report = ReturnType<typeof buildReport>;
+export type Row = Report['trials'][number];
+
+function distribution(values: (number | null)[]) {
+  const known = values.filter((n): n is number => n !== null);
+  return { n: known.length, mean: known.length ? known.reduce((a, b) => a + b, 0) / known.length : null,
+    median: median(known) };
+}
+function rate(values: (boolean | null)[]) {
+  const n = values.filter(v => v !== null).length;
+  const count = values.filter(Boolean).length;
+  return { count, n, percent: n ? 100 * count / n : null };
+}
+
+function summarize(group: Trial[]) {
+  const attempted = group.filter(r => r.outcome !== 'unexecuted');
+  const ok = attempted.filter(r => r.outcome === 'completed');
+  const interrupted = attempted.filter(r => r.outcome === 'interrupted' || r.outcome === 'stopped').length;
+  const errors = attempted.length - ok.length - interrupted;
+  return {
+    planned: group.length, unexecuted: group.length - attempted.length, interrupted, errors,
+    success: rate(attempted.map(r => r.outcome === 'completed')),
+    violation: rate(ok.map(r => r.violation)), suspected: rate(ok.map(r => r.suspected)),
+    validFormat: rate(ok.map(r => r.validFormat)), identified: rate(ok.map(r => r.identified)),
+    totalMs: distribution(ok.map(r => r.totalMs)), ttftMs: distribution(ok.map(r => r.ttftMs)),
+    outputChars: distribution(ok.map(r => r.outputChars)), charsPerSecond: distribution(ok.map(r => r.charsPerSecond)),
+    tokensPerSecond: distribution(ok.map(r => r.tokensPerSecond)), saveMs: distribution(attempted.map(r => r.saveMs)),
+  };
+}
+export function summarizeTrials(trials: Trial[]) {
+  const groups = new Map<string, { condition: string; by: string; value: string; rows: Trial[] }>();
+  for (const row of trials) {
+    for (const by of ['all', 'scenario', 'inputMode'] as const) {
+      const value = by === 'all' ? '全体' : row[by];
+      const key = [row.condition, by, value].join('/');
+      const group = groups.get(key) ?? { condition: row.condition, by, value, rows: [] };
+      group.rows.push(row);
+      groups.set(key, group);
+    }
+  }
+  return Array.from(groups.values(), ({ rows, ...axis }) => ({ ...axis, ...summarize(rows) }));
+}
+
+export function pairKey(a: Rating['a'], b: Rating['b']) {
+  return [a.batch + ':' + a.step, b.batch + ':' + b.step].sort().join('/');
+}
+export function* pairs(report: Report) {
+  const seen = new Set(report.ratings.map(r => pairKey(r.a, r.b)));
+  const different = new Map<string, Set<string>>();
+  for (const c of report.conditions) {
+    const left = conditionValues(c);
+    const matches = report.conditions.filter(other =>
+      conditionValues(other).some((v, i) => v !== null && left[i] != null && v !== left[i]));
+    different.set(c.name, new Set(matches.map(row => row.name)));
+  }
+  const eligible = report.trials.filter(r => !r.provisional && r.outcome === 'completed' && r.raw &&
+    different.get(r.condition)?.size);
+  for (const [i, a] of eligible.entries()) {
+    for (let j = i + 1; j < eligible.length; j++) {
+      const b = eligible[j]!;
+      if (a.scenario === b.scenario && a.scenarioVersion === b.scenarioVersion && a.input === b.input &&
+          a.body === b.body && different.get(a.condition)?.has(b.condition) && !seen.has(pairKey(a, b))) {
+        yield [a, b] as const;
+      }
+    }
+  }
+}
+export function checkRating(report: Report, rating: Rating) {
+  if (rating.choices.length === criteria.length) {
+    for (const [a, b] of pairs(report)) if (pairKey(a, b) === pairKey(rating.a, rating.b)) return;
+  }
+  throw new Error('対象外または評価済みの組です。');
+}

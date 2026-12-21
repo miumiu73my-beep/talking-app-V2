@@ -10,3 +10,16 @@
 .comparison-results pre { white-space: pre-wrap; font: inherit; }
 .comparison [role=alert] { color: var(--accent); font-weight: 600; }
 @media (min-width: 810px) { .comparison-layout { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); } }
+.comparison fieldset { border: none; padding: 8px 0 0; }
+.comparison-analysis { border-block: 1px solid var(--stroke); margin-block: 20px; padding-bottom: 12px; }
+.comparison-analysis details, .comparison-panel details { margin-block: 8px; }
+.comparison-files { display: grid; gap: 5px; flex: 1 1 160px; }
+.comparison-scroll { overflow: auto; margin-block: 12px; }
+.comparison-scroll table { width: 100%; border-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.comparison-scroll th, .comparison-scroll td { padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--stroke); }
+.comparison-scroll th { background: var(--panel); }
+.comparison-scroll th:first-child { position: sticky; left: 0; text-align: left; }
+dialog[aria-label="条件を伏せて比較"] { background: var(--surface); color: var(--ink); width: min(94vw, 940px); max-height: 90vh; border: none; border-radius: 14px; }
+dialog[aria-label="条件を伏せて比較"]::backdrop { background: var(--panel); }
+.comparison-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.comparison-pair pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }

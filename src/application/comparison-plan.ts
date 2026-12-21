@@ -3,29 +3,36 @@ import type { Shape } from '../core/domain/schema.ts';
 import { buildInfo } from '../core/build-info.ts';
 import { defaultContext } from '../llm/context-budget.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
+import { emptyHost, hostRule, measurement, writes } from './comparison-record.ts';
+import type { Host } from './comparison-record.ts';
 
+declare const __BUILD_SHA__: string | null;
 export const modes = { single: '単発', quick: '簡易', standard: '標準', detailed: '詳細' } as const;
 export type Mode = keyof typeof modes;
 export const counts = { single: 1, quick: 3, standard: 25, detailed: 125 } as const;
 export const conditions = Object.freeze({
-  protocol: 'A-1-3.1', app: buildInfo.version, sdk: buildInfo.sdkVersion,
+  protocol: 'A-1-4.1', commit: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null, app: buildInfo.version, sdk: buildInfo.sdkVersion,
   format: 'number', preset: 'standard', context: defaultContext,
 });
 const step = object({ roomId: id, inputId: id, repetition: integer });
-const result = object({
+const resultFields = {
   generationId: nullable(id), raw: string, issues: array(text),
   outcome: oneOf('completed', 'failed', 'stopped', 'interrupted', 'timeout', 'budget'),
-});
-export const batchRule = object({
+};
+const result = object({ ...resultFields, metrics: nullable(measurement), saves: writes });
+const settings = { protocol: text, app: text, sdk: text, format: text, preset: text, context: integer };
+const common = {
   id, createdAt: instant, mode: oneOf('single', 'quick', 'standard', 'detailed'),
-  settings: object({ protocol: text, app: text, sdk: text, format: text, preset: text, context: integer }),
-  steps: array(step), results: array(result), state: oneOf('ready', 'paused', 'completed', 'ended'),
-});
+  steps: array(step), state: oneOf('ready', 'paused', 'completed', 'ended'),
+};
+export const oldBatch = object({ ...common, settings: object(settings), results: array(object(resultFields)) });
+export const batchRule = object({ ...common, settings: object({ ...settings, commit: nullable(text) }),
+  host: hostRule, results: array(result) });
 export type Batch = Shape<typeof batchRule>;
 export type TrialResult = Shape<typeof result>;
 type Room = { roomId: string; scenarioId: string; inputs: ComparisonScenario['inputs'] };
 
-export function makeBatch(mode: Mode, rooms: Room[], inputId: string): Batch {
+export function makeBatch(mode: Mode, rooms: Room[], inputId: string, host: Host = emptyHost()): Batch {
   const steps: Batch['steps'] = [];
   const singleRoom = mode === 'quick' || mode === 'single';
   const repetitions = mode === 'detailed' ? 5 : mode === 'quick' ? 3 : 1;
@@ -37,7 +44,7 @@ export function makeBatch(mode: Mode, rooms: Room[], inputId: string): Batch {
     }
   }
   if (steps.length !== counts[mode]) throw new Error('試験条件が不正です。');
-  return { id: crypto.randomUUID(), createdAt: new Date().toISOString(), mode, settings: { ...conditions },
+  return { id: crypto.randomUUID(), createdAt: new Date().toISOString(), mode, host, settings: { ...conditions },
     steps, results: [], state: 'ready' };
 }
 

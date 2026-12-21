@@ -177,7 +177,7 @@ try {
             const { filename } = wire.data;
             reply = { event: 'on_read_file_response', data: { filename, content_base64: files.get(filename)?.toString('base64') ?? null } };
           } else if (enableGeneration && wire.cmd === 'get_execution_context') {
-            reply = { event: 'on_get_execution_context_response', data: { app_version: '7.8.1' } };
+            reply = { event: 'on_get_execution_context_response', data: { app_version: '7.8.1', character: { name: 'PRIVATE_HOST' }, session_id: 'PRIVATE_ID' } };
           } else if (wire.cmd.startsWith('send_message')) {
             generationRequests.push(wire);
             if (!enableGeneration || wire.cmd !== 'send_message_v2') throw new Error('Unexpected generation command: ' + wire.cmd);
@@ -600,11 +600,11 @@ const send=button("送信",chat); send.click(); send.click();`);
         await evaluate(setup + 'choose("試験モード","' + caption + '",panel);');
         assert.ok(await evaluate(setup + 'return panel.innerText.includes("予定 ' + count + ' 生成");'));
       }
-      await evaluate(setup + 'choose("シナリオ","港の朝",panel); choose("固定入力例","行動",panel); button("テストルームを作成",panel).click();');
+      await evaluate(setup + 'choose("シナリオ","港の朝",panel); choose("固定入力例","行動",panel); field("モデル",panel).value="Model-A"; field("Temperature",panel).value="0"; button("テストルームを作成",panel).click();');
       await until(setup + 'return panel.innerText.includes("0 / 3") && !button("診断に戻る",panel).disabled;', 'comparison room not created');
       assert.equal(generationRequests.length, base);
       assert.ok(await evaluate(setup + 'return button("試験を開始",panel).disabled;'));
-      await evaluate(setup + 'panel.querySelector("input").click(); button("試験を開始",panel).click();');
+      await evaluate(setup + 'panel.querySelector("input[type=checkbox]").click(); button("試験を開始",panel).click();');
       await until(setup + 'return !button("中断",panel).disabled;', 'comparison not running');
       for (let i = 0; i < 60 && generationRequests.length === base; i++) await delay(50);
       assert.equal(generationRequests.length, base + 1, await evaluate(setup + 'return panel.innerText;'));
@@ -625,17 +625,48 @@ const send=button("送信",chat); send.click(); send.click();`);
         await captureEditor('comparison-' + width, 'window.scrollTo(0,0);');
       }
       assert.equal(generationRequests.length, base + 1);
-      await evaluate(setup + 'panel.querySelector("input").click(); button("再開",panel).click();');
+      await evaluate(setup + 'panel.querySelector("input[type=checkbox]").click(); button("再開",panel).click();');
       await until(setup + 'return panel.querySelectorAll(".comparison-results details").length === 3;', 'resume failed');
       assert.equal(generationRequests.length, base + 3);
       assert.deepEqual(JSON.parse(generationRequests[base].data).messages, JSON.parse(generationRequests[base + 2].data).messages);
+      await evaluate(setup + 'choose("試験モード","単発",panel); field("モデル",panel).value="Model-B"; button("テストルームを作成",panel).click();');
+      await until(setup + 'return panel.innerText.includes("0 / 1") && !button("診断に戻る",panel).disabled;', 'second condition missing');
+      await evaluate(setup + 'panel.querySelector("input[type=checkbox]").click(); button("固定入力を送信",panel).click();');
+      await until(setup + 'return !!button("条件を伏せて比較",panel);', 'blind comparison missing');
+      assert.equal(generationRequests.length, base + 4);
+      await evaluate(setup + 'choose("集計対象","入力　行動",panel); button("条件を伏せて比較",panel).click();');
+      assert.equal(await evaluate(setup + 'return panel.querySelector("table tr").cells.length;'), 3);
+      assert.ok(await evaluate('const d=document.querySelector("dialog[open]");return d.querySelectorAll("pre").length===2 && !d.innerText.includes("Model-") && d.querySelectorAll("select").length===6;'));
+      await evaluate('const d=document.querySelector("dialog[open]"); choose("総合的な好み","A",d); button("評価を保存",d).click();');
+      await until(setup + 'return panel.innerText.includes("評価済み 1組");', 'rating not saved');
+      await evaluate(setup + 'button("条件を伏せて比較",panel).click(); button("この組をスキップ").click();');
+      await until(setup + 'return panel.innerText.includes("スキップ 1組");', 'skip missing');
+      for (const [label, ext] of [['Markdown', 'md'], ['CSV', 'csv'], ['JSON', 'json']]) {
+        await evaluate(setup + 'button("' + label + 'を保存",panel).click();');
+        await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'file not saved');
+        const file = [...files].find(([name]) => name.startsWith('talking-novel-comparison-') && name.endsWith('.' + ext));
+        assert.ok(file);
+        const data = file[1].toString('utf8');
+        assert.doesNotMatch(data, /PRIVATE_HOST|PRIVATE_ID|灯台の物語|冬🌙|春🌸|�/);
+        assert.match(data, /Model-A/);
+        assert.match(data, /Model-B/);
+        if (ext === 'json') {
+          const r = JSON.parse(data);
+          assert.equal(r.ratings.length, 2);
+          assert.equal(r.conditions[0].host.temperature, 0);
+          assert.equal(r.conditions[0].host.laylaSource, 'SDK');
+          assert.match(r.conditions[0].settings.commit, /^[0-9a-f]{40}$/);
+          assert.equal(r.trials.length, 4);
+          assert.ok(r.trials.every(row => row.stopReason === 'SDK/stop' && row.saveMs > 0 && row.ttftMs > 0));
+        }
+      }
       acceptDialog = true;
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');
       acceptDialog = false;
       await evaluate(setup + 'button("診断に戻る",panel).click();');
       assert.ok(await evaluate('return !screen("settings").hidden;'));
-      console.log('Comparison: mode counts, consent, automatic input, pause, reload, manual resume, history, reset and responsive widths verified.');
+      console.log('Comparison: mode counts, consent, automatic input, pause, reload, manual resume, history, multiple conditions, blind ratings, skip, local files, privacy, reset and responsive widths verified.');
     }
 
     async function exerciseMock() {

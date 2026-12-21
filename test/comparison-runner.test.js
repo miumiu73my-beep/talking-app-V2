@@ -4,6 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { SQLiteComparisons } from '../src/adapters/sqlite-comparisons.ts';
 import { ComparisonRuns } from '../src/application/comparison-runs.ts';
 import { ComparisonRunner } from '../src/application/comparison-runner.ts';
+import { emptyHost } from '../src/application/comparison-record.ts';
+import { comparisonFile } from '../src/application/comparison-export.ts';
+import { story } from './domain-fixture.js';
 import { Chat } from '../src/application/chat.ts';
 import { ChatGeneration } from '../src/application/chat-generation.ts';
 import { Saves } from '../src/application/saves.ts';
@@ -59,6 +62,12 @@ test('detailed trial runs 125 independent generations with repeatable requests a
   const saved = (await open()).runs.trials()[0];
   assert.equal(saved.state, 'completed');
   assert.equal(saved.results.length, 125);
+  const report = (await open()).runs.report();
+  assert.equal(report.summaries[0].success.n, 125);
+  assert.equal(report.summaries[0].saveMs.n, 125);
+  assert.equal(report.summaries[0].ttftMs.n, 125);
+  assert.equal(JSON.parse(comparisonFile(report, 'json').content).trials.length, 125);
+  assert.ok(report.trials.every(r => r.writes.length === 4 && r.saveMs >= 0));
   assert.equal(requests.length, 125);
   assert.equal(runs.list().length, 5);
   assert.equal(new Set(requests.map(row => JSON.stringify(row))).size, 25);
@@ -135,6 +144,10 @@ test('a crash during dispatch never replays the interrupted request or starts wi
   await started.promise;
   const fresh = await open();
   assert.equal(fresh.runs.trials()[0].state, 'paused');
+  const prior = fresh.runs.report();
+  assert.equal(prior.trials[0].provisional, true);
+  assert.equal(prior.summaries[0].interrupted, 1);
+  assert.equal(prior.summaries[0].unexecuted, 2);
   await assert.rejects(fresh.runner.play(id, true));
   assert.equal(requests.length, 1);
   await fresh.runs.confirmHostRestart();
@@ -232,4 +245,88 @@ test('loading a version-one test archive keeps its rooms when creating and reope
   const fresh = await open();
   assert.deepEqual(fresh.runs.read(standalone), room);
   assert.equal(fresh.runs.trials()[0].steps.length, 25);
+});
+
+test('host metadata is frozen without changing generation and ratings persist only in comparison storage', async t => {
+  const { open, requests } = setup(t, async () => ({ ...reply('C1: 港の朝🌊'), sdkFinish: 'stop' }));
+  const { runs, runner, normal } = await open();
+  normal.edit(data => Object.assign(data, story()));
+  await normal.flush();
+  const host = { ...emptyHost(), model: 'Model', temperature: 0, hostContext: 32768 };
+  for (const temp of [0, 0.7]) {
+    host.temperature = temp;
+    const id = await runs.prepare('quick', 'harbor', 'harbor-dialogue', host);
+    await runner.play(id, true);
+  }
+  assert.deepEqual(requests[0], requests[3]);
+  const report = runs.report();
+  assert.equal(report.trials[0].stopReason, 'SDK/stop');
+  assert.equal(report.trials[0].identified, true);
+  assert.equal(report.trials[0].tokensPerSecond, null);
+  assert.equal(report.conditions[0].host.temperature, 0);
+  assert.equal(report.conditions[1].host.temperature, 0.7);
+  assert.equal(report.conditions[0].settings.context, 8192);
+  assert.equal(report.conditions[0].host.hostContext, 32768);
+  for (const format of ['md', 'json', 'csv']) {
+    assert.doesNotMatch(comparisonFile(report, format).content, /こんにちは🎆|花火🎆|別の表現/);
+  }
+  const a = { batch: 0, step: 0 };
+  const b = { batch: 1, step: 0 };
+  const choices = ['A', 'B', 'skip', 'A', 'tie', 'B'];
+  await assert.rejects(runs.rate({ a, b, choices: [] }));
+  await assert.rejects(runs.rate({ a, b: { batch: 0, step: 1 }, choices }));
+  await runs.rate({ a, b, choices });
+  const fresh = (await open()).runs;
+  await assert.rejects(fresh.rate({ a: b, b: a, choices }));
+  assert.deepEqual(fresh.report().ratings, [{ a, b, choices }]);
+  await fresh.reset();
+  assert.deepEqual((await open()).runs.report().ratings, []);
+});
+
+test('legacy v2 comparison history retains raw outcomes with unavailable timings and cannot mix builds', async t => {
+  const { open, db } = setup(t);
+  const { runs, runner } = await open();
+  const id = await runs.prepare('quick', 'harbor', 'harbor-dialogue');
+  await runner.play(id, true, () => runner.pause());
+  const payload = JSON.parse(db.prepare('SELECT payload FROM tnv2_comparisons').get().payload);
+  payload.version = 2;
+  delete payload.ratings;
+  const [plan] = payload.batches;
+  delete plan.host;
+  delete plan.settings.commit;
+  plan.settings.protocol = 'A-1-3.1';
+  delete plan.results[0].metrics;
+  delete plan.results[0].saves;
+  db.prepare('UPDATE tnv2_comparisons SET payload=?').run(JSON.stringify(payload));
+  const fresh = await open();
+  const report = fresh.runs.report();
+  assert.equal(report.trials[0].raw, reply().content);
+  assert.equal(report.trials[0].saveMs, null);
+  assert.equal(report.trials[0].ttftMs, null);
+  assert.equal(report.conditions[0].settings.commit, null);
+  await assert.rejects(fresh.runner.play(id, true), /試験条件/);
+  await fresh.runs.end(id);
+  assert.equal((await open()).runs.report().trials[0].raw, reply().content);
+});
+
+test('SDK version is preferred, falls back to manual and a changed SDK-reported host blocks resume', async t => {
+  const { open } = setup(t);
+  const { runs } = await open();
+  let version;
+  let calls = 0;
+  const runner = new ComparisonRunner(runs, {
+    connection: () => 'layla-bridge', stream: async () => { calls++; return reply(); },
+    laylaVersion: async () => { if (!version) throw new Error('offline'); return version; },
+  });
+  const manual = { ...emptyHost(), layla: '7.7.1' };
+  assert.equal((await runner.register(manual)).laylaSource, '手動');
+  version = '7.8.1';
+  const host = await runner.register(manual);
+  assert.equal(host.layla, version);
+  assert.equal(host.laylaSource, 'SDK');
+  const id = await runs.prepare('quick', 'harbor', 'harbor-dialogue', host);
+  await runner.play(id, true, () => runner.pause());
+  version = '7.9.0';
+  await assert.rejects(runner.play(id, true), /Layla版/);
+  assert.equal(calls, 1);
 });

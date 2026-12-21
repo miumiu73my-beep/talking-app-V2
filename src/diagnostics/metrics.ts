@@ -102,7 +102,7 @@ export function compareRoleplay(rows: readonly Metric[]) {
   });
 }
 
-function median(values: (number | null)[]): number | null {
+export function median(values: (number | null)[]): number | null {
   const sorted = values.filter((value): value is number => value !== null).sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   if (sorted.length % 2 === 1) return sorted[middle] ?? null;

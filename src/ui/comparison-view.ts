@@ -2,6 +2,9 @@ import { counts, modes } from '../application/comparison-runner.ts';
 import type { Batch, ComparisonRunner, Mode, TrialResult } from '../application/comparison-runner.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { action, element, label } from './character-dom.ts';
+import { inputNames as inputs } from '../application/comparison-report.ts';
+import { conditionText, trialText } from '../application/comparison-export.ts';
+import { analysis, registration } from './comparison-analysis.ts';
 import './comparison.css';
 
 const states = { ready: '作成済み', paused: '中断中', completed: '完了', ended: '終了' };
@@ -9,7 +12,6 @@ const outcomes = { completed: '生成完了', failed: '生成失敗', stopped: '
   timeout: '時間切れ', budget: '文脈予算超過' };
 const issues: Record<string, string> = { control: '操作権違反', suspect: '代筆の疑い', pace: '進行の警告',
   format: '形式違反', speaker: '話者不明', kind: '種類不一致', incomplete: '未完了' };
-const inputs = { dialogue: '台詞', free: '自由入力', action: '行動', thought: '心の声', direction: '進行指示' };
 
 function verdict(result: TrialResult) {
   return [outcomes[result.outcome], ...result.issues.map(issue => issues[issue] ?? issue)].join(' ／ ');
@@ -31,15 +33,20 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   const input = element('select');
   const sample = element('p', undefined, 'character-muted');
   const expected = element('p');
+  const form = registration(changeSetup);
   const create = action('テストルームを作成', () => void perform(async () => {
-    if (!runs) return;
-    selected = await runs.prepare(mode.value as Mode, scenario.value, input.value);
+    if (!runs || !runner) return;
+    const host = await runner.register(form.read());
+    selected = await runs.prepare(mode.value as Mode, scenario.value, input.value, host);
     consent.checked = false;
     notice.textContent = '作成しました。開始するまで生成されません。';
   }), 'character-primary');
   setup.append(element('h3', '新しい試験'), label('試験モード', mode), label('シナリオ', scenario),
-    label('固定入力例', input), sample, expected, create);
+    label('固定入力例', input), sample, form.node, expected, create);
   const panel = element('div', undefined, 'comparison-panel');
+  const frozen = element('details');
+  const values = element('p');
+  frozen.append(element('summary', '保存した試験条件'), values);
   const history = element('select');
   const info = element('p', undefined, 'character-muted');
   const title = element('h3');
@@ -69,21 +76,23 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     void perform(async () => { await runs?.end(selected); consent.checked = false; });
   });
   buttons.append(start, pause, stop, end);
-  panel.append(label('試験履歴', history), title, bar, current, info, local, buttons, notice, warning);
+  panel.append(label('試験履歴', history), title, bar, current, info, frozen, local, buttons, notice, warning);
   layout.append(setup, panel);
   const results = element('div', undefined, 'comparison-results');
   const reset = action('試験データを初期化', () => {
     if (!window.confirm('すべての試験ルームと試験履歴を削除しますか？ 通常データと内蔵シナリオは残ります。')) return;
     void perform(async () => {
       await runs?.reset();
+      form.clear();
       selected = '';
       shown = '';
       consent.checked = false;
       notice.textContent = '試験データを初期化しました。';
     });
   });
+  const report = element('div');
   node.append(header, element('p', '合成シナリオ専用。各入力は同じ開始履歴から生成し、失敗もそのまま残します。', 'character-muted'),
-    layout, element('h3', '保存した応答'), results, reset);
+    layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
   let selected = '';
@@ -141,7 +150,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     }
     shown = selected;
     history.replaceChildren();
-    for (const row of batches.reverse()) {
+    for (const row of [...batches].reverse()) {
       const first = row.steps[0];
       const name = first && runs && row.steps.length < 5 ? runs.read(first.roomId).data.rooms[0]?.name : '全5場面';
       history.add(new Option(new Date(row.createdAt).toLocaleString('ja-JP') + '　' + modes[row.mode] +
@@ -149,7 +158,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     }
     history.value = selected;
     history.disabled = busy || !batch;
-    mode.disabled = busy;
+    form.controls.disabled = mode.disabled = busy;
     describe();
     create.disabled = disabled;
     leave.disabled = busy;
@@ -162,8 +171,20 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     warning.textContent = !runner ? '試験の実行にはLaylaとの接続が必要です。' :
       comparisonRetry || comparisonReload || storage !== 'saved' ? '診断に戻り、保存または読み込みを再試行してください。' :
       blocked ? '推論終了が未確認です。Laylaを完全に再起動し、診断で再起動を確認してください。' : '';
-    info.textContent = batch ? '人物番号・標準 ／ 文脈 ' + batch.settings.context +
-      ' ／ モデル・発熱・メモリは未取得。試験中はLayla本体の設定を変えないでください。' : '';
+    info.textContent = batch ? (batch.host.model ?? 'モデル未取得') + ' ／ ' + batch.settings.format + '・' +
+      batch.settings.preset + ' ／ 文脈 ' + batch.settings.context + '。Layla本体の設定を変えずに続けてください。' : '';
+    frozen.hidden = !batch;
+    values.textContent = batch ? conditionText(batch) : '';
+    report.replaceChildren();
+    let summary;
+    if (runs && batch && !busy) {
+      try { summary = runs.report(); }
+      catch { report.append(element('p', '内蔵データと照合できないため、集計・書き出しを停止しました。')); }
+    }
+    if (summary && runs) report.append(analysis(session, summary, disabled ? undefined : rating =>
+      void perform(async () => { await runs.rate(rating); notice.textContent = '評価を記録しました。'; })));
+    const selectedIndex = batches.findIndex(row => row.id === selected);
+    const rows = summary?.trials.filter(r => r.batch === selectedIndex);
     results.replaceChildren();
     const attempts = next && runs ? runs.read(next.roomId).data.generations : [];
     const pending = attempts[attempts.length - 1];
@@ -177,6 +198,8 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
       const detail = element('details');
       detail.append(element('summary', (i + 1) + '. ' + verdict(row) + '　' + stepName(step)),
         element('pre', row.raw || '本文なし'));
+      const metrics = rows?.[i];
+      if (metrics) detail.append(element('p', trialText(metrics), 'character-muted'));
       results.append(detail);
     });
   }

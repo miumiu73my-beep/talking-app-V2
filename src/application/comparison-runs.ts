@@ -1,4 +1,7 @@
-import { batchRule, makeBatch, validatePlans } from './comparison-plan.ts';
+import { emptyHost, ratingRule } from './comparison-record.ts';
+import type { Host, Rating } from './comparison-record.ts';
+import { buildReport, checkRating } from './comparison-report.ts';
+import { oldBatch, batchRule, makeBatch, validatePlans } from './comparison-plan.ts';
 import type { Batch, Mode, TrialResult } from './comparison-plan.ts';
 import { encode, encodeJournal, JournalReplay } from '../core/domain/changes.ts';
 import { inputModes } from '../core/domain/conversation.ts';
@@ -18,13 +21,18 @@ const progress = object({ inputId: id, repetition: integer, state: oneOf('ready'
 const run = object({ roomId: id, branchId: id, scenarioId: id, scenarioVersion: integer,
   inputs: array(comparisonInput), criteria: array(text), progress, data: dataset });
 const legacy = object({ version: oneOf(1), runs: array(run) });
-const archive = object({ version: oneOf(2), runs: array(run), batches: array(batchRule) });
+const previous = object({ version: oneOf(2), runs: array(run), batches: array(oldBatch) });
+const archive = object({ version: oneOf(3), runs: array(run), batches: array(batchRule), ratings: array(ratingRule) });
 type Run = Shape<typeof run>;
 type Progress = Shape<typeof progress>;
 
 function decode(payload: string) {
   const parsed: unknown = JSON.parse(payload);
-  const value = legacy(parsed) ? { version: 2, runs: parsed.runs, batches: [] } : parsed;
+  const value = legacy(parsed) ? { version: 3, runs: parsed.runs, batches: [], ratings: [] } :
+    previous(parsed) ? { version: 3, runs: parsed.runs, ratings: [], batches: parsed.batches.map(plan => ({
+      ...plan, settings: { ...plan.settings, commit: null }, host: emptyHost(),
+      results: plan.results.map(result => ({ ...result, metrics: null, saves: [] })),
+    })) } : parsed;
   if (!archive(value)) throw new Error('Invalid comparison archive');
   const rooms = new Set<string>();
   for (const item of value.runs) {
@@ -57,6 +65,7 @@ type StepAction = (saves: Saves, scope: { roomId: string; branchId: string },
   input: Run['inputs'][number], messageId: string) => Promise<TrialResult | null>;
 
 export class ComparisonRuns {
+  private ratings: Rating[] = [];
   private batches: Batch[] = [];
   private readonly port: ComparisonPort;
   private readonly normal: Saves;
@@ -84,9 +93,10 @@ export class ComparisonRuns {
     this.busy = true;
     try {
       const head = await this.port.read();
-      const saved = head ? decode(head.payload) : { runs: [], batches: [] };
+      const saved = head ? decode(head.payload) : { runs: [], batches: [], ratings: [] };
       this.runs = saved.runs;
       this.batches = saved.batches;
+      this.ratings = saved.ratings;
       this.revision = head?.revision ?? 0;
     } finally { this.busy = false; }
   }
@@ -118,9 +128,9 @@ export class ComparisonRuns {
     finally { this.busy = false; release(); }
   }
 
-  private async save(runs: Run[], operationId: string = crypto.randomUUID(), batches = this.batches) {
+  private async save(runs: Run[], operationId: string = crypto.randomUUID(), batches = this.batches, ratings = this.ratings) {
     if (this.pending) throw new Error('Retry comparison save first');
-    const payload = encode({ version: 2, runs, batches });
+    const payload = encode({ version: 3, runs, batches, ratings });
     const validated = decode(payload);
     this.pending = { revision: this.revision + 1, operationId, payload };
     await this.commitPending(validated);
@@ -141,6 +151,7 @@ export class ComparisonRuns {
     }
     this.runs = validated.runs;
     this.batches = validated.batches;
+    this.ratings = validated.ratings;
     this.revision = head.revision;
     this.pending = undefined;
   }
@@ -182,9 +193,21 @@ export class ComparisonRuns {
     });
   }
 
-  reset() { return this.exclusive(() => this.save([], undefined, [])); }
+  reset() { return this.exclusive(() => this.save([], undefined, [], [])); }
 
   trials() { return this.loaded ? structuredClone(this.batches) : []; }
+
+  report() {
+    return buildReport(this.trials(), this.current(), structuredClone(this.ratings));
+  }
+
+  rate(rating: Rating) {
+    return this.exclusive(async () => {
+      if (!ratingRule(rating)) throw new Error('評価形式が不正です。');
+      checkRating(this.report(), rating);
+      await this.save(this.current(), undefined, this.batches, [...this.ratings, rating]);
+    });
+  }
 
   private plan(id: string) {
     const plan = this.batches.find(row => row.id === id);
@@ -192,7 +215,7 @@ export class ComparisonRuns {
     return plan;
   }
 
-  prepare(mode: Mode, scenarioId: string, inputId: string) {
+  prepare(mode: Mode, scenarioId: string, inputId: string, host?: Host) {
     return this.exclusive(async () => {
       const all = mode === 'standard' || mode === 'detailed';
       const rooms = comparisonScenarios().filter(row => all || row.id === scenarioId).map(fixture => {
@@ -200,7 +223,7 @@ export class ComparisonRuns {
         const progress: Progress = { inputId: all ? item.inputs[0]!.id : inputId, repetition: 1, state: 'ready' };
         return { ...item, progress };
       });
-      const plan = makeBatch(mode, rooms, inputId);
+      const plan = makeBatch(mode, rooms, inputId, host);
       await this.save([...this.current(), ...rooms], undefined, [...this.batches, plan]);
       return plan.id;
     });
@@ -231,13 +254,14 @@ export class ComparisonRuns {
         const room = this.read(step.roomId);
         const input = room.inputs.find(row => row.id === step.inputId);
         if (!input) throw new Error('固定入力が見つかりません。');
+        const writes: number[] = [];
         const result = await this.useRoom(room.roomId, (saves, scope) =>
-          action(saves, scope, input, plan.id + '-' + index));
+          action(saves, scope, input, plan.id + '-' + index), writes);
         if (!result) break;
         const item = this.read(room.roomId);
         // Keep the durable gate even when a stopped/error result has been counted.
         if (!item.data.generations.some(row => row.nativeEnd === 'unknown')) clearAttempt(item);
-        const results = [...plan.results, result];
+        const results = [...plan.results, { ...result, saves: writes }];
         const state = results.length === plan.steps.length ? 'completed' : 'paused';
         item.progress = { inputId: step.inputId, repetition: step.repetition, state };
         await this.savePlan({ ...plan, results, state }, this.current().map(row => row.roomId === item.roomId ? item : row));
@@ -261,17 +285,20 @@ export class ComparisonRuns {
     });
   }
 
-  private async useRoom<T>(roomId: string, use: (saves: Saves, scope: { roomId: string; branchId: string }) => Promise<T>) {
+  private async useRoom<T>(roomId: string,
+    use: (saves: Saves, scope: { roomId: string; branchId: string }) => Promise<T>, writes?: number[]) {
     const item = this.read(roomId);
     let live = true;
     const saves = new Saves({
       load: async () => ({ revision: this.revision, data: item.data }),
       commit: async batch => {
         if (!live || batch.expectedRevision !== this.revision) throw new StorageConflict();
+        const started = performance.now();
         const replay = new JournalReplay(item.data);
         replay.apply(JSON.parse(encodeJournal(batch.changes)));
         const next = replay.read();
         await this.save(this.current().map(row => row.roomId === roomId ? { ...item, data: next } : row), batch.operationId);
+        writes?.push(performance.now() - started);
         item.data = next;
         return this.revision;
       },

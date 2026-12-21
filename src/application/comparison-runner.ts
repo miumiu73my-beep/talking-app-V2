@@ -1,3 +1,5 @@
+import { measure, version } from './comparison-record.ts';
+import type { Host } from './comparison-record.ts';
 import { Chat } from './chat.ts';
 import { ChatGeneration } from './chat-generation.ts';
 import { Generate } from './generate.ts';
@@ -9,11 +11,11 @@ import type { Generation } from '../core/domain/conversation.ts';
 export { counts, modes } from './comparison-plan.ts';
 export type { Mode, Batch, TrialResult } from './comparison-plan.ts';
 
-function result(chat: ChatGeneration, scope: { roomId: string; branchId: string }, candidate: Generation): TrialResult {
+function result(chat: ChatGeneration, scope: { roomId: string; branchId: string }, candidate: Generation, metrics: TrialResult['metrics'] = null): TrialResult {
   const review = chat.review(scope, candidate.id);
   const outcome = candidate.error === 'timeout' ? 'timeout' :
     candidate.state === 'pending' || candidate.state === 'streaming' ? 'interrupted' : candidate.state;
-  return { generationId: candidate.id, raw: candidate.raw, outcome,
+  return { metrics, saves: [], generationId: candidate.id, raw: candidate.raw, outcome,
     issues: [...new Set(review.issues.map(issue => issue.kind))] };
 }
 
@@ -27,6 +29,15 @@ export class ComparisonRunner {
   constructor(runs: ComparisonRuns, llm: LlmPort) {
     this.runs = runs;
     this.llm = llm;
+  }
+
+  async register(manual: Host): Promise<Host> {
+    const host: Host = { ...manual, laylaSource: manual.layla ? '手動' : null };
+    try {
+      const value = await this.llm.laylaVersion?.();
+      if (version(value)) return { ...host, layla: value, laylaSource: 'SDK' };
+    } catch { /* The version is optional on older hosts. */ }
+    return host;
   }
 
   get running() { return this.executing; }
@@ -43,8 +54,15 @@ export class ComparisonRunner {
     this.halt = false;
     this.executing = true;
     try {
+      if (batch.host.laylaSource === 'SDK') {
+        const current = await this.register(batch.host);
+        if (current.laylaSource !== 'SDK' || current.layla !== batch.host.layla) {
+          throw new Error('保存したLayla版との一致を確認できません。接続と試験条件を確認してください。');
+        }
+      }
       await this.runs.execute(id, async (saves, scope, input, messageId) => {
-        const engine = new Generate(this.llm, saves);
+        let metrics: TrialResult['metrics'] = null;
+        const engine = new Generate(this.llm, saves, { report: event => { metrics = measure(event); } });
         const chat = new ChatGeneration(engine, saves);
         const { settings } = batch;
         if (chat.mode(scope) !== settings.format || chat.quality(scope).preset !== settings.preset ||
@@ -63,12 +81,12 @@ export class ComparisonRunner {
         }
         if (this.halt) return null;
         if (chat.prepare(scope).budget.reason) {
-          return { generationId: null, outcome: 'budget', issues: [], raw: '' };
+          return { metrics: null, saves: [], generationId: null, outcome: 'budget', issues: [], raw: '' };
         }
         this.active = engine;
         const candidate = await chat.run(scope, confirmed, messageId);
         this.active = undefined;
-        return result(chat, scope, candidate);
+        return result(chat, scope, candidate, metrics);
       }, () => this.halt, changed);
     } finally {
       this.active = undefined;

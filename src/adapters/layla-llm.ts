@@ -17,6 +17,13 @@ export class LaylaLlm implements LlmPort {
 
   connection(): Connection { return this.bridge() ? 'layla-bridge' : 'unavailable'; }
 
+  async laylaVersion() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try { return (await this.sdk.contextual.getExecutionContext({ signal: controller.signal })).app_version; }
+    finally { clearTimeout(timer); }
+  }
+
   async stream(messages: readonly LlmMessage[], receive: (event: StreamEvent) => void, signal: AbortSignal): Promise<StreamResult> {
     if (!this.bridge()) throw new Error('Layla bridge is unavailable');
     const stream = this.sdk.chat.completions.stream({
@@ -36,6 +43,7 @@ export class LaylaLlm implements LlmPort {
     const final = await stream.finalChatCompletion();
     const choice = final.choices[0];
     return { content: choice?.message.content ?? '', terminal: signal.aborted || !choice ? 'unknown' : 'confirmed',
+      ...(choice && !signal.aborted ? { sdkFinish: choice.finish_reason } : {}),
       incomplete: choice?.finish_reason !== 'stop' };
   }
 }
