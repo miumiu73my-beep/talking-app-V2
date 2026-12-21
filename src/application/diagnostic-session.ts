@@ -1,3 +1,4 @@
+import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import { diagnosticIds } from '../core/domain/system-ids.ts';
 import { defaultWorld, scenarioDefaults } from '../core/domain/scenario-settings.ts';
 import { createRoomSnapshot } from '../core/domain/snapshot.ts';
@@ -13,6 +14,8 @@ const prompts = {
 };
 
 export class DiagnosticSession {
+  comparisonScenarios() { return comparisonScenarios(); }
+
   private busy = false;
   private reading: Promise<void> = Promise.resolve();
   private readonly refreshers: (() => void)[] = [];
