@@ -586,6 +586,58 @@ const send=button("送信",chat); send.click(); send.click();`);
       console.log('Ordinary chat with simulated Layla: explicit consent, budget, streaming, reviewed adoption, retry, persistence and native-stop gate verified.');
     }
 
+    async function exerciseComparison() {
+      const base = generationRequests.length;
+      await evaluate('go("settings");');
+      acceptDialog = true;
+      await evaluate('button("Laylaの完全再起動を確認").click();');
+      await until('return button("Laylaの完全再起動を確認").hidden;', 'restart acknowledgement failed');
+      acceptDialog = false;
+      await evaluate('button("比較試験").click();');
+      const setup = 'const panel=screen("comparison");';
+      await until(setup + 'return !panel.hidden && !button("テストルームを作成",panel).disabled;', 'comparison not ready');
+      for (const [caption, count] of [['標準',25],['詳細',125],['単発',1],['簡易',3]]) {
+        await evaluate(setup + 'choose("試験モード","' + caption + '",panel);');
+        assert.ok(await evaluate(setup + 'return panel.innerText.includes("予定 ' + count + ' 生成");'));
+      }
+      await evaluate(setup + 'choose("シナリオ","港の朝",panel); choose("固定入力例","行動",panel); button("テストルームを作成",panel).click();');
+      await until(setup + 'return panel.innerText.includes("0 / 3") && !button("診断に戻る",panel).disabled;', 'comparison room not created');
+      assert.equal(generationRequests.length, base);
+      assert.ok(await evaluate(setup + 'return button("試験を開始",panel).disabled;'));
+      await evaluate(setup + 'panel.querySelector("input").click(); button("試験を開始",panel).click();');
+      await until(setup + 'return !button("中断",panel).disabled;', 'comparison not running');
+      for (let i = 0; i < 60 && generationRequests.length === base; i++) await delay(50);
+      assert.equal(generationRequests.length, base + 1, await evaluate(setup + 'return panel.innerText;'));
+      await evaluate(setup + 'button("中断",panel).click();');
+      await until(setup + 'return panel.innerText.includes("1 / 3") && !!button("再開",panel);', 'trial did not pause');
+      assert.equal(generationRequests.length, base + 1);
+      assert.match(JSON.parse(generationRequests[base].data).messages.at(-1).content, /行動（人物3）/);
+      await call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      const nav = await call('Page.navigate', { url: loopbackOrigin + '/' });
+      await until('return location.origin !== "null" && document.readyState === "complete";', 'comparison reload failed');
+      await call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+      await call('Page.setDocumentContent', { frameId: nav.frameId, html: html.replace('</head>', inject + '</head>') });
+      await until('return screen("home")?.innerText.includes("保存済み");', 'comparison SQLite not ready');
+      await evaluate('go("settings"); button("比較試験").click();');
+      await until(setup + 'return panel.innerText.includes("1 / 3") && button("再開",panel)?.disabled;', 'manual resume not required');
+      for (const width of [390, 834]) {
+        await call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: true });
+        await captureEditor('comparison-' + width, 'window.scrollTo(0,0);');
+      }
+      assert.equal(generationRequests.length, base + 1);
+      await evaluate(setup + 'panel.querySelector("input").click(); button("再開",panel).click();');
+      await until(setup + 'return panel.querySelectorAll(".comparison-results details").length === 3;', 'resume failed');
+      assert.equal(generationRequests.length, base + 3);
+      assert.deepEqual(JSON.parse(generationRequests[base].data).messages, JSON.parse(generationRequests[base + 2].data).messages);
+      acceptDialog = true;
+      await evaluate(setup + 'button("試験データを初期化",panel).click();');
+      await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');
+      acceptDialog = false;
+      await evaluate(setup + 'button("診断に戻る",panel).click();');
+      assert.ok(await evaluate('return !screen("settings").hidden;'));
+      console.log('Comparison: mode counts, consent, automatic input, pause, reload, manual resume, history, reset and responsive widths verified.');
+    }
+
     async function exerciseMock() {
       const mock = await readFile(resolve(process.env.TNV_CHAT_MOCK_HTML), 'utf8');
       await call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
@@ -642,7 +694,7 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
     }
 
     assert.equal(generationRequests.length, 0, 'chat editing and catalog must not automatically send inference requests');
-    if (roleplay) await exerciseRoleplay();
+    if (roleplay) { await exerciseRoleplay(); await exerciseComparison(); }
     if (chats && process.env.TNV_CHAT_MOCK_HTML) await exerciseMock();
     if (scenarios) console.log('World → scenario → cast → episode → room save/retry → home resume verified in Chromium.');
     if (chats) console.log('Chat display modes, input, IME, draft restore, save retry and no real inference verified at 390/620/834/1194px.');

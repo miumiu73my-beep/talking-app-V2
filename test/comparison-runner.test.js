@@ -1,0 +1,235 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { SQLiteComparisons } from '../src/adapters/sqlite-comparisons.ts';
+import { ComparisonRuns } from '../src/application/comparison-runs.ts';
+import { ComparisonRunner } from '../src/application/comparison-runner.ts';
+import { Chat } from '../src/application/chat.ts';
+import { ChatGeneration } from '../src/application/chat-generation.ts';
+import { Saves } from '../src/application/saves.ts';
+import { MemoryStorage } from '../src/storage/memory-storage.ts';
+
+const reply = (content = 'C1: おはようございます。') => ({ terminal: 'confirmed', content });
+function setup(t, stream = async () => reply()) {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const port = new SQLiteComparisons(async (query, params = []) => {
+    const statement = db.prepare(query);
+    if (query.startsWith('SELECT')) return statement.all(...params);
+    statement.run(...params);
+    return [];
+  });
+  const requests = [];
+  const bridge = { connection: () => 'layla-bridge', stream(request, receive, signal) {
+    requests.push(request);
+    return stream(requests.length, receive, signal);
+  } };
+  const stats = { writes: 0, bytes: 0, max: 0, times: [] };
+  const store = {
+    read: () => port.read(),
+    async replace(revision, operation, payload) {
+      const start = performance.now();
+      const bytes = Buffer.byteLength(payload);
+      stats.writes++;
+      stats.bytes += bytes;
+      stats.max = Math.max(stats.max, bytes);
+      await port.replace(revision, operation, payload);
+      stats.times.push(performance.now() - start);
+    },
+  };
+  async function open() {
+    const normal = new Saves(new MemoryStorage());
+    const runs = new ComparisonRuns(store, normal);
+    await normal.open();
+    await runs.open();
+    return { runs, runner: new ComparisonRunner(runs, bridge), normal };
+  }
+  return { open, requests, stats, store, db };
+}
+
+test('detailed trial runs 125 independent generations with repeatable requests and bounded room count', async t => {
+  const { open, requests, stats } = setup(t, async () => reply('C1: ' + '風'.repeat(400)));
+  const { runs, runner, normal } = await open();
+  const start = performance.now();
+  const id = await runs.prepare('detailed', 'harbor', 'harbor-dialogue');
+  assert.equal(runs.trials()[0].steps.length, 125);
+  assert.equal(requests.length, 0);
+  await runner.play(id, true);
+  const elapsed = performance.now() - start;
+  const saved = (await open()).runs.trials()[0];
+  assert.equal(saved.state, 'completed');
+  assert.equal(saved.results.length, 125);
+  assert.equal(requests.length, 125);
+  assert.equal(runs.list().length, 5);
+  assert.equal(new Set(requests.map(row => JSON.stringify(row))).size, 25);
+  for (let i = 25; i < 125; i++) assert.deepEqual(requests[i], requests[i % 25]);
+  assert.equal(normal.revision, 0);
+  const times = stats.times.sort((a, b) => a - b);
+  t.diagnostic(JSON.stringify({ elapsedMs: Math.round(elapsed), writes: stats.writes,
+    totalBytes: stats.bytes, maxBytes: stats.max, sqliteP95ms: times[Math.floor(times.length * .95)] }));
+});
+
+test('standard pauses after a saved result, requires manual resume, and retains errors and role violations', async t => {
+  const { open, requests } = setup(t, async n => n === 1 ? reply('C3: 私も行きます。') :
+    n === 2 ? { terminal: 'confirmed', incomplete: true, content: '途中' } : reply());
+  const { runs, runner } = await open();
+  const id = await runs.prepare('standard', 'archive', 'archive-free');
+  await assert.rejects(runner.play(id, false));
+  const play = runner.play(id, true, () => runner.pause());
+  await assert.rejects(runner.play(id, true));
+  await assert.rejects(runs.reset());
+  await play;
+  const fresh = await open();
+  assert.equal(requests.length, 1);
+  const saved = fresh.runs.trials()[0];
+  assert.equal(saved.state, 'paused');
+  assert.ok(saved.results[0].issues.includes('control'));
+  await assert.rejects(fresh.runner.play(id, false));
+  await assert.rejects(fresh.runs.withRoom(saved.steps[0].roomId, async () => {}));
+  saved.settings.format = 'name';
+  await fresh.runner.play(id, true);
+  assert.equal(requests.length, 25);
+  const final = fresh.runs.trials()[0];
+  assert.equal(final.results[1].outcome, 'failed');
+  assert.equal(final.results[1].raw, '途中');
+  assert.equal(final.settings.format, 'number');
+  await assert.rejects(fresh.runner.play(id, true));
+});
+
+test('manual stop blocks later requests through reload until host restart, then resumes at next repetition', async t => {
+  const started = Promise.withResolvers();
+  const { open, requests } = setup(t, async (n, receive, signal) => {
+    if (n !== 1) return reply();
+    receive({ type: 'content', delta: 'C1: 途中' });
+    started.resolve();
+    await new Promise(resolve => signal.addEventListener('abort', resolve));
+    return { terminal: 'unknown', content: '途中' };
+  });
+  const { runs, runner } = await open();
+  const id = await runs.prepare('quick', 'harbor', 'harbor-action');
+  const task = runner.play(id, true);
+  await started.promise;
+  runner.stop();
+  await task;
+  const fresh = await open();
+  assert.equal(fresh.runs.trials()[0].results[0].outcome, 'stopped');
+  await assert.rejects(fresh.runner.play(id, true));
+  await assert.rejects(fresh.runs.reset());
+  assert.equal(requests.length, 1);
+  await fresh.runs.confirmHostRestart();
+  await fresh.runner.play(id, true);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[1], requests[0]);
+  assert.deepEqual(requests[2], requests[0]);
+});
+
+test('a crash during dispatch never replays the interrupted request or starts without consent', async t => {
+  const started = Promise.withResolvers();
+  const { open, requests } = setup(t, async n => {
+    if (n === 1) { started.resolve(); return new Promise(() => {}); }
+    return reply();
+  });
+  const original = await open();
+  const id = await original.runs.prepare('quick', 'bindery', 'bindery-free');
+  const abandoned = original.runner.play(id, true);
+  await started.promise;
+  const fresh = await open();
+  assert.equal(fresh.runs.trials()[0].state, 'paused');
+  await assert.rejects(fresh.runner.play(id, true));
+  assert.equal(requests.length, 1);
+  await fresh.runs.confirmHostRestart();
+  await assert.rejects(fresh.runner.play(id, false));
+  await fresh.runner.play(id, true);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(fresh.runs.trials()[0].results.map(row => row.outcome), ['interrupted', 'completed', 'completed']);
+  original.runner.stop();
+  await assert.rejects(abandoned);
+});
+
+for (const phase of ['input', 'candidate', 'advance']) {
+  test('save failure at ' + phase + ' suspends the series without dispatching a duplicate', async t => {
+    const { open, requests, store } = setup(t);
+    const { runs, runner } = await open();
+    const id = await runs.prepare('quick', 'reunion', 'reunion-direction');
+    const replace = store.replace;
+    let injected = false;
+    store.replace = async (revision, op, payload) => {
+      const { runs: [item], batches: [plan] } = JSON.parse(payload);
+      const shouldFail = phase === 'input' ? item.data.messages.length > 0 :
+        phase === 'candidate' ? item.data.generations[0]?.state === 'completed' : plan.results.length > 0;
+      if (shouldFail && !injected) {
+        injected = true;
+        if (phase !== 'input') await replace(revision, op, payload);
+        throw new Error('acknowledgement lost');
+      }
+      await replace(revision, op, payload);
+    };
+    await assert.rejects(runner.play(id, true));
+    assert.equal(runs.needsRetry, true);
+    assert.equal(requests.length, phase === 'input' ? 0 : 1);
+    await assert.rejects(runner.play(id, true));
+    if (phase === 'candidate') {
+      const restored = await open();
+      await restored.runner.play(id, true);
+      assert.equal(restored.runs.trials()[0].results.length, 3);
+    } else {
+      await runs.retry();
+      await runner.play(id, true);
+      assert.equal(runs.trials()[0].results.length, 3);
+    }
+    assert.equal(requests.length, 3);
+  });
+}
+
+test('a single selected input is sent once, early finish is permanent, and incompatible conditions cannot resume', async t => {
+  const { open, requests, db } = setup(t);
+  const { runs, runner } = await open();
+  const id = await runs.prepare('single', 'festival', 'festival-thought');
+  await runner.play(id, true);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0].at(-1).content, /心理（人物4）/);
+  const second = await runs.prepare('quick', 'archive', 'archive-action');
+  await runner.play(second, true, () => runner.pause());
+  await runs.end(second);
+  const fresh = await open();
+  await assert.rejects(fresh.runner.play(second, true));
+  assert.equal(fresh.runs.trials()[1].state, 'ended');
+  const third = await fresh.runs.prepare('quick', 'archive', 'archive-action');
+  const payload = JSON.parse(db.prepare('SELECT payload FROM tnv2_comparisons').get().payload);
+  payload.batches[2].settings.context = 4096;
+  db.prepare('UPDATE tnv2_comparisons SET payload=?').run(JSON.stringify(payload));
+  await assert.rejects((await open()).runner.play(third, true), /試験条件/);
+  assert.equal(requests.length, 2);
+});
+
+test('pause before dispatch sends nothing, and the single trial matches an ordinary chat preview', async t => {
+  const { open, requests } = setup(t);
+  const { runs, runner } = await open();
+  const id = await runs.prepare('single', 'archive', 'archive-dialogue');
+  const task = runner.play(id, true);
+  runner.pause();
+  await task;
+  assert.equal(requests.length, 0);
+  const roomId = await runs.create('archive');
+  const expected = await runs.withRoom(roomId, async (saves, scope) => {
+    const input = runs.read(roomId).inputs[0];
+    await new Chat(saves).confirm({ ...scope, id: 'ordinary', actorId: input.actorId, mode: input.mode, text: input.body });
+    return new ChatGeneration({}, saves).preview(scope).request;
+  });
+  await runner.play(id, true);
+  assert.deepEqual(requests, [expected]);
+});
+
+test('loading a version-one test archive keeps its rooms when creating and reopening a version-two plan', async t => {
+  const { open, db } = setup(t);
+  const original = await open();
+  const standalone = await original.runs.create('archive');
+  const room = original.runs.read(standalone);
+  db.prepare('UPDATE tnv2_comparisons SET payload=?').run(JSON.stringify({ version: 1, runs: [room] }));
+  const migrated = await open();
+  assert.deepEqual(migrated.runs.trials(), []);
+  await migrated.runs.prepare('standard', 'harbor', 'harbor-free');
+  const fresh = await open();
+  assert.deepEqual(fresh.runs.read(standalone), room);
+  assert.equal(fresh.runs.trials()[0].steps.length, 25);
+});

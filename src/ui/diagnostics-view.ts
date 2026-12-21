@@ -1,6 +1,6 @@
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 
-export function renderDiagnostics(session: DiagnosticSession): HTMLElement {
+export function renderDiagnostics(session: DiagnosticSession, compare: () => void): HTMLElement {
   const section = document.createElement('section');
   const heading = document.createElement('h2');
   heading.textContent = '診断';
@@ -33,7 +33,9 @@ export function renderDiagnostics(session: DiagnosticSession): HTMLElement {
   exportArea.readOnly = true;
   exportArea.setAttribute('aria-label', '診断の出力内容');
   controls.append(preset, run, stop, restart, retry, flush, txt, json, clear);
-  section.append(heading, status, details, localLabel, controls, metrics, note, exportArea);
+  const comparison = button('比較試験');
+  comparison.onclick = compare;
+  section.append(heading, comparison, status, details, localLabel, controls, metrics, note, exportArea);
   let busy = false;
   let generating = false;
 

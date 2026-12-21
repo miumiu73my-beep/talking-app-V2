@@ -1,0 +1,12 @@
+.comparison { overflow-wrap: anywhere; }
+.comparison-layout { display: grid; gap: 20px; margin-block: 20px; }
+.comparison-panel { min-width: 0; align-self: start; }
+.comparison-panel progress { width: 100%; accent-color: var(--accent); }
+.comparison .character-field:has(input[type=checkbox]) { flex-direction: row-reverse; justify-content: start; }
+.comparison .character-field input[type=checkbox] { width: 20px; height: 20px; flex-shrink: 0; }
+.comparison select { width: 100%; text-overflow: ellipsis; }
+.comparison-results { margin-bottom: 20px; max-height: 55vh; overflow-y: auto; }
+.comparison-results details { padding: 12px 4px; border-top: 1px solid var(--stroke); }
+.comparison-results pre { white-space: pre-wrap; font: inherit; }
+.comparison [role=alert] { color: var(--accent); font-weight: 600; }
+@media (min-width: 810px) { .comparison-layout { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); } }

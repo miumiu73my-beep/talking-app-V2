@@ -1,3 +1,5 @@
+import { batchRule, makeBatch, validatePlans } from './comparison-plan.ts';
+import type { Batch, Mode, TrialResult } from './comparison-plan.ts';
 import { encode, encodeJournal, JournalReplay } from '../core/domain/changes.ts';
 import { inputModes } from '../core/domain/conversation.ts';
 import { dataset } from '../core/domain/dataset.ts';
@@ -15,12 +17,14 @@ import { Saves } from './saves.ts';
 const progress = object({ inputId: id, repetition: integer, state: oneOf('ready', 'paused', 'completed') });
 const run = object({ roomId: id, branchId: id, scenarioId: id, scenarioVersion: integer,
   inputs: array(comparisonInput), criteria: array(text), progress, data: dataset });
-const archive = object({ version: oneOf(1), runs: array(run) });
+const legacy = object({ version: oneOf(1), runs: array(run) });
+const archive = object({ version: oneOf(2), runs: array(run), batches: array(batchRule) });
 type Run = Shape<typeof run>;
 type Progress = Shape<typeof progress>;
 
 function decode(payload: string) {
-  const value: unknown = JSON.parse(payload);
+  const parsed: unknown = JSON.parse(payload);
+  const value = legacy(parsed) ? { version: 2, runs: parsed.runs, batches: [] } : parsed;
   if (!archive(value)) throw new Error('Invalid comparison archive');
   const rooms = new Set<string>();
   for (const item of value.runs) {
@@ -37,10 +41,23 @@ function decode(payload: string) {
     }
     rooms.add(item.roomId);
   }
-  return value.runs;
+  validatePlans(value.batches, value.runs);
+  return value;
 }
 
+// Only the fixed history has sent records. The measured input and candidate
+// are never adopted into the starting context of the following trial.
+function clearAttempt(item: Run) {
+  item.data.messages = item.data.messages.filter(message => message.sent !== null);
+  item.data.generations = [];
+  item.data.drafts = [];
+}
+
+type StepAction = (saves: Saves, scope: { roomId: string; branchId: string },
+  input: Run['inputs'][number], messageId: string) => Promise<TrialResult | null>;
+
 export class ComparisonRuns {
+  private batches: Batch[] = [];
   private readonly port: ComparisonPort;
   private readonly normal: Saves;
   private runs: Run[] | undefined;
@@ -67,7 +84,9 @@ export class ComparisonRuns {
     this.busy = true;
     try {
       const head = await this.port.read();
-      this.runs = head ? decode(head.payload) : [];
+      const saved = head ? decode(head.payload) : { runs: [], batches: [] };
+      this.runs = saved.runs;
+      this.batches = saved.batches;
       this.revision = head?.revision ?? 0;
     } finally { this.busy = false; }
   }
@@ -99,15 +118,15 @@ export class ComparisonRuns {
     finally { this.busy = false; release(); }
   }
 
-  private async save(runs: Run[], operationId: string = crypto.randomUUID()) {
+  private async save(runs: Run[], operationId: string = crypto.randomUUID(), batches = this.batches) {
     if (this.pending) throw new Error('Retry comparison save first');
-    const payload = encode({ version: 1, runs });
+    const payload = encode({ version: 2, runs, batches });
     const validated = decode(payload);
     this.pending = { revision: this.revision + 1, operationId, payload };
     await this.commitPending(validated);
   }
 
-  private async commitPending(validated: Run[]) {
+  private async commitPending(validated: Shape<typeof archive>) {
     const head = this.pending;
     if (!head) return;
     try {
@@ -120,7 +139,8 @@ export class ComparisonRuns {
       }
       throw error;
     }
-    this.runs = validated;
+    this.runs = validated.runs;
+    this.batches = validated.batches;
     this.revision = head.revision;
     this.pending = undefined;
   }
@@ -146,6 +166,7 @@ export class ComparisonRuns {
 
   checkpoint(roomId: string, position: Progress) {
     return this.exclusive(async () => {
+      this.standalone(roomId);
       const item = this.read(roomId);
       item.progress = { ...position };
       await this.save(this.current().map(row => row.roomId === roomId ? item : row));
@@ -154,40 +175,114 @@ export class ComparisonRuns {
 
   remove(roomId: string) {
     return this.exclusive(async () => {
+      this.standalone(roomId);
       const next = this.current().filter(row => row.roomId !== roomId);
       if (next.length === this.current().length) throw new Error('Unknown comparison room');
       await this.save(next);
     });
   }
 
-  reset() { return this.exclusive(() => this.save([])); }
+  reset() { return this.exclusive(() => this.save([], undefined, [])); }
+
+  trials() { return this.loaded ? structuredClone(this.batches) : []; }
+
+  private plan(id: string) {
+    const plan = this.batches.find(row => row.id === id);
+    if (!plan) throw new Error('試験が見つかりません。');
+    return plan;
+  }
+
+  prepare(mode: Mode, scenarioId: string, inputId: string) {
+    return this.exclusive(async () => {
+      const all = mode === 'standard' || mode === 'detailed';
+      const rooms = comparisonScenarios().filter(row => all || row.id === scenarioId).map(fixture => {
+        const item = comparisonRoom(fixture);
+        const progress: Progress = { inputId: all ? item.inputs[0]!.id : inputId, repetition: 1, state: 'ready' };
+        return { ...item, progress };
+      });
+      const plan = makeBatch(mode, rooms, inputId);
+      await this.save([...this.current(), ...rooms], undefined, [...this.batches, plan]);
+      return plan.id;
+    });
+  }
+
+  private savePlan(plan: Batch, runs = this.current()) {
+    return this.save(runs, undefined, this.batches.map(row => row.id === plan.id ? plan : row));
+  }
+
+  end(id: string) {
+    return this.exclusive(async () => {
+      const plan = this.plan(id);
+      if (plan.state !== 'completed') await this.savePlan({ ...plan, state: 'ended' });
+    });
+  }
+
+  execute(id: string, action: StepAction, interrupted: () => boolean, changed: () => void) {
+    return this.exclusive(async () => {
+      const initial = this.plan(id);
+      if (initial.state === 'completed' || initial.state === 'ended') throw new Error('終了済みです。');
+      // Persist a resumable state before dispatch. Running is deliberately volatile.
+      if (initial.state === 'ready') await this.savePlan({ ...initial, state: 'paused' });
+      while (!interrupted() && !this.blocked) {
+        const plan = this.plan(id);
+        const index = plan.results.length;
+        const step = plan.steps[index];
+        if (!step) break;
+        const room = this.read(step.roomId);
+        const input = room.inputs.find(row => row.id === step.inputId);
+        if (!input) throw new Error('固定入力が見つかりません。');
+        const result = await this.useRoom(room.roomId, (saves, scope) =>
+          action(saves, scope, input, plan.id + '-' + index));
+        if (!result) break;
+        const item = this.read(room.roomId);
+        // Keep the durable gate even when a stopped/error result has been counted.
+        if (!item.data.generations.some(row => row.nativeEnd === 'unknown')) clearAttempt(item);
+        const results = [...plan.results, result];
+        const state = results.length === plan.steps.length ? 'completed' : 'paused';
+        item.progress = { inputId: step.inputId, repetition: step.repetition, state };
+        await this.savePlan({ ...plan, results, state }, this.current().map(row => row.roomId === item.roomId ? item : row));
+        changed();
+      }
+    });
+  }
+
+  private standalone(roomId: string) {
+    if (this.batches.some(plan => plan.steps.some(step => step.roomId === roomId))) {
+      throw new Error('試験中の設定は変更できません。');
+    }
+  }
 
   // The existing Saves/Chat/Generate path sees exactly one isolated dataset.
   // Commit every step, including the unknown-native-end marker, before returning.
   withRoom<T>(roomId: string, use: (saves: Saves, scope: { roomId: string; branchId: string }) => Promise<T>) {
-    return this.exclusive(async () => {
-      const item = this.read(roomId);
-      let live = true;
-      const saves = new Saves({
-        load: async () => ({ revision: this.revision, data: item.data }),
-        commit: async batch => {
-          if (!live || batch.expectedRevision !== this.revision) throw new StorageConflict();
-          const replay = new JournalReplay(item.data);
-          replay.apply(JSON.parse(encodeJournal(batch.changes)));
-          const next = replay.read();
-          await this.save(this.current().map(row => row.roomId === roomId ? { ...item, data: next } : row), batch.operationId);
-          item.data = next;
-          return this.revision;
-        },
-      });
-      saves.attachComparisonGuard(() => !live || !!this.pending);
-      await saves.open();
-      try {
-        const result = await use(saves, { roomId, branchId: item.branchId });
-        await saves.flush();
-        return result;
-      } finally { live = false; }
+    return this.exclusive(() => {
+      this.standalone(roomId);
+      return this.useRoom(roomId, use);
     });
+  }
+
+  private async useRoom<T>(roomId: string, use: (saves: Saves, scope: { roomId: string; branchId: string }) => Promise<T>) {
+    const item = this.read(roomId);
+    let live = true;
+    const saves = new Saves({
+      load: async () => ({ revision: this.revision, data: item.data }),
+      commit: async batch => {
+        if (!live || batch.expectedRevision !== this.revision) throw new StorageConflict();
+        const replay = new JournalReplay(item.data);
+        replay.apply(JSON.parse(encodeJournal(batch.changes)));
+        const next = replay.read();
+        await this.save(this.current().map(row => row.roomId === roomId ? { ...item, data: next } : row), batch.operationId);
+        item.data = next;
+        return this.revision;
+      },
+    });
+    saves.attachComparisonGuard(() => !live || !!this.pending);
+    await saves.open();
+    try {
+      const result = await use(saves, { roomId, branchId: item.branchId });
+      await saves.flush();
+      return result;
+    } finally { live = false; }
   }
 
   // Only the existing explicit host restart confirmation may clear this gate.
@@ -203,6 +298,7 @@ export class ComparisonRuns {
           if (row.state === 'pending' || row.state === 'streaming') row.state = 'interrupted';
           row.updatedAt = touch(row.updatedAt, new Date().toISOString());
           changed = true;
+          if (this.batches.some(plan => plan.results.some(result => result.generationId === row.id))) clearAttempt(item);
         }
       }
       if (changed) await this.save(next);

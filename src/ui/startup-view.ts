@@ -1,7 +1,7 @@
 import type { StartupView } from '../application/startup.ts';
 import { action, element } from './character-dom.ts';
 
-export type ScreenId = 'home' | 'characters' | 'scenarios' | 'worlds' | 'settings' | 'chat';
+export type ScreenId = 'home' | 'characters' | 'scenarios' | 'worlds' | 'settings' | 'comparison' | 'chat';
 export type Screen = { node: HTMLElement; leave?: () => boolean; close?: () => void; refresh?: () => void };
 const labels: Partial<Record<ScreenId, string>> = {
   home: 'ホーム', characters: 'キャラクター', scenarios: 'シナリオ', worlds: '世界観・設定集', settings: '設定・データ管理',

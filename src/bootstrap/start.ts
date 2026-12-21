@@ -28,6 +28,8 @@ import { DataTransfer } from '../application/data-transfer.ts';
 import { renderDataTransfer } from '../ui/data-transfer-view.ts';
 import { getStartupView } from '../application/startup.ts';
 import { Generate } from '../application/generate.ts';
+import { ComparisonRunner } from '../application/comparison-runner.ts';
+import { renderComparison } from '../ui/comparison-view.ts';
 import { ComparisonRuns } from '../application/comparison-runs.ts';
 import { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { measureStorage } from '../application/measured-storage.ts';
@@ -50,7 +52,8 @@ export function start(root: HTMLElement): void {
   const images = new CharacterImages(saves, services.images, resizeRaster);
   const characters = renderCharacterCatalog(catalog, session, new Variants(saves),
     images, new CharacterTransfer(saves, catalog));
-  const diagnostics = renderDiagnostics(session);
+  const comparison = renderComparison(session, comparisons && new ComparisonRunner(comparisons, services.llm), () => go('settings'));
+  const diagnostics = renderDiagnostics(session, () => go('comparison'));
   diagnostics.id = 'diagnostics';
   const data = renderDataTransfer(new DataTransfer(saves), session);
   data.id = 'data';
@@ -125,7 +128,7 @@ export function start(root: HTMLElement): void {
     scenarios: { node: storyScreen, leave: () => rooms.panel.hidden ? scenarios.canLeave() : rooms.allows(),
       close: () => { scenarios.close(); rooms.close(); }, refresh: refreshStories },
     worlds: { node: worlds.panel, leave: worlds.canLeave, close: worlds.close, refresh: worlds.refresh },
-    settings: { node: settings },
+    settings: { node: settings }, comparison,
   });
   if (mock) {
     const notice = document.createElement('p');
