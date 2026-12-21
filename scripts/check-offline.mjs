@@ -72,7 +72,7 @@ try {
   await call('Runtime.enable');
   await call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
   await call('Page.setDownloadBehavior', { behavior: 'deny' });
-  const html = await readFile(resolve('dist/index.html'), 'utf8');
+  const html = await readFile(resolve(process.env.TNV_IMPORT_HTML || 'dist/index.html'), 'utf8');
   for (const [width, height] of [[390, 844], [834, 1194]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
     const nav = await call('Page.navigate', { url: 'about:blank' });
@@ -118,11 +118,17 @@ try {
     const documentStub = '<!doctype html><meta charset=utf-8>';
     let failSave = false;
     const generationRequests = [];
+    let fastTrials = false;
     let enableGeneration = false;
     const dispatch = (id, reply) => call('Runtime.evaluate', { expression:
       'window.dispatchEvent(new MessageEvent("message", {data:' +
       JSON.stringify(JSON.stringify({ id, ...reply })) + '}));' });
     const simulatedStream = async (id, index) => {
+      if (fastTrials) {
+        await dispatch(id, { event: 'on_message', data: { delta: 'C1: 模擬応答' + index } });
+        await dispatch(id, { event: 'on_message_end', data: {} });
+        return;
+      }
       await delay(100);
       if (index === 4) {
         await dispatch(id, { event: 'on_message', data: { delta: '冬🌙｜台詞：あのベンチはどう？' } });
@@ -216,8 +222,8 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
       assert.equal(response.exceptionDetails, undefined, response.exceptionDetails?.exception?.description);
       return response.result.value;
     };
-    async function until(code, message) {
-      for (let i = 0; i < 60; i++) {
+    async function until(code, message, polls = 60) {
+      for (let i = 0; i < polls; i++) {
         if (await evaluate(code)) return;
         await delay(50);
       }
@@ -660,6 +666,28 @@ const send=button("送信",chat); send.click(); send.click();`);
           assert.ok(r.trials.every(row => row.stopReason === 'SDK/stop' && row.saveMs > 0 && row.ttftMs > 0));
         }
       }
+      fastTrials = true;
+      for (const [mode, count] of [['標準', 25], ['詳細', 125]]) {
+        const before = generationRequests.length;
+        await evaluate(setup + 'choose("試験モード","' + mode + '",panel); button("テストルームを作成",panel).click();');
+        await until(setup + 'return panel.innerText.includes("0 / ' + count + '") && !button("診断に戻る",panel).disabled;', 'create ' + mode);
+        await evaluate(setup + 'panel.querySelector("input[type=checkbox]").click(); button("試験を開始",panel).click();');
+        await until(setup + 'return panel.querySelectorAll(".comparison-results details").length === ' + count + ';', 'finish ' + mode, 3600);
+        assert.equal(generationRequests.length, before + count);
+        await evaluate(setup + 'button("JSONを保存",panel).click();');
+        await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'save ' + mode, 300);
+        const json = [...files].filter(([name]) => name.endsWith('.json')).at(-1)[1];
+        const report = JSON.parse(json.toString('utf8'));
+        const rows = report.trials.filter(r => r.batch === report.trials.at(-1).batch);
+        assert.equal(rows.length, count);
+        assert.equal(new Set(rows.map(r => r.scenario)).size, 5);
+        assert.equal(new Set(rows.map(r => r.input)).size, 25);
+        rows.forEach((r, i) => {
+          assert.equal(r.raw, 'C1: 模擬応答' + (before + i + 1));
+          assert.ok(r.outcome === 'completed' && r.validFormat && r.ttftMs !== null && r.saveMs !== null);
+        });
+        console.log(mode, count, 'ordered responses verified in exported JSON');
+      }
       acceptDialog = true;
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');
@@ -725,7 +753,18 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
     }
 
     assert.equal(generationRequests.length, 0, 'chat editing and catalog must not automatically send inference requests');
-    if (roleplay) { await exerciseRoleplay(); await exerciseComparison(); }
+    if (roleplay) {
+      await exerciseRoleplay();
+      const requests = JSON.stringify(generationRequests.map(({ cmd, data }) => ({ cmd, data })));
+      if (process.env.TNV_RECORD_BASELINE) await writeFile(process.env.TNV_RECORD_BASELINE, requests);
+      else {
+        if (process.env.TNV_COMPARE_BASELINE) {
+          assert.equal(requests, await readFile(process.env.TNV_COMPARE_BASELINE, 'utf8'), 'ordinary chat payload changed');
+          console.log('All five ordinary bridge payloads match baseline.');
+        }
+        await exerciseComparison();
+      }
+    }
     if (chats && process.env.TNV_CHAT_MOCK_HTML) await exerciseMock();
     if (scenarios) console.log('World → scenario → cast → episode → room save/retry → home resume verified in Chromium.');
     if (chats) console.log('Chat display modes, input, IME, draft restore, save retry and no real inference verified at 390/620/834/1194px.');
