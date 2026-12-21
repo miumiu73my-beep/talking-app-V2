@@ -1,6 +1,6 @@
 # STEP A-1-5　統合検証・Layla配布
 
-基点は fbfa9b8b317f1ba707fc6590a47a329a5771d9da。アプリ本体は変更せず、検査スクリプトと文書を更新した。[配布先](https://github.com/miumiu73my-beep/talking-app-V2/releases/tag/step-a-1-5) の talking-novel-v2-layla.zip を使う。[実機手順書](step-a-1-6-guide.md) は次工程用。実機の測定は未実施。
+基点は fbfa9b8b317f1ba707fc6590a47a329a5771d9da。アプリ本体は変更せず、検査スクリプトと文書を更新した。[配布先](https://github.com/miumiu73my-beep/talking-app-V2/tree/distribution/step-a-1-5) の talking-novel-v2-layla.zip を使う。[実機手順書](step-a-1-6-guide.md) は次工程用。実機の測定は未実施。
 
 ## 通常生成の回帰
 

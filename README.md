@@ -6,7 +6,7 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 [新ロードマップ STEP A〜H](docs/roadmap.md) に移行し、従来のSTEP 7以降は保留します。[A-0 開発準備](docs/step-a-0.md)、[A-1-1 内蔵テストデータ](docs/step-a-1-1.md)、[A-1-2 試験専用保存とデータ分離](docs/step-a-1-2.md)、[A-1-3 比較試験画面と自動実行](docs/step-a-1-3.md)、[A-1-4 診断結果の記録・比較・書き出し](docs/step-a-1-4.md) まで完了しました。[A-1-5 統合検証・配布](docs/step-a-1-5.md) を実施しました。実機計測は未実施です。
 
-[Layla用ZIP](https://github.com/miumiu73my-beep/talking-app-V2/releases/download/step-a-1-5/talking-novel-v2-layla.zip) ・ [iPad Pro M5 実機検証手順](docs/step-a-1-6-guide.md)
+[Layla用ZIP](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-1-5/talking-novel-v2-layla.zip) ・ [iPad Pro M5 実機検証手順](docs/step-a-1-6-guide.md)
 
 ## 比較試験の使い方
 

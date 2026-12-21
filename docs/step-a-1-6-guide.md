@@ -6,7 +6,7 @@
 
 通常データのバックアップと旧ZIPを別途保管する。同名アプリの削除やデータの上書きを求められたら中止する。端末が冷え、空き容量と電池に余裕がある状態で始める。試験中はLaylaを前面に保つ。
 
-1. [GitHub配布ZIP](https://github.com/miumiu73my-beep/talking-app-V2/releases/download/step-a-1-5/talking-novel-v2-layla.zip) を「ファイル」に保存。Source code は使わない。解凍せずLaylaのMini-Appインポートで選び、Talking Novel V2を開く。
+1. [GitHub配布ZIP](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-1-5/talking-novel-v2-layla.zip) を「ファイル」に保存。Source code は使わない。解凍せずLaylaのMini-Appインポートで選び、Talking Novel V2を開く。
 2. 「設定・データ管理」→「診断」→「比較試験」を開く。以前の試験も出力に含まれる。必要なら旧結果を先に保存し、不要と確認できた試験だけの環境で「試験データを初期化」を使う。全試験が消えるため、残す場合は開始前の履歴件数を控える。
 3. 「試験条件を一括登録」を開き、端末機種 iPad Pro M5、OS欄にiPadOSと版、モデル Qwen3.5-9B を記録。量子化、Layla文脈長、Temperature、Top K/P、Min P、Repeat penalty、DRY倍率、最大出力、Seedは本体に表示されている値だけを転記。Layla版はSDK優先。未知の欄は空欄。個人名や端末固有IDは書かない。同じ画面では入力欄をそのまま使える。再起動後に新規作成する場合は空欄に戻っていないか確認する。
 
