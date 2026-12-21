@@ -28,6 +28,7 @@ import { DataTransfer } from '../application/data-transfer.ts';
 import { renderDataTransfer } from '../ui/data-transfer-view.ts';
 import { getStartupView } from '../application/startup.ts';
 import { Generate } from '../application/generate.ts';
+import { ComparisonRuns } from '../application/comparison-runs.ts';
 import { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { measureStorage } from '../application/measured-storage.ts';
 import { Saves } from '../application/saves.ts';
@@ -43,7 +44,8 @@ export function start(root: HTMLElement): void {
   const { log, report } = createMetrics();
   const saves = new Saves(measureStorage(services.storage, metric => log.record(metric)));
   const generation = new Generate(services.llm, saves, { report });
-  const session = new DiagnosticSession(saves, generation, log, hasLaylaBridge() ? services.exportText : undefined);
+  const comparisons = hasLaylaBridge() ? new ComparisonRuns(services.comparisons, saves) : undefined;
+  const session = new DiagnosticSession(saves, generation, log, hasLaylaBridge() ? services.exportText : undefined, comparisons);
   const catalog = new Characters(saves);
   const images = new CharacterImages(saves, services.images, resizeRaster);
   const characters = renderCharacterCatalog(catalog, session, new Variants(saves),

@@ -4,12 +4,12 @@ import { inputModes } from '../core/domain/conversation.ts';
 import { array, id, nullable, object, oneOf, text } from '../core/domain/schema.ts';
 import type { Shape } from '../core/domain/schema.ts';
 
-const input = object({ id, mode: oneOf(...inputModes), actorId: nullable(id), body: text });
+export const comparisonInput = object({ id, mode: oneOf(...inputModes), actorId: nullable(id), body: text });
 const line = object({ speakerId: id, body: text });
 const scenario = object({
   id: oneOf('harbor', 'bindery', 'festival', 'archive', 'reunion'),
   version: oneOf(1), snapshot, history: array(object({ user: line, assistant: line })),
-  inputs: array(input), criteria: array(text),
+  inputs: array(comparisonInput), criteria: array(text),
 });
 const catalog = array(scenario);
 export type ComparisonScenario = Shape<typeof scenario>;

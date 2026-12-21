@@ -5,6 +5,7 @@ import { createRoomSnapshot } from '../core/domain/snapshot.ts';
 import type { DiagnosticsLog } from '../diagnostics/log.ts';
 import type { Generate } from './generate.ts';
 import type { TextExport, TextFile } from './ports/text-export.ts';
+import type { ComparisonRuns } from './comparison-runs.ts';
 import type { Saves } from './saves.ts';
 
 const { room: roomId, branch: branchId, scenario: scenarioId, world: worldId } = diagnosticIds;
@@ -24,7 +25,10 @@ export class DiagnosticSession {
   private readonly log: DiagnosticsLog;
   private readonly fileExporter: TextExport | undefined;
 
-  constructor(saves: Saves, generator: Generate, log: DiagnosticsLog, fileExporter?: TextExport) {
+  readonly comparisons: ComparisonRuns | undefined;
+
+  constructor(saves: Saves, generator: Generate, log: DiagnosticsLog, fileExporter?: TextExport, comparisons?: ComparisonRuns) {
+    this.comparisons = comparisons;
     this.saves = saves;
     this.generator = generator;
     generator.subscribe(() => {
@@ -53,12 +57,16 @@ export class DiagnosticSession {
   onChange(refresh: () => void): void { this.refreshers.push(refresh); }
 
   async open(): Promise<void> {
-    if (this.generator.connection !== 'unavailable') await this.saves.open();
+    if (this.generator.connection === 'unavailable') return;
+    if (this.saves.state === 'unloaded') await this.saves.open();
+    if (this.comparisons && !this.comparisons.loaded) await this.comparisons.open();
   }
 
   state() {
     const connection = this.generator.connection;
     return {
+      comparisonReload: !!this.comparisons && !this.comparisons.loaded,
+      comparisonRetry: !!this.comparisons?.needsRetry,
       connection, storage: this.saves.state, hostExport: this.fileExporter !== undefined,
       blocked: this.saves.nativeEndUnknown,
       ...this.log.snapshot(),
@@ -90,8 +98,14 @@ export class DiagnosticSession {
   }
 
   stop(): void { this.generator.stop(); }
-  async hostRestarted(): Promise<void> { await this.generator.hostRestarted(); }
-  retrySave(): Promise<void> { return this.saves.flush(); }
+  async hostRestarted(): Promise<void> {
+    await this.comparisons?.confirmHostRestart();
+    await this.generator.hostRestarted();
+  }
+  async retrySave(): Promise<void> {
+    if (this.comparisons?.needsRetry) await this.comparisons.retry();
+    else await this.saves.flush();
+  }
   clear(): void { this.log.clear(); }
   file(format: 'txt' | 'json'): TextFile {
     return {

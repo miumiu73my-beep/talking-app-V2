@@ -38,18 +38,18 @@ export function renderDiagnostics(session: DiagnosticSession): HTMLElement {
   let generating = false;
 
   const refresh = () => {
-    const { connection, storage, blocked, rows, summary, comparisons } = session.state();
+    const { connection, storage, blocked, rows, summary, comparisons, comparisonReload, comparisonRetry } = session.state();
     const connected = connection === 'layla-bridge';
     const storageLabels = { unloaded: '未確認', saved: '読込済み', dirty: '未保存', saving: '保存中', failed: '保存失敗' };
     details.textContent = (connected ? 'Laylaブリッジ検出' : 'Layla未接続') + ' / SQLite ' + storageLabels[storage];
     local.disabled = busy || !connected;
     run.disabled = busy || !connected || storage !== 'saved' || blocked || !local.checked;
     stop.disabled = !generating;
-    restart.hidden = !blocked;
+    restart.hidden = !blocked || comparisonReload || comparisonRetry;
     restart.disabled = busy || !connected || storage === 'unloaded';
-    retry.hidden = !connected || storage !== 'unloaded';
+    retry.hidden = !connected || (storage !== 'unloaded' && !comparisonReload);
     retry.disabled = busy;
-    flush.hidden = !connected || storage !== 'failed';
+    flush.hidden = !connected || (storage !== 'failed' && !comparisonRetry);
     flush.disabled = busy;
     txt.disabled = busy;
     json.disabled = busy;

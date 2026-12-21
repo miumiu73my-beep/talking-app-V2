@@ -44,8 +44,15 @@ export class Saves {
   get revision(): number { return this.durable.revision; }
   snapshot(): Dataset { return structuredClone(this.current); }
 
+  private comparisonBlocked?: () => boolean;
+
+  attachComparisonGuard(blocked: () => boolean) {
+    if (this.comparisonBlocked) throw new Error('Comparison guard already registered');
+    this.comparisonBlocked = blocked;
+  }
+
   get nativeEndUnknown(): boolean {
-    return this.current.generations.some(generation => generation.nativeEnd === 'unknown');
+    return !!this.comparisonBlocked?.() || this.current.generations.some(generation => generation.nativeEnd === 'unknown');
   }
 
   priorRequest(roomId: string, branchId: string): Dataset['generations'][number]['request'] | undefined {
