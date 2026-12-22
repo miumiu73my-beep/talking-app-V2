@@ -1,6 +1,7 @@
 import { boolean, integer, nullable, object, oneOf } from '../core/domain/schema.ts';
 import type { Shape } from '../core/domain/schema.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
+import { outputFormat } from '../llm/roleplay-output.ts';
 import { assessRoleplay } from '../llm/control-validation.ts';
 
 const optional = nullable(boolean);
@@ -15,7 +16,7 @@ const flags = { control: optional, suspect: optional, language: optional, though
 export const humanRule = object({ ...flags, unnatural: nullable(integer) });
 export type Human = Shape<typeof humanRule>;
 export const evaluationRule = object({
-  version: oneOf('A-1-7.1'), flags: object(flags), speakers: integer, questions: integer,
+  version: oneOf('A-1-7.1', 'A-2-1.1'), flags: object(flags), speakers: integer, questions: integer,
   unknownSpeaker: boolean, simplifiedChars: integer,
 });
 export type Evaluation = Shape<typeof evaluationRule>;
@@ -39,7 +40,7 @@ export function evaluate(scene: ComparisonScenario, input: ComparisonScenario['i
   raw: string, format: string): Evaluation {
   const { snapshot } = scene;
   const user = snapshot.cast.find(m => m.control === 'user-only')!.profile.name;
-  const parse = (value: string) => assessRoleplay(snapshot, value, true, [input.body], format === 'name' ? 2 : 1);
+  const parse = (value: string) => assessRoleplay(snapshot, value, true, [input.body], outputFormat(format));
   const { items, issues } = parse(raw);
   const revised = disambiguate(raw, user);
   const hints = revised === raw ? issues : parse(revised).issues;
@@ -104,7 +105,7 @@ export function evaluate(scene: ComparisonScenario, input: ComparisonScenario['i
       case 'reunion': direction = (speech.match(/\d+日|[月火水木金土日]曜/gu) ?? []).length !== 1 || has('control') || narration; break;
     }
   }
-  return { version: 'A-1-7.1', speakers: speakers.size, questions, simplifiedChars, unknownSpeaker: has('speaker'),
+  return { version: format === 'natural' ? 'A-2-1.1' : 'A-1-7.1', speakers: speakers.size, questions, simplifiedChars, unknownSpeaker: has('speaker'),
     flags: { control: has('control'), suspect: hints.some(i => i.kind === 'suspect') || narration,
       language, meta, mixed, identity, narration, direction, thought: input.mode === 'thought' ? thought : null } };
 }

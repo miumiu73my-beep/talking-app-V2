@@ -2,8 +2,12 @@ import { aiCanControl } from '../core/domain/cast-rules.ts';
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
 import type { Message } from '../core/domain/conversation.ts';
 import { normalizeLabel, speakerTable } from '../core/domain/speaker-codes.ts';
+import { dialogueNames } from './natural-dialogue.ts';
 
-export type OutputFormat = 1 | 2;
+export type OutputFormat = 1 | 2 | 3;
+export function outputFormat(mode: string): OutputFormat {
+  return mode === 'natural' ? 3 : mode === 'name' ? 2 : 1;
+}
 export type Segment = Message['display'][number];
 export type OutputIssue = { kind: 'format' | 'speaker' | 'incomplete' | 'control' | 'suspect' | 'kind' | 'pace'; line: number; text: string };
 export type ParsedOutput = { items: { line: number; part: Segment }[]; issues: OutputIssue[] };
@@ -11,6 +15,20 @@ export type ParsedOutput = { items: { line: number; part: Segment }[]; issues: O
 const code = /^[ \t]*([CATNＣＡＴＮ])([0-9０-９]*)[ \t]*[:：][ \t]?(.*)$/u;
 const japanese = /^(?:([^|｜]+)[|｜](台詞|行動|心理)|地の文)[:：][ \t]?(.*)$/u;
 const continuation = /^[ \t]*[|｜][ \t]?(.*)$/u;
+
+// Only the outer pair delimits the bubble. A quoted title may contain
+// another balanced pair, but two consecutive speakers cannot share a line.
+function balancedSpeech(line: string, start: number) {
+  let depth = 0;
+  for (let i = start; i < line.length; i++) {
+    if (line[i] === '「') depth++;
+    if (line[i] === '」') {
+      depth--;
+      if (depth === 0) return i === line.length - 1;
+    }
+  }
+  return false;
+}
 
 export class OutputParser {
   private readonly speakers: ReadonlyMap<string, string>;
@@ -25,7 +43,9 @@ export class OutputParser {
   constructor(snapshot: RoomSnapshot, format: OutputFormat = 1) {
     this.format = format;
     this.allowed = new Set(snapshot.cast.filter(member => aiCanControl(member.control)).map(row => row.characterId));
-    this.speakers = new Map(speakerTable(snapshot).map(({ code, label, member }) => [format === 1 ? code : normalizeLabel(label), member.characterId]));
+    this.speakers = format === 3 ? dialogueNames(snapshot).speakers :
+      new Map(speakerTable(snapshot).map(({ code, label, member }) =>
+        [format === 1 ? code : normalizeLabel(label), member.characterId]));
   }
 
   append(delta: string): void {
@@ -63,7 +83,7 @@ export class OutputParser {
     const text = line.endsWith('\r') ? line.slice(0, -1) : line;
     if (!text.trim()) { this.previous = undefined; return; }
     const more = continuation.exec(text);
-    if (more && this.previous) { this.previous.text += '\n' + (more[1] ?? ''); return; }
+    if (this.format !== 3 && more && this.previous) { this.previous.text += '\n' + (more[1] ?? ''); return; }
     this.previous = undefined;
     const result = this.decode(text);
     if (typeof result === 'string') { this.issue(result, text); return; }
@@ -73,7 +93,8 @@ export class OutputParser {
 
   preview() {
     const rows = this.parsed.items.slice(0, 100).map(row => row.part);
-    const partial = !this.ended && this.rest ? this.decode(this.rest.replace(/\r$/u, '')) : null;
+    const pendingName = this.format === 3 && !/[。！？」]\s*$/u.test(this.rest);
+    const partial = !this.ended && this.rest ? pendingName ? 'format' : this.decode(this.rest.replace(/\r$/u, '')) : null;
     if (partial && typeof partial !== 'string' && rows.length < 100) rows.push(partial);
     const visible = rows.filter(row => (!row.speakerId || this.allowed.has(row.speakerId)) &&
       !/^\s*(?:[CATNＣＡＴＮ][0-9０-９]*|[^|｜\n]{1,64}[|｜](?:台詞|心理|行動)|地の文)\s*[:：]/mu.test(row.text));
@@ -82,6 +103,22 @@ export class OutputParser {
   }
 
   private decode(text: string): Segment | 'format' | 'speaker' {
+    if (this.format === 3) {
+      const line = text.trim();
+      if (code.test(line) || japanese.test(line) || continuation.test(line) || /^(```|[#*>]|[-+]\s)/u.test(line)) return 'format';
+      const start = line.indexOf('「');
+      if (start >= 0) {
+        if (!balancedSpeech(line, start)) return 'format';
+        const speakerId = this.speakers.get(normalizeLabel(line.slice(0, start)));
+        if (!speakerId) return 'speaker';
+        const content = line.slice(start + 1, -1);
+        if (!content.trim()) return 'format';
+        return { kind: 'dialogue', speakerId, text: content };
+      }
+      // Never guess the previous speaker, or turn a malformed speech label into scenery.
+      if (/[「」『』“”"]|^[^。！？]{1,64}[:：]/u.test(line)) return 'format';
+      return { kind: 'narration', speakerId: null, text: line };
+    }
     if (this.format === 2) {
       const match = japanese.exec(text.trimStart());
       const content = match?.[3];

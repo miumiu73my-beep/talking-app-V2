@@ -73,9 +73,10 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
       throw new Error('内蔵データと異なる試行は書き出せません。');
     }
     const sampler = isSampler(plan.mode) ? plan.mode : null;
-    const name = sampler ? '重点 ' + sampler + ' #' + (batch + 1) : 'C' + (conditions.length + 1);
+    const contrast = plan.mode === 'contrast';
+    const name = contrast ? (plan.settings.format === 'natural' ? '自然文' : '番号') + ' #' + (batch + 1) : sampler ? '重点 ' + sampler + ' #' + (batch + 1) : 'C' + (conditions.length + 1);
     const c = { name, sampler, settings: plan.settings, host: plan.host, dataVersion: versions[batch]! };
-    const key = JSON.stringify(conditionValues(c)) + (plan.host.model && !sampler ? '' : '/' + batch);
+    const key = JSON.stringify(conditionValues(c)) + (plan.host.model && !sampler && !contrast ? '' : '/' + batch);
     if (!keys.has(key)) { keys.set(key, c.name); conditions.push(c); }
     const pending = index === plan.results.length ? provisional(room, plan) : undefined;
     const result = plan.results[index];
@@ -194,12 +195,18 @@ export function* pairs(report: Report) {
       conditionValues(other).some((v, i) => v !== null && left[i] != null && v !== left[i]));
     different.set(c.name, new Set(matches.map(row => row.name)));
   }
+  const priority = (r: Row) => r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const matched = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
+    ...c, settings: { ...c.settings, format: '', promptVersion: null },
+  }))]));
   const eligible = report.trials.filter(r => !r.provisional && r.outcome === 'completed' && r.raw &&
-    different.get(r.condition)?.size).sort((a, b) => Number(isSampler(b.mode)) - Number(isSampler(a.mode)));
+    different.get(r.condition)?.size).sort((a, b) => priority(b) - priority(a));
   for (const [i, a] of eligible.entries()) {
     for (let j = i + 1; j < eligible.length; j++) {
       const b = eligible[j]!;
-      if (isSampler(a.mode) !== isSampler(b.mode)) continue;
+      if (priority(a) !== priority(b)) continue;
+      if (a.mode === 'contrast' && (a.repetition !== b.repetition ||
+          matched.get(a.condition) !== matched.get(b.condition))) continue;
       if (isSampler(a.mode) && (a.mode === b.mode || a.repetition !== b.repetition)) continue;
       if (a.scenario === b.scenario && a.scenarioVersion === b.scenarioVersion && a.input === b.input &&
           a.body === b.body && different.get(a.condition)?.has(b.condition) && !seen.has(pairKey(a, b))) {

@@ -41,7 +41,7 @@ const turnFields = {
   resolution: oneOf('open', 'accepted', 'discarded'),
   acceptedId: nullable(id),
 };
-const turn = object({ ...turnFields, format: oneOf(1, 2) });
+const turn = object({ ...turnFields, format: oneOf(1, 2, 3) });
 const oldTurn = object({ ...generationFields, turn: object({ ...turnFields, format: oneOf(1) }) });
 export const generationV5: Rule<Shape<typeof oldTurn> | Shape<typeof generationV4>> =
   (value): value is Shape<typeof generationV5> => generationV4(value) || oldTurn(value);

@@ -8,11 +8,12 @@ export function renderChatQuality(service: ChatGeneration, scope: ConversationSc
   const values = service.quality(scope);
   const group = element('fieldset');
   const format = element('select');
+  format.add(new Option('自然文（人物名「台詞」）', 'natural'));
   format.add(new Option('人物番号（改善版）', 'number'));
   format.add(new Option('人物名と日本語ラベル', 'name'));
   format.add(new Option('旧固定指示（比較用）', 'baseline'));
   format.value = service.mode(scope);
-  format.onchange = () => service.setMode(scope, format.value === 'name' ? 'name' : format.value === 'baseline' ? 'baseline' : 'number');
+  format.onchange = () => service.setMode(scope, format.value === 'natural' ? 'natural' : format.value === 'name' ? 'name' : format.value === 'baseline' ? 'baseline' : 'number');
   const mode = element('select');
   for (const [key, title] of Object.entries(presets)) mode.add(new Option(title, key));
   mode.value = values.preset;

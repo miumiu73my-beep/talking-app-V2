@@ -3,7 +3,7 @@ import type { LlmMessage } from '../core/domain/conversation.ts';
 export type SaveMetric = { kind: 'storage'; operation: 'load' | 'commit'; ms: number; success: boolean };
 export type Timing = { sentAt: number | null; firstEventAt: number | null; firstTextAt: number | null; endedAt: number };
 export type Comparison = {
-  variant: 'number' | 'name' | 'baseline'; preset: 'fast' | 'standard' | 'quality' | 'custom';
+  variant: 'number' | 'name' | 'baseline' | 'natural'; preset: 'fast' | 'standard' | 'quality' | 'custom';
   identified: boolean | null; validFormat: boolean; violation: boolean; suspected: boolean; clean: boolean;
 };
 export type GenerationMetric = Partial<Comparison> & {

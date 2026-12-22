@@ -56,7 +56,7 @@ const preferenceFields = {
 export const preferencesV5 = object(preferenceFields);
 const generationOptions = object({
   context: (value: unknown): value is number => integer(value) && value >= 256 && value <= 2097152,
-  rooms: array(object({ roomId: id, format: oneOf('number', 'name', 'baseline'),
+  rooms: array(object({ roomId: id, format: oneOf('number', 'name', 'baseline', 'natural'),
     quality: object({ preset: oneOf('fast', 'standard', 'quality', 'custom'), custom: object({
       length: string, ratio: string, thoughts: string, style: string, viewpoint: string, tense: string, pace: string, initiative: string,
     }) }),

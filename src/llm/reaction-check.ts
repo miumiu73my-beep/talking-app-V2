@@ -8,8 +8,11 @@ const completed = /整えた|終えた|済ませた|完了した|向かった|�
 const inference = /(?:かもしれない|かも|のかな|だろうか|のだろう|のかしら|ではないか|気がする|ように見え(?:る|た)|と思(?:う|った)|と推測した|と感じた|のでは)(?:な|ね|よ|けど)?$/u;
 const unstated = /^(?:思わず|かすかに|小さく)?(?:声が震え|息を呑|手が震え|不安そうな表情を浮かべ)/u;
 
+const proseAction = /手を伸ば|歩き出|出発|選択した|決断した|決心した|を決めた|を指さした|を広げた|を取った|を差し出した|を選んだ|を開いた|を見渡した|進み始め|と口にした|と返した|とつぶやいた/u;
+const awaiting = /^(?:どう|何と|どちらを)?(?:答える|返事をする|応じる|選ぶ|頷く|うなずく|決める)(?:のを待|かを待|かは|かどうか)/u;
+
 // These are review hints only. Speaker permissions are checked independently.
-export function reactionCheck(names: ReadonlySet<string>, inputs: readonly string[], hasUser: boolean) {
+export function reactionCheck(names: ReadonlySet<string>, inputs: readonly string[], hasUser: boolean, natural = false) {
   const supplied = new Set(inputs.flatMap(input => input.split(/[。!\n]/u).map(value => value.trim()).filter(Boolean)));
   return (sentence: string, narration: boolean) => {
     const statement = sentence.replace(/[。!]+$/u, '');
@@ -37,6 +40,8 @@ export function reactionCheck(names: ReadonlySet<string>, inputs: readonly strin
         const predicate = tail.slice(match[0].length).trimStart();
         if (supplied.has(predicate)) continue;
         const near = predicate.slice(0, 64).split(/[、,](?:私|僕|俺)(?:は|が|も)/u)[0] ?? '';
+        if (natural && awaiting.test(near)) continue;
+        if (natural && narration && proseAction.test(near)) return true;
         if (action.test(near) || reaction.test(near)) return true;
       }
     }

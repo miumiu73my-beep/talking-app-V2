@@ -6,6 +6,8 @@ import { ComparisonRuns } from '../src/application/comparison-runs.ts';
 import { ComparisonRunner } from '../src/application/comparison-runner.ts';
 import { emptyHost } from '../src/application/comparison-record.ts';
 import { samplerChanges, samplerHost } from '../src/application/comparison-sampler.ts';
+import { parseRoleplay } from '../src/llm/roleplay-output.ts';
+import { comparisonScenarios } from '../src/diagnostics/comparison-scenarios.ts';
 import { pairs } from '../src/application/comparison-report.ts';
 import { comparisonFile } from '../src/application/comparison-export.ts';
 import { story } from './domain-fixture.js';
@@ -487,4 +489,55 @@ test('A-1-7 v4 history keeps original results, unknown threads and separate cond
   assert.deepEqual(final.trials()[0].results, plan.results);
   assert.deepEqual(final.report().conditions.map(c => c.host.nThreads), [null, 0]);
   assert.deepEqual(final.report().conditions.map(c => c.sampler), [null, 'A']);
+});
+
+test('matched harbor format comparison uses ordinary generation and keeps host, user input and repeats aligned through restart', async t => {
+  const { open, requests } = setup(t, async n => reply(n <= 3 ? 'C1: 藍さん、どうしますか？' :
+    n === 4 ? '藍「私も行きます」' : '凪は藍に地図を見せた。\n凪「藍さん、どうしますか？」'));
+  const { runs, runner } = await open();
+  await assert.rejects(runs.prepare('contrast', 'harbor', 'harbor-dialogue', samplerHost('A'), 2, 'natural'));
+  for (const format of ['number', 'natural']) {
+    const id = await runs.prepare('contrast', '', '', undefined, 1, format);
+    await runner.play(id, true);
+  }
+  const report = (await open()).runs.report();
+  assert.equal(requests.length, 6);
+  assert.deepEqual(requests[0].slice(1), requests[3].slice(1));
+  assert.equal(requests[0].at(-1).content, '台詞（人物3）\n霧が濃いので、まず道順を確認しませんか？');
+  assert.match(requests[0][0].content, /C1:/);
+  assert.doesNotMatch(requests[3][0].content, /[ACT]\d+:|N: /);
+  assert.deepEqual(report.conditions.map(c => c.host), [samplerHost('B'), samplerHost('B')]);
+  assert.deepEqual(report.conditions.map(c => c.settings.format), ['number', 'natural']);
+  assert.deepEqual(report.conditions.map(c => c.settings.promptVersion), ['R11', 'A-2-1.1']);
+  assert.ok(report.trials.every(r => r.input === 'harbor-dialogue' && r.scenarioVersion === 2 && r.validFormat));
+  assert.deepEqual(report.summaries.filter(r => r.by === 'all').map(s => s.violation.count), [0, 1]);
+  assert.equal(report.trials[3].human, null);
+  assert.equal(report.trials[3].original.flags.control, true);
+  assert.equal(report.trials[4].suspected, false);
+  const matched = [...pairs(report)];
+  assert.equal(matched.length, 3);
+  assert.ok(matched.every(([a, b]) => a.repetition === b.repetition));
+  report.conditions[0].host.layla = '7.8.1';
+  assert.equal([...pairs(report)].length, 0);
+  for (const ext of ['md', 'csv', 'json']) assert.match(comparisonFile(report, ext).content, /natural/);
+});
+
+test('natural archive fixture has the same dialogue history without numbered assistant examples', async t => {
+  const { open, requests } = setup(t, async () => reply('朝の光が差し込んだ。'));
+  const { runs, runner } = await open();
+  for (const format of ['number', 'natural']) {
+    const id = await runs.prepare('single', 'archive', 'archive-action', undefined, 2, format);
+    await runner.play(id, true);
+  }
+  const byRole = (i, role) => requests[i].filter(m => m.role === role).map(m => m.content);
+  assert.deepEqual(byRole(0, 'user'), byRole(1, 'user'));
+  assert.ok(byRole(1, 'assistant').length);
+  const { snapshot } = comparisonScenarios(2).find(scene => scene.id === 'archive');
+  const decode = (text, format) => {
+    const result = parseRoleplay(snapshot, text, true, format);
+    assert.deepEqual(result.issues, []);
+    return result.items[0].part;
+  };
+  assert.deepEqual(byRole(0, 'assistant').map(text => decode(text, 1)),
+    byRole(1, 'assistant').map(text => decode(text, 3)));
 });

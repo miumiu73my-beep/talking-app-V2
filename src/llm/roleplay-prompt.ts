@@ -1,3 +1,4 @@
+import { dialogueNames, dialogueRules } from './natural-dialogue.ts';
 import { aiCanControl } from '../core/domain/cast-rules.ts';
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
 import type { LlmMessage, Message, RoleplayTurn } from '../core/domain/conversation.ts';
@@ -16,7 +17,7 @@ function textFields(entries: Record<string, string>): string {
   return Object.entries(entries).flatMap(([label, value]) => value.trim() ? [label + ' ' + JSON.stringify(value)] : []).join('\n');
 }
 
-export type PromptMode = 'number' | 'name' | 'baseline';
+export type PromptMode = 'number' | 'name' | 'baseline' | 'natural';
 
 function example(snapshot: RoomSnapshot, mode: PromptMode) {
   const table = speakerTable(snapshot);
@@ -46,7 +47,8 @@ export function fixedRoleplay(snapshot: RoomSnapshot, style: PromptStyle = 'head
   const story = scenario.story;
   const writing = scenario.roleplay;
   const cast = castCodes(snapshot);
-  const codes = new Map(cast.map(({ code, member }) => [member.characterId, code]));
+  const natural = mode === 'natural' ? dialogueNames(snapshot) : null;
+  const codes = new Map(cast.map(({ code, member }) => [member.characterId, natural ? natural.labels.get(member.characterId) ?? member.profile.name : code]));
   const list = cast.filter(({ member }) => aiCanControl(member.control)).map(({ code }) => code).join('、') || 'なし';
   const section = (title: string, body: string) => body ? (style === 'headings' ? '## ' : '≡') + title + '\n' + body : '';
   return {
@@ -57,7 +59,7 @@ export function fixedRoleplay(snapshot: RoomSnapshot, style: PromptStyle = 'head
       '出力は1行1項目。A・C・Tの後に人物コードを置く。Cは台詞、Aは行動、Tは心理。話者なしの情景は N: 本文。同じ項目を改行する場合は次の行を | で始める。人物コードのない台詞やMarkdownの囲みは使わない。',
       '返信は標準で250〜500字程度を目安とする。今回の文体・配分・視点・時制・速度・進行・返信量の指定がある場合はその項目を優先し、操作権・物語設定・書式を守る。',
       ] : [
-        example(snapshot, mode),
+        natural ? dialogueRules(snapshot, natural.labels) : example(snapshot, mode),
         'ユーザー専用・操作禁止の台詞、行動、心理、感情、反応、同意・拒否や意思決定を地の文でも補わない。声の震えや表情、全員での行動完了も未入力なら事実にしない。AI担当者の推測や質問は可。',
         '今回の入力に一度だけ反応する。必要な人物と描写だけを選び、全員や全種類を毎回出さない。ユーザーへの問いかけや選択を促した所で終了し、AI同士の会話を続けない。反復しない。標準は短い描写と台詞で250〜500字が目安。指定の文体・返信量より返答待ちを優先。',
       ]),
@@ -77,7 +79,11 @@ export function fixedRoleplay(snapshot: RoomSnapshot, style: PromptStyle = 'head
       描写比率: writing.proportions, 選択肢: writing.choices ? '必要なら選べる余地を本文内に描写する' : '' })),
     cast: section('配役とAU適用済みプロフィール', cast.map(({ code, member }) => {
       const { notes } = member;
-      return ['人物 ' + code + ' / ' + ({ 'ai-main': 'AIメイン', 'ai-sub': 'AIサブ', 'user-only': 'ユーザー専用', forbidden: '操作禁止' }[member.control]),
+      const heading = natural ? (aiCanControl(member.control) ?
+        'AI担当・指定名 ' + JSON.stringify(natural.labels.get(member.characterId)) :
+        '参照専用・' + (member.control === 'user-only' ? 'ユーザー担当（入力の人物' + code + '）' : '操作禁止')) :
+        '人物 ' + code + ' / ' + ({ 'ai-main': 'AIメイン', 'ai-sub': 'AIサブ', 'user-only': 'ユーザー専用', forbidden: '操作禁止' }[member.control]);
+      return [heading,
         formatProfile(member.profile).split('\n').map(line => line.trim()).join(' '),
         textFields({ 関係: notes.relation, 呼称: notes.address, 過去: notes.past, 距離: notes.distance, 固定: notes.fixed,
           禁止: notes.forbidden, 補足: notes.supplement })].filter(Boolean).join('\n');
@@ -91,7 +97,7 @@ export function fixedRoleplay(snapshot: RoomSnapshot, style: PromptStyle = 'head
       ...(episode?.details.segments.map(segment => {
         const code = segment.speakerId === null ? '' : codes.get(segment.speakerId) ?? '';
         const label = { dialogue: '台詞', action: '行動', narration: '地の文' }[segment.kind];
-        return textFields({ ['作者指定の' + label + (code ? '（人物' + code + '）' : '')]: segment.body });
+        return textFields({ ['作者指定の' + label + (code ? (natural ? '（' : '（人物') + code + '）' : '')]: segment.body });
       }) ?? []),
     ].filter(Boolean).join('\n')),
   };

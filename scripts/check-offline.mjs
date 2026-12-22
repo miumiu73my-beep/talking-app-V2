@@ -119,11 +119,19 @@ try {
     let failSave = false;
     const generationRequests = [];
     let fastTrials = false;
+    let naturalActor = '';
     let enableGeneration = false;
     const dispatch = (id, reply) => call('Runtime.evaluate', { expression:
       'window.dispatchEvent(new MessageEvent("message", {data:' +
       JSON.stringify(JSON.stringify({ id, ...reply })) + '}));' });
     const simulatedStream = async (id, index) => {
+      if (naturalActor) {
+        for (const delta of [naturalActor + 'は地図を広げた。\n', naturalActor, '「足元に', '注意しましょう」']) {
+          await dispatch(id, { event: 'on_message', data: { delta } });
+        }
+        await dispatch(id, { event: 'on_message_end', data: {} });
+        return;
+      }
       if (fastTrials) {
         await dispatch(id, { event: 'on_message', data: { delta: 'C1: 模擬応答' + index } });
         await dispatch(id, { event: 'on_message_end', data: {} });
@@ -697,16 +705,17 @@ const send=button("送信",chat); send.click(); send.click();`);
         });
         console.log(mode, count, 'ordered responses verified in exported JSON');
       }
+      await evaluate(setup + 'group("旧サンプラー比較（A・B・C）",panel).open=true;');
       const focusStart = generationRequests.length;
       await evaluate(setup + 'button("A を開始（8生成）",panel).click();');
       assert.equal(generationRequests.length, focusStart);
-      assert.ok(await evaluate(setup + 'return !panel.innerText.includes("重点 A　0 / 8");'));
+      assert.ok(await evaluate(setup + 'return !panel.innerText.includes("重点 A・番号方式　0 / 8");'));
       acceptDialog = true;
       for (const [i, key] of ['A', 'B', 'C'].entries()) {
         if (key === 'C') assert.ok(await evaluate(setup +
           'return panel.innerText.includes("DRY multiplier → 0.8 ／ 動的温度範囲 → 0");'));
         await evaluate(setup + 'button("' + key + ' を開始（8生成）",panel).click();');
-        await until(setup + 'return panel.innerText.includes("重点 ' + key + '　8 / 8 件保存済み") && !button("診断に戻る",panel).disabled;',
+        await until(setup + 'return panel.innerText.includes("重点 ' + key + '・番号方式　8 / 8 件保存済み") && !button("診断に戻る",panel).disabled;',
           'focused run ' + key, 1500);
         assert.equal(generationRequests.length, focusStart + (i + 1) * 8);
       }
@@ -727,11 +736,45 @@ const send=button("送信",chat); send.click(); send.click();`);
         assert.equal(r.scenarioVersion, i % 4 < 2 ? 2 : 1);
       });
       console.log('Sampler A/B/C: confirmation, transitions, 24 matched payloads, separate results and restoration verified.');
+      const beforeFormats = generationRequests.length;
+      for (const name of ['番号方式', '自然文方式']) {
+        naturalActor = name === '自然文方式' ? '凪' : '';
+        await evaluate(setup + 'button("' + name + 'で3回",panel).click();');
+        await until(setup + 'return panel.innerText.includes("形式比較・' + name + '　3 / 3 件保存済み") && !button("診断に戻る",panel).disabled;',
+          'format comparison ' + name, 1200);
+      }
+      const requests = generationRequests.slice(beforeFormats).map(r => JSON.parse(r.data).messages);
+      assert.equal(requests.length, 6);
+      assert.deepEqual(requests[0].slice(1), requests[3].slice(1));
+      assert.match(requests[0][0].content, /C1:/);
+      assert.match(requests[3][0].content, /凪「/);
+      assert.doesNotMatch(requests[3][0].content, /[CAT]\d+:|N:/);
+      await evaluate(setup + 'button("JSONを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'export formats', 300);
+      const formats = JSON.parse([...files].filter(([name]) => name.endsWith('.json')).at(-1)[1].toString('utf8'));
+      assert.deepEqual(formats.conditions.slice(-2).map(c => [c.settings.format, c.host.dryMultiplier, c.host.dynamicRange]),
+        [['number', 0, .5], ['natural', 0, .5]]);
+      assert.ok(formats.trials.slice(-6).every(t => t.validFormat && t.identified && t.input === 'harbor-dialogue'));
+      assert.ok(formats.trials.slice(-3).every(t => t.raw.includes('凪「足元に注意しましょう」')));
+      console.log('Matched number/natural trials and JSON verified.');
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');
       acceptDialog = false;
       await evaluate(setup + 'button("診断に戻る",panel).click();');
       assert.ok(await evaluate('return !screen("settings").hidden;'));
+      naturalActor = '冬🌙';
+      acceptDialog = false;
+      await evaluate('go("home");');
+      await until('return !screen("home").hidden;', 'home after comparison');
+      await evaluate('button("前回のルームから再開",screen("home")).click();');
+      await until('return !screen("chat").hidden && !!field("出力形式",screen("chat"));', 'chat after comparison');
+      await evaluate('const chat=screen("chat"); field("Layla本体でローカル推論を選択しました",chat).click(); choose("出力形式","自然文",chat); input("メッセージ入力","地図を見よう。",chat); button("送信",chat).click();');
+      await until('return !!screen("chat").querySelector(".chat-generation .candidate-review .chat-side-ai");', 'natural candidate');
+      await evaluate('button("候補を採用",screen("chat").querySelector(".chat-generation")).click();');
+      await until('return screen("chat").querySelector(".chat-message:last-child .chat-side-narration")?.innerText.includes("地図");', 'natural narration');
+      assert.equal(await evaluate('return screen("chat").querySelector(".chat-message:last-child .chat-side-ai .chat-text").textContent;'), '足元に注意しましょう');
+      assert.equal(await evaluate('return screen("chat").querySelector(".chat-message:last-child .chat-speaker").textContent;'), '冬🌙');
+      console.log('Natural chat after legacy history: separate narration, actor bubble and adoption verified.');
       console.log('Comparison: mode counts, consent, automatic input, pause, reload, manual resume, history, multiple conditions, blind ratings, skip, local files, privacy, reset and responsive widths verified.');
     }
 

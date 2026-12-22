@@ -4,7 +4,7 @@ import { emptyLegacyHost, extraDefaults, ratingRule } from './comparison-record.
 import type { Host, Rating } from './comparison-record.ts';
 import { buildReport, checkRating } from './comparison-report.ts';
 import { oldBatch, v3Batch, v4Batch, batchRule, makeBatch, validatePlans } from './comparison-plan.ts';
-import type { Batch, Mode, Attempt } from './comparison-plan.ts';
+import type { Batch, Mode, Attempt, TrialFormat } from './comparison-plan.ts';
 import { encode, encodeJournal, JournalReplay } from '../core/domain/changes.ts';
 import { inputModes } from '../core/domain/conversation.ts';
 import { dataset } from '../core/domain/dataset.ts';
@@ -238,19 +238,25 @@ export class ComparisonRuns {
     return plan;
   }
 
-  prepare(mode: Mode, scenarioId: string, inputId: string, host?: Host, harborVersion: 1 | 2 = 2) {
+  prepare(mode: Mode, scenarioId: string, inputId: string, host?: Host, harborVersion: 1 | 2 = 2, format: TrialFormat = 'number') {
     return this.exclusive(async () => {
+      if (mode === 'contrast') {
+        scenarioId = 'harbor';
+        inputId = 'harbor-dialogue';
+        harborVersion = 2;
+        host ??= samplerHost('B');
+      }
       const all = mode === 'standard' || mode === 'detailed';
       const focus = isSampler(mode);
       const rooms = comparisonScenarios(focus ? 2 : harborVersion)
         .filter(row => focus ? focusInputs.some(f => f.scenario === row.id) : all || row.id === scenarioId);
       const prepared = rooms.map(fixture => {
-        const item = comparisonRoom(fixture);
+        const item = comparisonRoom(fixture, format);
         const first = focus ? focusInputs.find(f => f.scenario === fixture.id)!.input : all ? item.inputs[0]!.id : inputId;
         const progress: Progress = { inputId: first, repetition: 1, state: 'ready' };
         return { ...item, progress };
       });
-      const plan = makeBatch(mode, prepared, inputId, host ?? (focus ? samplerHost(mode) : undefined));
+      const plan = makeBatch(mode, prepared, inputId, host ?? (focus ? samplerHost(mode) : undefined), format);
       await this.save([...this.current(), ...prepared], undefined, [...this.batches, plan]);
       return plan.id;
     });

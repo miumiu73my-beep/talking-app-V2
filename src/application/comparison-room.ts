@@ -11,7 +11,7 @@ import { recordMeta } from './catalog-record.ts';
 
 // Materialize only the selected fixture. The run ID is also its room ID.
 // Stable input IDs identify the case, while actor references belong to this run.
-export function comparisonRoom(fixture: ComparisonScenario) {
+export function comparisonRoom(fixture: ComparisonScenario, format: 'number' | 'natural' = 'number') {
   const roomId = crypto.randomUUID();
   const branchId = crypto.randomUUID();
   const time = new Date().toISOString();
@@ -41,7 +41,8 @@ export function comparisonRoom(fixture: ComparisonScenario) {
   data.rooms.push({ ...meta(roomId), name: scenario.name, snapshot, activeBranchId: branchId, favorite: false, lastUsedAt: time });
   data.branches.push({ ...meta(branchId), roomId, name: '本編', fork: null });
   const codes = new Map(castCodes(snapshot).map(row => [row.member.characterId, row.code]));
-  const fixed = fixedRoleplay(snapshot);
+  const natural = format === 'natural';
+  const fixed = fixedRoleplay(snapshot, 'headings', natural ? 'natural' : 'number');
   const entry = () => ({ ...meta(), roomId, branchId, state: 'confirmed' as const, sequence: data.messages.length,
     generationId: null, editedFromId: null });
   for (const { user, assistant } of fixture.history) {
@@ -50,8 +51,10 @@ export function comparisonRoom(fixture: ComparisonScenario) {
     message.sent = buildRoleplay(snapshot, [], [{ message }], [], fixed).parts.input;
     data.messages.push(message);
     const speakerId = actor(assistant.speakerId);
+    const name = snapshot.cast.find(m => m.characterId === speakerId)!.profile.name;
+    const content = natural ? name + '「' + assistant.body + '」' : 'C' + codes.get(speakerId) + ': ' + assistant.body;
     data.messages.push({ ...entry(), origin: 'ai', display: [{ kind: 'dialogue', speakerId, text: assistant.body }],
-      sent: { role: 'assistant', content: 'C' + codes.get(speakerId) + ': ' + assistant.body } });
+      sent: { role: 'assistant', content } });
   }
   const inputs = fixture.inputs.map(input => ({ ...input, actorId: input.actorId === null ? null : actor(input.actorId) }));
   return { roomId, branchId, scenarioId: fixture.id, scenarioVersion: fixture.version, inputs,

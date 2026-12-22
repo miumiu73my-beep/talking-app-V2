@@ -1,7 +1,8 @@
 import { isSampler, samplerHost } from '../application/comparison-sampler.ts';
 import { samplerPanel } from './comparison-sampler.ts';
-import { counts, modes } from '../application/comparison-runner.ts';
-import type { Batch, ComparisonRunner, Mode, TrialResult } from '../application/comparison-runner.ts';
+import { formatPanel } from './comparison-formats.ts';
+import { counts, modes, formats } from '../application/comparison-runner.ts';
+import type { Batch, ComparisonRunner, Mode, TrialFormat, TrialResult } from '../application/comparison-runner.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { action, element, label } from './character-dom.ts';
 import { inputNames as inputs } from '../application/comparison-report.ts';
@@ -14,6 +15,10 @@ const outcomes = { completed: '生成完了', failed: '生成失敗', stopped: '
   timeout: '時間切れ', budget: '文脈予算超過' };
 const issues: Record<string, string> = { control: '操作権違反', suspect: '代筆の疑い', pace: '進行の警告',
   format: '形式違反', speaker: '話者不明', kind: '種類不一致', incomplete: '未完了' };
+
+function trialName(row: Batch) {
+  return modes[row.mode] + '・' + (row.settings.format === 'natural' ? formats.natural : formats.number);
+}
 
 function verdict(result: TrialResult) {
   return [outcomes[result.outcome], ...result.issues.map(issue => issues[issue] ?? issue)].join(' ／ ');
@@ -30,6 +35,8 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   const setup = element('div', undefined, 'character-editor');
   const mode = element('select');
   for (const key of ['quick', 'standard', 'detailed', 'single'] as const) mode.add(new Option(modes[key] + '（' + counts[key] + '回）', key));
+  const format = element('select');
+  for (const key of ['number', 'natural'] as const) format.add(new Option(formats[key], key));
   const scenario = element('select');
   for (const item of catalog) scenario.add(new Option(item.snapshot.scenario.name, item.id));
   const revision = element('select');
@@ -40,15 +47,21 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   const sample = element('p', undefined, 'character-muted');
   const expected = element('p');
   const form = registration(changeSetup);
+  const provisional = action('A-2の暫定設定を記録欄に入力', () => {
+    form.restore(samplerHost('B'));
+    form.node.open = true;
+    changeSetup();
+    notice.textContent = 'DRY multiplier 0・動的温度幅 0.5。Layla本体は変更されません。設定を照合してください。';
+  });
   const create = action('テストルームを作成', () => void perform(async () => {
     if (!runs || !runner) return;
     const host = await runner.register(form.read());
-    selected = await runs.prepare(mode.value as Mode, scenario.value, input.value, host, revision.value === '1' ? 1 : 2);
+    selected = await runs.prepare(mode.value as Mode, scenario.value, input.value, host, revision.value === '1' ? 1 : 2, format.value as TrialFormat);
     consent.checked = false;
     notice.textContent = '作成しました。開始するまで生成されません。';
   }), 'character-primary');
-  setup.append(element('h3', '新しい試験'), label('試験モード', mode), label('シナリオ', scenario),
-    versionField, label('固定入力例', input), sample, form.node, expected, create);
+  setup.append(element('h3', '新しい試験'), label('試験モード', mode), label('比較する生成形式', format), label('シナリオ', scenario),
+    versionField, label('固定入力例', input), sample, provisional, form.node, expected, create);
   const panel = element('div', undefined, 'comparison-panel');
   const frozen = element('details');
   const values = element('p');
@@ -86,6 +99,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const trial = runs?.trials().find(r => r.id === selected);
     if (!trial) return;
     form.restore(trial.host);
+    format.value = trial.settings.format;
     form.node.open = true;
     changeSetup();
     form.node.scrollIntoView({ block: 'start' });
@@ -112,9 +126,18 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     selected = await runs.prepare(key, '', '', host);
     await runConfirmed(runner);
   }), () => { consent.checked = false; start.disabled = true; });
+  const prior = element('details');
+  prior.append(element('summary', '旧サンプラー比較（A・B・C）'), focus.node);
+  const contrast = formatPanel(key => void perform(async () => {
+    if (!runs || !runner) return;
+    consent.checked = false;
+    const host = await runner.register(samplerHost('B'));
+    selected = await runs.prepare('contrast', 'harbor', 'harbor-dialogue', host, 2, key);
+    await runConfirmed(runner);
+  }));
   const report = element('div');
   node.append(header, element('p', '合成シナリオ専用。各入力は同じ開始履歴から生成し、失敗もそのまま残します。', 'character-muted'),
-    focus.node, layout, element('h3', '保存した応答'), results, report, reset);
+    contrast.node, prior, layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
   let selected = '';
@@ -150,7 +173,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const finished = !batch || batch.state === 'completed' || batch.state === 'ended';
     const done = batch?.results.length ?? 0;
     const total = batch?.steps.length ?? 0;
-    title.textContent = batch ? modes[batch.mode] + '　' + done + ' / ' + total + ' 件保存済み' : '試験を作成してください';
+    title.textContent = batch ? trialName(batch) + '　' + done + ' / ' + total + ' 件保存済み' : '試験を作成してください';
     bar.max = total || 1;
     bar.value = done;
     const rooms = new Map<string, ReturnType<NonNullable<typeof runs>['read']>>();
@@ -164,15 +187,17 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const next = batch?.steps[done];
     current.textContent = batch ? (running && next ? '実行中' : states[batch.state]) +
       (next && !finished ? '　' + (done + 1) + '件目　' + stepName(next) : '') : '';
+    contrast.refresh(batches, disabled, running ? selected : '');
     focus.refresh(batches, disabled, running ? selected : '');
     if (live) return;
     if (!restored && batch) {
-      const regular = [...batches].reverse().find(b => !isSampler(b.mode));
+      const regular = [...batches].reverse().find(b => !isSampler(b.mode) && b.mode !== 'contrast');
       if (regular) form.restore(regular.host);
       restored = true;
     }
-    if (batch && !isSampler(batch.mode) && runs && shown !== selected) {
+    if (batch && !isSampler(batch.mode) && batch.mode !== 'contrast' && runs && shown !== selected) {
       mode.value = batch.mode;
+      format.value = batch.settings.format;
       const first = batch.steps[0];
       if (first) {
         scenario.value = runs.read(first.roomId).scenarioId;
@@ -185,13 +210,14 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     for (const row of [...batches].reverse()) {
       const first = row.steps[0];
       const name = isSampler(row.mode) ? '重点4入力' : first && runs && row.steps.length < 5 ? runs.read(first.roomId).data.rooms[0]?.name : '全5場面';
-      history.add(new Option(new Date(row.createdAt).toLocaleString('ja-JP') + '　' + modes[row.mode] +
+      history.add(new Option(new Date(row.createdAt).toLocaleString('ja-JP') + '　' + trialName(row) +
         '・' + name + '　' + (running && row.id === selected ? '実行中' : states[row.state]), row.id));
     }
     history.value = selected;
     history.disabled = busy || !batch;
-    form.controls.disabled = mode.disabled = busy;
+    format.disabled = form.controls.disabled = mode.disabled = busy;
     describe();
+    provisional.disabled = busy;
     create.disabled = disabled;
     leave.disabled = busy;
     consent.disabled = disabled || finished;
@@ -205,6 +231,10 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
       blocked ? '推論終了が未確認です。Laylaを完全に再起動し、診断で再起動を確認してください。' : '';
     info.textContent = batch ? (batch.host.model ?? 'モデル未取得') + ' ／ ' + batch.settings.format + '・' +
       batch.settings.preset + ' ／ 文脈 ' + batch.settings.context + '。Layla本体の設定を変えずに続けてください。' : '';
+    if (batch?.mode === 'contrast') {
+      info.textContent = '港の朝 v2・台詞 ／ DRY multiplier 0 ／ 動的温度幅 0.5。' +
+        (finished ? '両方式の結果は条件別の比較で確認できます。' : '再開時も本体の設定を照合してください。');
+    }
     if (batch && isSampler(batch.mode)) {
       info.textContent = '記録条件 ' + batch.mode + '　DRY multiplier ' + batch.host.dryMultiplier +
         ' ／ 動的温度範囲 ' + batch.host.dynamicRange + '。' + (finished ? '次の条件と復元手順は画面上部にあります。' : info.textContent);
@@ -289,7 +319,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     describe();
   }
   scenario.onchange = () => { populate(); changeSetup(); };
-  revision.onchange = mode.onchange = changeSetup;
+  format.onchange = revision.onchange = mode.onchange = changeSetup;
   input.onchange = changeSetup;
   history.onchange = () => { selected = history.value; consent.checked = false; notice.textContent = ''; draw(); };
   consent.onchange = () => draw();

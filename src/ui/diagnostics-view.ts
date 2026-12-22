@@ -77,7 +77,7 @@ export function renderDiagnostics(session: DiagnosticSession, compare: () => voi
     );
     const percent = (value: number | null) => value === null ? '対象なし' : number(value * 100, '%');
     for (const group of comparisons) {
-      const condition = group.condition.replace('number', '番号').replace('name', '日本語').replace('baseline', '旧指示')
+      const condition = group.condition.replace('natural', '自然文').replace('number', '番号').replace('name', '日本語').replace('baseline', '旧指示')
         .replace('fast', '高速').replace('standard', '標準').replace('quality', '品質').replace('custom', 'カスタム');
       pairs.push([condition + '（完了' + group.count + '件）',
         '中央値 TTFT ' + number(group.medianTtftMs, ' ms') + ' ／ 総時間 ' + number(group.medianTotalMs, ' ms') +

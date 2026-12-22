@@ -2,6 +2,7 @@ import { recordMeta, touch } from './catalog-record.ts';
 import { initialQuality, presetInstructions } from '../llm/quality-preset.ts';
 import type { QualitySettings } from '../llm/quality-preset.ts';
 export { customFields } from '../llm/quality-preset.ts';
+import { outputFormat } from '../llm/roleplay-output.ts';
 import { assessRoleplay } from '../llm/control-validation.ts';
 import { budgetMessage, contextBudget, contextSize, defaultContext } from '../llm/context-budget.ts';
 import { prefix } from '../diagnostics/metrics.ts';
@@ -147,7 +148,7 @@ export class ChatGeneration {
     const automatic = this.autoAccept(scope);
     const candidate = await this.engine.start({ ...scope, id: crypto.randomUUID(), timeoutMs: timeout, localConfirmed,
       comparison: { variant: this.mode(scope), preset: this.quality(scope).preset },
-      format: this.mode(scope) === 'name' ? 2 : 1, links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
+      format: outputFormat(this.mode(scope)), links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
     if (candidate.nativeEnd === 'unknown' || candidate.state === 'failed') this.local = false;
     if (automatic && this.autoAccept(scope) && candidate.state === 'completed') {
       const assessment = this.review(scope, candidate.id);

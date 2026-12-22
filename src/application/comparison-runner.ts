@@ -3,13 +3,13 @@ import type { Host } from './comparison-record.ts';
 import { Chat } from './chat.ts';
 import { ChatGeneration } from './chat-generation.ts';
 import { Generate } from './generate.ts';
-import { conditions } from './comparison-plan.ts';
+import { trialSettings } from './comparison-plan.ts';
 import type { Attempt, TrialResult } from './comparison-plan.ts';
 import type { LlmPort } from './ports/llm.ts';
 import type { ComparisonRuns } from './comparison-runs.ts';
 import type { Generation } from '../core/domain/conversation.ts';
-export { counts, modes } from './comparison-plan.ts';
-export type { Mode, Batch, TrialResult } from './comparison-plan.ts';
+export { counts, modes, formats } from './comparison-plan.ts';
+export type { Mode, TrialFormat, Batch, TrialResult } from './comparison-plan.ts';
 
 function result(chat: ChatGeneration, scope: { roomId: string; branchId: string }, candidate: Generation, metrics: TrialResult['metrics'] = null): Attempt {
   const review = chat.review(scope, candidate.id);
@@ -48,7 +48,9 @@ export class ComparisonRunner {
     if (this.executing) throw new Error('すでに実行中です。');
     if (!confirmed || this.llm.connection() !== 'layla-bridge') throw new Error('ローカル推論の確認が必要です。');
     const batch = this.runs.trials().find(row => row.id === id);
-    if (!batch || JSON.stringify(batch.settings) !== JSON.stringify(conditions)) {
+    const format = batch?.settings.format;
+    if (!batch || (format !== 'natural' && format !== 'number') ||
+        JSON.stringify(batch.settings) !== JSON.stringify(trialSettings(format))) {
       throw new Error('保存された試験条件が現在の版と異なります。新しい試験を作成してください。');
     }
     this.halt = false;
@@ -65,6 +67,7 @@ export class ComparisonRunner {
         const engine = new Generate(this.llm, saves, { report: event => { metrics = measure(event); } });
         const chat = new ChatGeneration(engine, saves);
         const { settings } = batch;
+        chat.setMode(scope, format);
         if (chat.mode(scope) !== settings.format || chat.quality(scope).preset !== settings.preset ||
             chat.contextLength !== settings.context) throw new Error('試験条件が変わったため停止しました。');
 

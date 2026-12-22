@@ -26,11 +26,23 @@ export function assessParsed(snapshot: RoomSnapshot, parsed: ReturnType<typeof p
     }
   }
   const questionable = reactionCheck(protectedNames, userText.map(normalize),
-    snapshot.cast.some(member => member.control === 'user-only'));
+    snapshot.cast.some(member => member.control === 'user-only'), format === 3);
   const issues: OutputIssue[] = [...parsed.issues];
   // A wrong format must not disguise an explicit protected speaker on edit.
   const alternative = parsed.issues.filter(issue => issue.kind === 'format' &&
     /^(?:[CATＣＡＴ][0-9０-９]+\s*[:：]|[^|｜]+[|｜](?:台詞|行動|心理)[:：])/u.test(issue.text.trim()));
+  if (format === 3) {
+    // A broken or extra dialogue line can still explicitly name a protected actor.
+    for (const issue of parsed.issues) {
+      const labels = normalize(issue.text).matchAll(/(?:^|」)\s*([^「」『:|]+)(?:[「『:]|\|(?:台詞|行動|心理):)/gu);
+      if ([...labels].some(match => {
+        const ids = owners.get(match[1]!.trim());
+        return ids?.size === 1 && [...ids].every(id => !aiCanControl(roles.get(id)));
+      })) {
+        issues.push({ ...issue, kind: 'control' });
+      }
+    }
+  }
   if (alternative.length) {
     const other = parseRoleplay(snapshot, alternative.map(x => x.text).join('\n'), true, format === 1 ? 2 : 1);
     for (const item of other.items) {
