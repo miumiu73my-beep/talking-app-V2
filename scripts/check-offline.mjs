@@ -496,6 +496,8 @@ const menu=group("チャットメニュー",chat); menu.open=true;
 const options=group("生成の詳細設定",chat); options.open=true;
 const settings=group("送信プレビュー",chat); settings.open=true;
 if (!settings.getBoundingClientRect().height) throw new Error("generation options unavailable");
+if (field("出力形式",chat).value !== "natural") throw new Error("natural default missing");
+choose("出力形式","人物番号",chat);
 const consent=field("Layla本体でローカル推論を選択しました",chat); consent.checked=true;
 consent.dispatchEvent(new Event("change"));
 const length=field("Layla本体のコンテキスト長",chat); length.value="256"; length.dispatchEvent(new Event("change"));
@@ -736,6 +738,7 @@ const send=button("送信",chat); send.click(); send.click();`);
         assert.equal(r.scenarioVersion, i % 4 < 2 ? 2 : 1);
       });
       console.log('Sampler A/B/C: confirmation, transitions, 24 matched payloads, separate results and restoration verified.');
+      await evaluate(setup + 'group("旧生成形式比較（番号・自然文）",panel).open=true;');
       const beforeFormats = generationRequests.length;
       for (const name of ['番号方式', '自然文方式']) {
         naturalActor = name === '自然文方式' ? '凪' : '';
@@ -757,6 +760,30 @@ const send=button("送信",chat); send.click(); send.click();`);
       assert.ok(formats.trials.slice(-6).every(t => t.validFormat && t.identified && t.input === 'harbor-dialogue'));
       assert.ok(formats.trials.slice(-3).every(t => t.raw.includes('凪「足元に注意しましょう」')));
       console.log('Matched number/natural trials and JSON verified.');
+      const beforeInputs = generationRequests.length;
+      for (const label of ['旧入力 R11', '新入力 A-2-2.1']) {
+        await evaluate(setup + 'button("' + label + 'で5回",panel).click();');
+        await until(setup + 'return panel.innerText.includes("' + label + '・自然文方式　5 / 5 件保存済み") && !button("診断に戻る",panel).disabled;',
+          'input comparison ' + label, 1200);
+      }
+      const inputs = generationRequests.slice(beforeInputs).map(r => JSON.parse(r.data).messages);
+      assert.equal(inputs.length, 10);
+      assert.ok(inputs.every(m => m.length === 2 && m[0].content === inputs[0][0].content && m[1].role === 'user'));
+      assert.match(inputs[0][1].content, /^台詞（人物3）/);
+      assert.match(inputs[5][1].content, /藍「霧が濃いので、まず道順を確認しませんか？」/);
+      assert.match(inputs[6][1].content, /実行済みの行動/);
+      assert.match(inputs[7][1].content, /心の声・未発声/);
+      assert.match(inputs[8][1].content, /今回限りの進行指示/);
+      assert.match(inputs[9][1].content, /自由入力/);
+      await evaluate(setup + 'button("JSONを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'export inputs', 300);
+      const comparison = JSON.parse([...files].filter(([name]) => name.endsWith('.json')).at(-1)[1].toString('utf8'));
+      assert.deepEqual(comparison.conditions.slice(-2).map(c => [c.settings.format, c.settings.inputVersion, c.host.dryMultiplier, c.host.dynamicRange]),
+        [['natural', 'R11', 0, .5], ['natural', 'A-2-2.1', 0, .5]]);
+      const order = ['dialogue', 'action', 'thought', 'direction', 'free'];
+      assert.deepEqual(comparison.trials.slice(-10).map(t => t.inputMode), [...order, ...order]);
+      assert.ok(comparison.trials.slice(-10).every(t => t.outcome === 'completed' && t.human === null));
+      console.log('Input comparison: 10 aligned natural generations, unchanged system prompt and separate JSON records verified.');
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');
       acceptDialog = false;
@@ -774,6 +801,7 @@ const send=button("送信",chat); send.click(); send.click();`);
       await until('return screen("chat").querySelector(".chat-message:last-child .chat-side-narration")?.innerText.includes("地図");', 'natural narration');
       assert.equal(await evaluate('return screen("chat").querySelector(".chat-message:last-child .chat-side-ai .chat-text").textContent;'), '足元に注意しましょう');
       assert.equal(await evaluate('return screen("chat").querySelector(".chat-message:last-child .chat-speaker").textContent;'), '冬🌙');
+      assert.match(JSON.parse(generationRequests.at(-1).data).messages.at(-1).content, /【.+】.*\n.*地図を見よう。/u);
       console.log('Natural chat after legacy history: separate narration, actor bubble and adoption verified.');
       console.log('Comparison: mode counts, consent, automatic input, pause, reload, manual resume, history, multiple conditions, blind ratings, skip, local files, privacy, reset and responsive widths verified.');
     }

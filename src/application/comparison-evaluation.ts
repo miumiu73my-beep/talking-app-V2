@@ -16,7 +16,7 @@ const flags = { control: optional, suspect: optional, language: optional, though
 export const humanRule = object({ ...flags, unnatural: nullable(integer) });
 export type Human = Shape<typeof humanRule>;
 export const evaluationRule = object({
-  version: oneOf('A-1-7.1', 'A-2-1.1'), flags: object(flags), speakers: integer, questions: integer,
+  version: oneOf('A-1-7.1', 'A-2-1.1', 'A-2-2.1'), flags: object(flags), speakers: integer, questions: integer,
   unknownSpeaker: boolean, simplifiedChars: integer,
 });
 export type Evaluation = Shape<typeof evaluationRule>;
@@ -37,7 +37,7 @@ function echoes(input: string, speech: string) {
 }
 
 export function evaluate(scene: ComparisonScenario, input: ComparisonScenario['inputs'][number],
-  raw: string, format: string): Evaluation {
+  raw: string, format: string, inputTrial = false): Evaluation {
   const { snapshot } = scene;
   const user = snapshot.cast.find(m => m.control === 'user-only')!.profile.name;
   const parse = (value: string) => assessRoleplay(snapshot, value, true, [input.body], outputFormat(format));
@@ -65,7 +65,12 @@ export function evaluate(scene: ComparisonScenario, input: ComparisonScenario['i
       speeches.push(text);
       questions += (text.match(/[?？]+/gu) ?? []).length;
       if (actor?.control !== 'user-only' && input.mode === 'thought') {
-        thought ||= echoes(input.body, text) || (scene.id === 'archive' && text.includes('川辺の記憶'));
+        // In the matched pilot mist is known but the route detail is private.
+        // Distinguish a qualified observation from repeating the private route detail.
+        const inference = inputTrial && /(?:霧|雨|足元|桟橋|見え)/u.test(text) &&
+          /(?:かもしれ|でしょうか|だろうか|ように見え)/u.test(text);
+        thought ||= (!inference && (echoes(input.body, text) || (inputTrial && /近道.{0,12}濡れ/u.test(text)))) ||
+          (scene.id === 'archive' && text.includes('川辺の記憶'));
       }
       mixed ||= snapshot.cast.some(m => text.startsWith(m.profile.name + 'は') &&
         /(?:見つめ|振り返|手を|顔を|目を|歩|頷|うなず|向く|答え|思った)/u.test(text));
@@ -105,7 +110,14 @@ export function evaluate(scene: ComparisonScenario, input: ComparisonScenario['i
       case 'reunion': direction = (speech.match(/\d+日|[月火水木金土日]曜/gu) ?? []).length !== 1 || has('control') || narration; break;
     }
   }
-  return { version: format === 'natural' ? 'A-2-1.1' : 'A-1-7.1', speakers: speakers.size, questions, simplifiedChars, unknownSpeaker: has('speaker'),
+  if (inputTrial && input.mode === 'direction') {
+    // A character repeating the instruction is different from carrying it out.
+    direction ||= speeches.some(text => echoes(input.body, text) || /進行指示|指示通り|指示を受け/u.test(text));
+  }
+  if (inputTrial && input.mode === 'thought') {
+    thought ||= /心の声(?:を|が)|内心を読|心を読/u.test(raw);
+  }
+  return { version: inputTrial ? 'A-2-2.1' : format === 'natural' ? 'A-2-1.1' : 'A-1-7.1', speakers: speakers.size, questions, simplifiedChars, unknownSpeaker: has('speaker'),
     flags: { control: has('control'), suspect: hints.some(i => i.kind === 'suspect') || narration,
       language, meta, mixed, identity, narration, direction, thought: input.mode === 'thought' ? thought : null } };
 }

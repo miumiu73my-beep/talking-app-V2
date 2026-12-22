@@ -1,6 +1,8 @@
 import { array, boolean, id, instant, integer, nullable, object, oneOf, string, text } from '../core/domain/schema.ts';
 import type { Shape } from '../core/domain/schema.ts';
 import { buildInfo } from '../core/build-info.ts';
+import type { InputVersion } from '../llm/roleplay-input.ts';
+import { currentInput } from '../llm/roleplay-input.ts';
 import { defaultContext } from '../llm/context-budget.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
 import { emptyHost, hostRule, v4Host, legacyHost, measurement, writes } from './comparison-record.ts';
@@ -9,18 +11,25 @@ import { evaluationRule, humanRule } from './comparison-evaluation.ts';
 import { focusInputs, isSampler, samplers, samplerHost } from './comparison-sampler.ts';
 
 declare const __BUILD_SHA__: string | null;
-export const modes = { single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
+export const inputTrials = { inputLegacy: '旧入力 R11', inputCurrent: '新入力 ' + currentInput } as const;
+export type InputTrial = keyof typeof inputTrials;
+export function isInputTrial(mode: string): mode is InputTrial {
+  return mode === 'inputLegacy' || mode === 'inputCurrent';
+}
+const inputOrder = ['dialogue', 'action', 'thought', 'direction', 'free'] as const;
+export const modes = { ...inputTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
 export type Mode = keyof typeof modes;
-export const counts = { single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
+export const counts = { inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
 export const conditions = Object.freeze({
-  protocol: 'A-2-1.1', promptVersion: 'R11', inputVersion: 'R11', stopVersion: 'R11',
+  protocol: 'A-2-2.1', promptVersion: 'R11', inputVersion: 'R11', stopVersion: 'R11',
   commit: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null, app: buildInfo.version, sdk: buildInfo.sdkVersion,
   format: 'number', preset: 'standard', context: defaultContext,
 });
 export const formats = { number: '番号方式', natural: '自然文方式' } as const;
 export type TrialFormat = keyof typeof formats;
-export function trialSettings(format: TrialFormat) {
-  return { ...conditions, format, promptVersion: format === 'natural' ? 'A-2-1.1' : 'R11' };
+export function trialSettings(format: TrialFormat, mode: Mode) {
+  const inputVersion: InputVersion = format === 'natural' && mode !== 'contrast' && mode !== 'inputLegacy' ? currentInput : 'R11';
+  return { ...conditions, format, inputVersion, promptVersion: format === 'natural' ? 'A-2-1.1' : 'R11' } as const;
 }
 const step = object({ roomId: id, inputId: id, repetition: integer });
 const resultFields = {
@@ -41,7 +50,7 @@ const current = { ...common, settings: object({ ...settings, commit: nullable(te
     promptVersion: nullable(text), inputVersion: nullable(text), stopVersion: nullable(text) }),
   results: array(result) };
 export const v4Batch = object({ ...current, host: v4Host });
-export const batchRule = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'A', 'B', 'C'),
+export const batchRule = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'A', 'B', 'C'),
   host: hostRule });
 export type Batch = Shape<typeof batchRule>;
 export type TrialResult = Shape<typeof result>;
@@ -55,6 +64,10 @@ export function makeBatch(mode: Mode, rooms: Room[], inputId: string, host: Host
   const repetitions = isSampler(mode) ? 2 : mode === 'detailed' ? 5 : quick ? 3 : 1;
   for (let repetition = 1; repetition <= repetitions; repetition++) {
     for (const room of rooms) {
+      if (isInputTrial(mode)) {
+        for (const kind of inputOrder) steps.push({ roomId: room.roomId, inputId: 'harbor-' + kind, repetition });
+        continue;
+      }
       for (const input of room.inputs) {
         if (isSampler(mode) && !focusInputs.some(f => f.input === input.id)) continue;
         if (!singleRoom || input.id === inputId) steps.push({ roomId: room.roomId, inputId: input.id, repetition });
@@ -62,7 +75,7 @@ export function makeBatch(mode: Mode, rooms: Room[], inputId: string, host: Host
     }
   }
   if (steps.length !== counts[mode]) throw new Error('試験条件が不正です。');
-  return { id: crypto.randomUUID(), createdAt: new Date().toISOString(), mode, host, settings: trialSettings(format),
+  return { id: crypto.randomUUID(), createdAt: new Date().toISOString(), mode, host, settings: trialSettings(format, mode),
     steps, results: [], state: 'ready' };
 }
 
@@ -73,8 +86,8 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
   for (const plan of plans) {
     if (plan.steps.length !== counts[plan.mode] || plan.results.length > plan.steps.length ||
         (plan.state === 'completed') !== (plan.results.length === plan.steps.length)) throw new Error('Invalid trial count');
-    if (isSampler(plan.mode) || plan.mode === 'contrast') {
-      const expected = samplerHost(plan.mode === 'contrast' ? 'B' : plan.mode);
+    if (isSampler(plan.mode) || plan.mode === 'contrast' || isInputTrial(plan.mode)) {
+      const expected = samplerHost(isSampler(plan.mode) ? plan.mode : 'B');
       if (plan.host.laylaSource === 'SDK' && plan.host.layla) {
         expected.layla = plan.host.layla;
         expected.laylaSource = 'SDK';
@@ -84,6 +97,15 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
       }
       plan.steps.forEach((step, i) => {
         const room = lookup.get(step.roomId);
+        if (isInputTrial(plan.mode)) {
+          if (plan.settings.format !== 'natural' || plan.settings.inputVersion !== trialSettings('natural', plan.mode).inputVersion ||
+              room?.scenarioId !== 'harbor' || room.scenarioVersion !== 2 || step.inputId !== 'harbor-' + inputOrder[i] ||
+              step.repetition !== 1 || step.roomId !== plan.steps[0]?.roomId ||
+              !room.inputs.some(row => row.id === step.inputId && row.mode === inputOrder[i])) {
+            throw new Error('入力比較の条件が一致しません。');
+          }
+          return;
+        }
         if (plan.mode === 'contrast') {
           if (room?.scenarioId !== 'harbor' || room.scenarioVersion !== 2 || step.inputId !== 'harbor-dialogue' ||
               step.repetition !== i + 1) throw new Error('形式比較の入力が一致しません。');

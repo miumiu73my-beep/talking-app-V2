@@ -1,7 +1,7 @@
 import { isSampler, samplerHost } from '../application/comparison-sampler.ts';
 import { samplerPanel } from './comparison-sampler.ts';
-import { formatPanel } from './comparison-formats.ts';
-import { counts, modes, formats } from '../application/comparison-runner.ts';
+import { formatPanel, inputPanel } from './comparison-formats.ts';
+import { counts, modes, formats, isInputTrial } from '../application/comparison-runner.ts';
 import type { Batch, ComparisonRunner, Mode, TrialFormat, TrialResult } from '../application/comparison-runner.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { action, element, label } from './character-dom.ts';
@@ -135,9 +135,18 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     selected = await runs.prepare('contrast', 'harbor', 'harbor-dialogue', host, 2, key);
     await runConfirmed(runner);
   }));
+  const methods = inputPanel(key => void perform(async () => {
+    if (!runs || !runner) return;
+    consent.checked = false;
+    const host = await runner.register(samplerHost('B'));
+    selected = await runs.prepare(key, 'harbor', '', host);
+    await runConfirmed(runner);
+  }));
+  const previousFormats = element('details');
+  previousFormats.append(element('summary', '旧生成形式比較（番号・自然文）'), contrast.node);
   const report = element('div');
   node.append(header, element('p', '合成シナリオ専用。各入力は同じ開始履歴から生成し、失敗もそのまま残します。', 'character-muted'),
-    contrast.node, prior, layout, element('h3', '保存した応答'), results, report, reset);
+    methods.node, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
   let selected = '';
@@ -187,15 +196,16 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const next = batch?.steps[done];
     current.textContent = batch ? (running && next ? '実行中' : states[batch.state]) +
       (next && !finished ? '　' + (done + 1) + '件目　' + stepName(next) : '') : '';
+    methods.refresh(batches, disabled, running ? selected : '');
     contrast.refresh(batches, disabled, running ? selected : '');
     focus.refresh(batches, disabled, running ? selected : '');
     if (live) return;
     if (!restored && batch) {
-      const regular = [...batches].reverse().find(b => !isSampler(b.mode) && b.mode !== 'contrast');
+      const regular = [...batches].reverse().find(b => !isSampler(b.mode) && !isInputTrial(b.mode) && b.mode !== 'contrast');
       if (regular) form.restore(regular.host);
       restored = true;
     }
-    if (batch && !isSampler(batch.mode) && batch.mode !== 'contrast' && runs && shown !== selected) {
+    if (batch && !isSampler(batch.mode) && !isInputTrial(batch.mode) && batch.mode !== 'contrast' && runs && shown !== selected) {
       mode.value = batch.mode;
       format.value = batch.settings.format;
       const first = batch.steps[0];
@@ -209,7 +219,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     history.replaceChildren();
     for (const row of [...batches].reverse()) {
       const first = row.steps[0];
-      const name = isSampler(row.mode) ? '重点4入力' : first && runs && row.steps.length < 5 ? runs.read(first.roomId).data.rooms[0]?.name : '全5場面';
+      const name = isInputTrial(row.mode) ? '港の朝 v2・5入力' : isSampler(row.mode) ? '重点4入力' : first && runs && row.steps.length < 5 ? runs.read(first.roomId).data.rooms[0]?.name : '全5場面';
       history.add(new Option(new Date(row.createdAt).toLocaleString('ja-JP') + '　' + trialName(row) +
         '・' + name + '　' + (running && row.id === selected ? '実行中' : states[row.state]), row.id));
     }
@@ -231,6 +241,10 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
       blocked ? '推論終了が未確認です。Laylaを完全に再起動し、診断で再起動を確認してください。' : '';
     info.textContent = batch ? (batch.host.model ?? 'モデル未取得') + ' ／ ' + batch.settings.format + '・' +
       batch.settings.preset + ' ／ 文脈 ' + batch.settings.context + '。Layla本体の設定を変えずに続けてください。' : '';
+    if (batch && isInputTrial(batch.mode)) {
+      info.textContent = '港の朝 v2 ／ 入力方式版 ' + batch.settings.inputVersion + ' ／ DRY multiplier 0 ／ 動的温度幅 0.5。' +
+        (finished ? '条件別の比較と各応答の人手判定を確認できます。' : '再開時も本体の設定を照合してください。');
+    }
     if (batch?.mode === 'contrast') {
       info.textContent = '港の朝 v2・台詞 ／ DRY multiplier 0 ／ 動的温度幅 0.5。' +
         (finished ? '両方式の結果は条件別の比較で確認できます。' : '再開時も本体の設定を照合してください。');
@@ -240,7 +254,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
         ' ／ 動的温度範囲 ' + batch.host.dynamicRange + '。' + (finished ? '次の条件と復元手順は画面上部にあります。' : info.textContent);
     }
     frozen.hidden = !batch;
-    reuse.hidden = !!batch && isSampler(batch.mode);
+    reuse.hidden = !!batch && (isSampler(batch.mode) || isInputTrial(batch.mode));
     reuse.disabled = busy;
     const harbor = batch && runs?.list().find(r => r.scenarioId === 'harbor' &&
       batch.steps.some(step => step.roomId === r.roomId));

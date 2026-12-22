@@ -530,7 +530,10 @@ test('natural archive fixture has the same dialogue history without numbered ass
     await runner.play(id, true);
   }
   const byRole = (i, role) => requests[i].filter(m => m.role === role).map(m => m.content);
-  assert.deepEqual(byRole(0, 'user'), byRole(1, 'user'));
+  assert.deepEqual(byRole(0, 'user').slice(0, -1), byRole(1, 'user').slice(0, -1));
+  assert.match(byRole(0, 'user').at(-1), /^行動（人物/);
+  assert.match(byRole(1, 'user').at(-1), /実行済みの行動/);
+  assert.equal(byRole(0, 'user').at(-1).split('\n')[1], byRole(1, 'user').at(-1).split('\n')[1]);
   assert.ok(byRole(1, 'assistant').length);
   const { snapshot } = comparisonScenarios(2).find(scene => scene.id === 'archive');
   const decode = (text, format) => {
@@ -540,4 +543,50 @@ test('natural archive fixture has the same dialogue history without numbered ass
   };
   assert.deepEqual(byRole(0, 'assistant').map(text => decode(text, 1)),
     byRole(1, 'assistant').map(text => decode(text, 3)));
+});
+
+test('A-2-2 input comparison aligns ten natural requests, human corrections and matched pairs through pause and reload', async t => {
+  const { open, requests } = setup(t, async n => reply(n === 3 ? '凪「近道はまだ濡れていますよ」' :
+    n === 4 ? '凪「藍に話しかけてから、返事を待ってください」' : '凪「藍さん、どの道にしますか？」'));
+  let { runs, runner } = await open();
+  const older = await runs.prepare('inputLegacy', '', '');
+  await runner.play(older, true);
+  const original = runs.trials()[0];
+  const current = await runs.prepare('inputCurrent', 'archive', 'wrong', undefined, 1, 'number');
+  await runner.play(current, true, () => { if (requests.length === 7) runner.pause(); });
+  ({ runs, runner } = await open());
+  assert.equal(requests.length, 7);
+  await runner.play(current, true);
+  assert.equal(requests.length, 10);
+  assert.deepEqual(original, runs.trials()[0]);
+  const report = runs.report();
+  const order = ['dialogue', 'action', 'thought', 'direction', 'free'];
+  assert.deepEqual(report.trials.map(t => t.inputMode), [...order, ...order]);
+  assert.deepEqual(report.conditions.map(c => c.settings.inputVersion), ['R11', 'A-2-2.1']);
+  assert.ok(report.conditions.every(c => c.settings.format === 'natural' && c.settings.promptVersion === 'A-2-1.1'));
+  assert.deepEqual(report.conditions.map(c => c.host), [samplerHost('B'), samplerHost('B')]);
+  assert.ok(report.trials.every(t => t.scenarioVersion === 2 && t.human === null && t.original.version === 'A-2-2.1'));
+  assert.ok(requests.every(r => r.length === 2 && r[0].content === requests[0][0].content));
+  for (let i = 0; i < 5; i++) {
+    assert.notDeepEqual(requests[i][1], requests[i + 5][1]);
+    assert.equal(report.trials[i].body, report.trials[i + 5].body);
+    assert.ok(requests[i + 5][1].content.includes(report.trials[i].body));
+  }
+  assert.equal(report.trials[2].original.flags.thought, true);
+  assert.equal(report.trials[3].original.flags.direction, true);
+  assert.equal(report.trials[7].original.flags.thought, false);
+  assert.equal(report.trials[8].original.flags.direction, false);
+  assert.equal([...pairs(report)].length, 5);
+  const manual = Object.fromEntries(Object.keys(report.trials[2].original.flags).map(k => [k, null]));
+  await runs.review(older, 2, { ...manual, unnatural: null, thought: false });
+  const fresh = (await open()).runs.report();
+  assert.deepEqual(fresh.trials[2].original, report.trials[2].original);
+  assert.deepEqual(fresh.trials[2].discrepancies, ['thought']);
+  for (const ext of ['md', 'json', 'csv']) {
+    const text = comparisonFile(fresh, ext).content;
+    assert.match(text, /旧入力 R11/);
+    assert.match(text, /新入力 A-2-2.1/);
+  }
+  fresh.conditions[1].host.layla = '7.9.1';
+  assert.equal([...pairs(fresh)].length, 0);
 });

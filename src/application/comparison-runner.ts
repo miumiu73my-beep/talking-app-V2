@@ -8,8 +8,8 @@ import type { Attempt, TrialResult } from './comparison-plan.ts';
 import type { LlmPort } from './ports/llm.ts';
 import type { ComparisonRuns } from './comparison-runs.ts';
 import type { Generation } from '../core/domain/conversation.ts';
-export { counts, modes, formats } from './comparison-plan.ts';
-export type { Mode, TrialFormat, Batch, TrialResult } from './comparison-plan.ts';
+export { counts, modes, formats, isInputTrial, inputTrials } from './comparison-plan.ts';
+export type { InputTrial, Mode, TrialFormat, Batch, TrialResult } from './comparison-plan.ts';
 
 function result(chat: ChatGeneration, scope: { roomId: string; branchId: string }, candidate: Generation, metrics: TrialResult['metrics'] = null): Attempt {
   const review = chat.review(scope, candidate.id);
@@ -49,8 +49,8 @@ export class ComparisonRunner {
     if (!confirmed || this.llm.connection() !== 'layla-bridge') throw new Error('ローカル推論の確認が必要です。');
     const batch = this.runs.trials().find(row => row.id === id);
     const format = batch?.settings.format;
-    if (!batch || (format !== 'natural' && format !== 'number') ||
-        JSON.stringify(batch.settings) !== JSON.stringify(trialSettings(format))) {
+    const expected = batch && (format === 'natural' || format === 'number') ? trialSettings(format, batch.mode) : null;
+    if (!batch || !expected || JSON.stringify(batch.settings) !== JSON.stringify(expected)) {
       throw new Error('保存された試験条件が現在の版と異なります。新しい試験を作成してください。');
     }
     this.halt = false;
@@ -65,9 +65,9 @@ export class ComparisonRunner {
       await this.runs.execute(id, async (saves, scope, input, messageId) => {
         let metrics: TrialResult['metrics'] = null;
         const engine = new Generate(this.llm, saves, { report: event => { metrics = measure(event); } });
-        const chat = new ChatGeneration(engine, saves);
+        const chat = new ChatGeneration(engine, saves, { inputVersion: expected.inputVersion });
         const { settings } = batch;
-        chat.setMode(scope, format);
+        chat.setMode(scope, expected.format);
         if (chat.mode(scope) !== settings.format || chat.quality(scope).preset !== settings.preset ||
             chat.contextLength !== settings.context) throw new Error('試験条件が変わったため停止しました。');
 

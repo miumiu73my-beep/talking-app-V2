@@ -55,7 +55,9 @@ export function planTurn(messages: readonly Message[], attempts: readonly Genera
       inputs.push({ message, prior: replay.get(message.id) ?? sent });
     } else if (message.sent || sent) {
       const wire = message.sent ?? sent;
-      if (wire) history.push({ ...wire });
+      // A dispatched direction belongs to its original turn only. Retries
+      // above still replay its exact wire record, including on a mixed turn.
+      if (wire && message.composition?.mode !== 'direction') history.push({ ...wire });
     } else if (message.origin === 'user' && message.branchId === branchId) inputs.push({ message });
   }
   return { history, inputs, targetId };

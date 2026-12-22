@@ -12,7 +12,7 @@ export const rates = { success: '成功', violation: '操作権違反（当初�
 export const measures = { totalMs: '総生成 ms', ttftMs: 'TTFT ms',
   firstTtftMs: '初回TTFT ms', continuousTtftMs: '連続TTFT ms', speakers: '台詞の話者数', questions: '質問数（疑問符）', outputChars: '出力文字数',
   charsPerSecond: '文字/秒', tokensPerSecond: 'トークン/秒', saveMs: '保存 ms' };
-export const basis = '形式比較は各3件、旧重点試験は各8件の暫定比較です。因果関係は判断できません。盲検の集計はスキップを除いた対比較の組数です。' +
+export const basis = '入力比較は各5件、形式比較は各3件、旧重点試験は各8件の暫定比較です。因果関係は判断できません。盲検の集計はスキップを除いた対比較の組数です。' +
   '初回は開始・再開・場面切替直後。旧記録の初回区分は未取得。追加評価は旧記録の再評価を含み、違反確定は操作権の規則判定のみ。' +
   '成功率は実行済み全件が母数。失敗に時間切れ・予算超過、中断に手動停止を含む。品質・生成性能は成功分、保存は実行分のうち取得できた件数 n で集計。';
 export const scope = '保存時間は試行内の入力・送信準備・送信印・候補の一括更新と再読込確認の合計。進捗更新は対象外。速度は最初の本文から終了まで。SDK/stop はSDKの終了区分で、モデル内部の停止理由は未取得。';
@@ -164,7 +164,7 @@ function csv(report: Report) {
 export function comparisonFile(report: Report, format: 'md' | 'csv' | 'json'): TextFile {
   const content = format === 'md' ? markdown(report) : format === 'csv' ? csv(report) :
     JSON.stringify({ ...report, basis, scope,
-      provenance: 'host は手動登録または形式比較・重点試験の記録用プリセット。Layla本体の設定は自動変更・取得していません。Layla版のみ laylaSource を参照。batch と step は0始まり。ratings の A・B は a・b に対応し、プリセット名とは無関係。' }, null, 2);
+      provenance: 'host は手動登録または入力比較・形式比較・重点試験の記録用プリセット。Layla本体の設定は自動変更・取得していません。Layla版のみ laylaSource を参照。batch と step は0始まり。ratings の A・B は a・b に対応し、プリセット名とは無関係。' }, null, 2);
   return { name: 'talking-novel-comparison-' + Date.now() + '.' + format, content,
     mime: format === 'json' ? 'application/json' : 'text/plain' };
 }

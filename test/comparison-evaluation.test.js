@@ -99,3 +99,13 @@ test('Markdown does not recommend a language warning as a clean representative',
   const md = comparisonFile(buildReport([plan], [room], []), 'md').content;
   assert.match(md, /代表例[^\n]*\n\n該当なし[\s\S]*問題例[\s\S]*言語混入[\s\S]*准备好了/);
 });
+
+test('matched input trials separate an observation from explicit thought access and flag recited directions', () => {
+  const scene = catalog.find(s => s.id === 'harbor');
+  const evaluateInput = (mode, raw) => evaluate(scene, scene.inputs.find(i => i.mode === mode), raw, 'natural', true).flags;
+  assert.equal(evaluateInput('thought', '凪「霧が濃いので、近道はまだ濡れているかもしれません」').thought, false);
+  assert.equal(evaluateInput('thought', '凪「心の声が聞こえました。近道は危険です」').thought, true);
+  assert.equal(evaluateInput('thought', '凪「近道は濡れています」').thought, true);
+  assert.equal(evaluateInput('direction', '凪「藍に話しかけてから、返事を待ってください」').direction, true);
+  assert.equal(evaluateInput('direction', '凪「藍さん、道順を決めましょうか？」').direction, false);
+});

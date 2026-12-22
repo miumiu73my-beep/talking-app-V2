@@ -1,3 +1,5 @@
+import { roleplayInput } from './roleplay-input.ts';
+import type { InputVersion } from './roleplay-input.ts';
 import { dialogueNames, dialogueRules } from './natural-dialogue.ts';
 import { aiCanControl } from '../core/domain/cast-rules.ts';
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
@@ -104,16 +106,9 @@ export function fixedRoleplay(snapshot: RoomSnapshot, style: PromptStyle = 'head
 }
 
 export function buildRoleplay(snapshot: RoomSnapshot, history: readonly LlmMessage[], inputs: readonly PromptInput[],
-  variable: readonly LlmMessage[] = [], fixed = fixedRoleplay(snapshot)): { parts: PromptParts; links: RoleplayTurn['inputs'] } {
-  const codes = new Map(castCodes(snapshot).map(({ code, member }) => [member.characterId, code]));
-  const out = inputs.map(({ message, prior }) => {
-    if (prior) return { ...prior };
-    const mode = message.composition?.mode ?? 'free';
-    const speaker = message.composition?.actorId ?? null;
-    const label = { dialogue: '台詞', action: '行動', thought: '心理', free: '自由入力', direction: '進行指示' }[mode];
-    const actor = speaker ? '（人物' + codes.get(speaker) + '）' : '';
-    return user(label + actor + '\n' + message.display.map(part => part.text).join('\n'));
-  });
+  variable: readonly LlmMessage[] = [], fixed = fixedRoleplay(snapshot), version: InputVersion = 'R11'):
+  { parts: PromptParts; links: RoleplayTurn['inputs'] } {
+  const out = inputs.map(({ message, prior }) => prior ? { ...prior } : user(roleplayInput(snapshot, message, version)));
   const input = out.pop();
   if (!input) throw new Error('生成する保存済み入力がありません。');
   const parts = { fixed: [system(Object.values(fixed).filter(Boolean).join('\n\n'))], confirmed: [...history, ...out], variable, input };

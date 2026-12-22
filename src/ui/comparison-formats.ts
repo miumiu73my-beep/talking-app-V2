@@ -1,11 +1,23 @@
-import { formats } from '../application/comparison-runner.ts';
-import type { Batch, TrialFormat } from '../application/comparison-runner.ts';
+import { formats, inputTrials } from '../application/comparison-runner.ts';
+import type { Batch, InputTrial, TrialFormat } from '../application/comparison-runner.ts';
 import { samplerHost } from '../application/comparison-sampler.ts';
 import { fields } from '../application/comparison-record.ts';
 import { keys } from '../application/comparison-export.ts';
 import { action, element } from './character-dom.ts';
 
 export function formatPanel(start: (format: TrialFormat) => void) {
+  return pairedPanel(formats, 3, '生成形式を比較　港の朝 v2・台詞', '同じ入力から各3回、計6生成。',
+    (b, key) => b.mode === 'contrast' && b.settings.format === key, start);
+}
+
+export function inputPanel(start: (mode: InputTrial) => void) {
+  return pairedPanel(inputTrials, 5, '入力方式を比較　港の朝 v2・自然文',
+    '台詞・行動・心の声・進行指示・自由入力を各1回、計10生成。心の声を聞いたような返答や、指示を台詞として扱った箇所を確認してください。',
+    (b, key) => b.mode === key, start);
+}
+
+function pairedPanel<K extends string>(choices: Record<K, string>, count: number, title: string, description: string,
+  matches: (batch: Batch, key: K) => boolean, start: (key: K) => void) {
   const node = element('section', undefined, 'character-editor');
   const grid = element('div', undefined, 'sampler-grid');
   const host = samplerHost('B');
@@ -13,25 +25,25 @@ export function formatPanel(start: (format: TrialFormat) => void) {
   detail.append(element('summary', '共通の記録条件を確認'),
     element('p', ['アプリ文脈長 8192', ...keys(fields).filter(k => host[k] !== null)
       .map(k => fields[k] + ' ' + host[k])].join(' ／ ')));
-  const cards = keys(formats).map(format => {
+  const cards = keys(choices).map(format => {
     const item = element('div');
     const progress = element('p', undefined, 'character-muted');
-    const button = action(formats[format] + 'で3回', () => {
-      if (window.confirm(formats[format] + 'で3回生成します。Layla本体でローカルモデルと共通条件（DRY multiplier 0、動的温度幅 0.5）を確認しましたか？')) start(format);
+    const button = action(choices[format] + 'で' + count + '回', () => {
+      if (window.confirm(choices[format] + 'で' + count + '回生成します。Layla本体でローカルモデルと共通条件（DRY multiplier 0、動的温度幅 0.5）を確認しましたか？')) start(format);
     }, 'character-primary');
     item.append(button, progress);
     grid.append(item);
     return { format, button, progress };
   });
-  node.append(element('h3', '生成形式を比較　港の朝 v2・台詞'),
-    element('p', '同じ入力から各3回、計6生成。Layla本体でDRY multiplierを0、動的温度幅を0.5にし、両方式で設定を変えずに試してください。アプリは本体の設定を変更しません。'),
+  node.append(element('h3', title),
+    element('p', description + 'Layla本体でDRY multiplierを0、動的温度幅を0.5にし、両方式で設定を変えずに試してください。アプリは本体の設定を変更しません。'),
     detail, grid, element('p', '中断した試験は履歴から再開できます。言語混入や代筆の疑いは原文も確認してください。', 'character-muted'));
   function refresh(batches: Batch[], disabled: boolean, active: string) {
     for (const { format, button, progress } of cards) {
-      const last = batches.filter(b => b.mode === 'contrast' && b.settings.format === format).pop();
+      const last = batches.filter(b => matches(b, format)).pop();
       const pending = last && (last.state === 'ready' || last.state === 'paused');
       button.disabled = disabled || !!pending;
-      progress.textContent = last ? last.results.length + ' / 3 件保存済み' +
+      progress.textContent = last ? last.results.length + ' / ' + count + ' 件保存済み' +
         (pending ? last.id === active ? '（実行中）' : '（履歴から再開）' : last.state === 'ended' ? '（終了）' : '') : '未実行';
     }
   }

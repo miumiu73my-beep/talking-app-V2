@@ -5,6 +5,7 @@ import { median } from '../diagnostics/metrics.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
 import type { Generation } from '../core/domain/conversation.ts';
+import { inputTrials, isInputTrial } from './comparison-plan.ts';
 import type { Batch, TrialResult } from './comparison-plan.ts';
 import { criteria, fields } from './comparison-record.ts';
 import type { Rating } from './comparison-record.ts';
@@ -74,9 +75,10 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     }
     const sampler = isSampler(plan.mode) ? plan.mode : null;
     const contrast = plan.mode === 'contrast';
-    const name = contrast ? (plan.settings.format === 'natural' ? '自然文' : '番号') + ' #' + (batch + 1) : sampler ? '重点 ' + sampler + ' #' + (batch + 1) : 'C' + (conditions.length + 1);
+    const name = isInputTrial(plan.mode) ? inputTrials[plan.mode] + ' #' + (batch + 1) :
+      contrast ? (plan.settings.format === 'natural' ? '自然文' : '番号') + ' #' + (batch + 1) : sampler ? '重点 ' + sampler + ' #' + (batch + 1) : 'C' + (conditions.length + 1);
     const c = { name, sampler, settings: plan.settings, host: plan.host, dataVersion: versions[batch]! };
-    const key = JSON.stringify(conditionValues(c)) + (plan.host.model && !sampler && !contrast ? '' : '/' + batch);
+    const key = JSON.stringify(conditionValues(c)) + (plan.host.model && !sampler && !contrast && !isInputTrial(plan.mode) ? '' : '/' + batch);
     if (!keys.has(key)) { keys.set(key, c.name); conditions.push(c); }
     const pending = index === plan.results.length ? provisional(room, plan) : undefined;
     const result = plan.results[index];
@@ -94,7 +96,7 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     if (pending) details.validFormat = details.violation = details.suspected = null;
     return { condition: keys.get(key)!, batch, step: index, mode: plan.mode, state: plan.state,
       scenario: scenario.id, title: scenario.snapshot.scenario.name, scenarioVersion: scenario.version,
-      input: input.id, inputVersion: scenario.version, body: input.body, inputMode: input.mode,
+      inputMethodVersion: plan.settings.inputVersion, input: input.id, inputVersion: scenario.version, body: input.body, inputMode: input.mode,
       original, reevaluation, human, originalDifferences, discrepancies, first,
       firstTtftMs: first === true ? details.ttftMs : null, continuousTtftMs: first === false ? details.ttftMs : null,
       speakers: assessment?.speakers ?? null, questions: assessment?.questions ?? null,
@@ -195,9 +197,12 @@ export function* pairs(report: Report) {
       conditionValues(other).some((v, i) => v !== null && left[i] != null && v !== left[i]));
     different.set(c.name, new Set(matches.map(row => row.name)));
   }
-  const priority = (r: Row) => r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const priority = (r: Row) => isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
   const matched = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
     ...c, settings: { ...c.settings, format: '', promptVersion: null },
+  }))]));
+  const sameOutput = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
+    ...c, settings: { ...c.settings, inputVersion: null },
   }))]));
   const eligible = report.trials.filter(r => !r.provisional && r.outcome === 'completed' && r.raw &&
     different.get(r.condition)?.size).sort((a, b) => priority(b) - priority(a));
@@ -205,6 +210,7 @@ export function* pairs(report: Report) {
     for (let j = i + 1; j < eligible.length; j++) {
       const b = eligible[j]!;
       if (priority(a) !== priority(b)) continue;
+      if (isInputTrial(a.mode) && (a.mode === b.mode || sameOutput.get(a.condition) !== sameOutput.get(b.condition))) continue;
       if (a.mode === 'contrast' && (a.repetition !== b.repetition ||
           matched.get(a.condition) !== matched.get(b.condition))) continue;
       if (isSampler(a.mode) && (a.mode === b.mode || a.repetition !== b.repetition)) continue;

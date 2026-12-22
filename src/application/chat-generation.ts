@@ -2,6 +2,8 @@ import { recordMeta, touch } from './catalog-record.ts';
 import { initialQuality, presetInstructions } from '../llm/quality-preset.ts';
 import type { QualitySettings } from '../llm/quality-preset.ts';
 export { customFields } from '../llm/quality-preset.ts';
+import { currentInput } from '../llm/roleplay-input.ts';
+import type { InputVersion } from '../llm/roleplay-input.ts';
 import { outputFormat } from '../llm/roleplay-output.ts';
 import { assessRoleplay } from '../llm/control-validation.ts';
 import { budgetMessage, contextBudget, contextSize, defaultContext } from '../llm/context-budget.ts';
@@ -14,9 +16,11 @@ import type { ConversationScope } from './chat.ts';
 import type { Generate } from './generate.ts';
 import type { Saves } from './saves.ts';
 
+type GenerationOptions = { defaultMode?: PromptMode; inputVersion?: InputVersion };
+
 export class ChatGeneration {
   private readonly modes = new Map<string, PromptMode>();
-  mode(scope: ConversationScope): PromptMode { this.syncEpoch(); return this.modes.get(scope.roomId) ?? 'number'; }
+  mode(scope: ConversationScope): PromptMode { this.syncEpoch(); return this.modes.get(scope.roomId) ?? this.options.defaultMode ?? 'number'; }
   setMode(scope: ConversationScope, mode: PromptMode) {
     this.syncEpoch();
     this.modes.set(scope.roomId, mode);
@@ -50,7 +54,12 @@ export class ChatGeneration {
   private readonly fixed = new Map<string, ReturnType<typeof fixedRoleplay>>();
   private readonly engine: Generate;
   private readonly saves: Saves;
-  constructor(engine: Generate, saves: Saves) { this.engine = engine; this.saves = saves; }
+  private readonly options: GenerationOptions;
+  constructor(engine: Generate, saves: Saves, options: GenerationOptions = {}) {
+    this.engine = engine;
+    this.saves = saves;
+    this.options = { ...options };
+  }
   get connected() {
     const available = this.engine.connection === 'layla-bridge';
     if (!available) this.local = false;
@@ -93,7 +102,8 @@ export class ChatGeneration {
       this.fixed.set(scope.roomId, fixed);
     }
     const { variable, reserve } = presetInstructions(room.snapshot.scenario, this.qualities.get(scope.roomId) ?? initialQuality(room.snapshot.scenario));
-    const wire = buildRoleplay(room.snapshot, plan.history, plan.inputs, variable, fixed);
+    const version = this.options.inputVersion ?? (this.mode(scope) === 'natural' ? currentInput : 'R11');
+    const wire = buildRoleplay(room.snapshot, plan.history, plan.inputs, variable, fixed, version);
     return { ...wire, targetId: plan.targetId, budget: contextBudget(fixed, wire.parts, this.limit, reserve) };
   }
 
