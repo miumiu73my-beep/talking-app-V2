@@ -5,6 +5,8 @@ import { SQLiteComparisons } from '../src/adapters/sqlite-comparisons.ts';
 import { ComparisonRuns } from '../src/application/comparison-runs.ts';
 import { ComparisonRunner } from '../src/application/comparison-runner.ts';
 import { emptyHost } from '../src/application/comparison-record.ts';
+import { samplerChanges, samplerHost } from '../src/application/comparison-sampler.ts';
+import { pairs } from '../src/application/comparison-report.ts';
 import { comparisonFile } from '../src/application/comparison-export.ts';
 import { story } from './domain-fixture.js';
 import { Chat } from '../src/application/chat.ts';
@@ -353,7 +355,7 @@ test('v3 original raw, timing and suspect verdict survive migration, human corre
   delete plan.settings.promptVersion;
   delete plan.settings.inputVersion;
   delete plan.settings.stopVersion;
-  for (const key of ['nBatch', 'repeatLastN', 'frequencyPenalty', 'presencePenalty', 'dryRange', 'dryBase',
+  for (const key of ['nThreads', 'nBatch', 'repeatLastN', 'frequencyPenalty', 'presencePenalty', 'dryRange', 'dryBase',
     'dryAllowed', 'dynamicRange', 'dynamicExponent', 'typicalP']) delete plan.host[key];
   delete row.evaluation;
   delete row.human;
@@ -406,4 +408,83 @@ test('harbor versions, sampler records and per-play TTFT separation survive rest
   assert.equal(group.continuousTtftMs.n, 1);
   assert.notDeepEqual(requests[0], requests[1]);
   assert.deepEqual(requests[1], requests[2]);
+});
+
+test('sampler presets differ by one value and transition guidance reverses the prior change', () => {
+  const a = { ...emptyHost(), model: 'Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf',
+    quantization: 'Q4_K_M', temperature: 0.82, dynamicRange: 0.5, topP: 1, topK: 40, minP: 0.1,
+    hostContext: 16384, repeatPenalty: 1.03, dryMultiplier: 0.8, dryBase: 1.75, dryAllowed: 2,
+    repeatLastN: 512, dryRange: 1024, nThreads: 0, nBatch: 64, maxTokens: -1 };
+  assert.deepEqual(samplerHost('A'), a);
+  assert.deepEqual(samplerHost('B'), { ...a, dryMultiplier: 0 });
+  assert.deepEqual(samplerHost('C'), { ...a, dynamicRange: 0 });
+  assert.equal(samplerChanges('A', 'A'), '変更なし');
+  assert.equal(samplerChanges('B', 'C'), 'DRY multiplier → 0.8 ／ 動的温度範囲 → 0');
+  assert.equal(samplerChanges('C', 'A'), '動的温度範囲 → 0.5');
+  assert.equal(samplerChanges('B', 'A'), 'DRY multiplier → 0.8');
+});
+
+test('24 focused trials use identical requests and fixed versions, with matched blind comparisons and separate exports', async t => {
+  const { open, requests } = setup(t);
+  let { runs, runner } = await open();
+  await assert.rejects(runs.prepare('B', '', '', samplerHost('A')), /記録条件/);
+  assert.equal(runs.trials().length, 0);
+  for (const key of ['A', 'B', 'C']) {
+    const id = await runs.prepare(key, 'other', 'other', await runner.register(samplerHost(key)), 1);
+    await assert.rejects(runner.play(id, false), /確認/);
+    await runner.play(id, true, () => { if (requests.length === 2) runner.pause(); });
+    if (key === 'A') {
+      assert.equal(requests.length, 2);
+      ({ runs, runner } = await open());
+      await runner.play(id, true);
+    }
+  }
+  assert.equal(requests.length, 24);
+  assert.equal(new Set(requests.map(r => JSON.stringify(r))).size, 4);
+  requests.forEach((r, i) => assert.deepEqual(r, requests[i % 4]));
+  const report = runs.report();
+  assert.deepEqual(report.conditions.map(c => c.sampler), ['A', 'B', 'C']);
+  assert.ok(report.conditions.every(c => c.settings.context === 8192 && c.host.nThreads === 0 && c.host.seed === null));
+  const inputs = ['harbor-dialogue', 'harbor-free', 'bindery-action', 'festival-free'];
+  report.trials.forEach((row, i) => {
+    assert.equal(row.input, inputs[i % 4]);
+    assert.equal(row.scenarioVersion, i % 4 < 2 ? 2 : 1);
+    assert.equal(row.repetition, i % 8 < 4 ? 1 : 2);
+    assert.equal(row.outcome, 'completed');
+  });
+  assert.equal([...pairs(report)].length, 24);
+  const choices = ['B', 'skip', 'skip', 'skip', 'tie', 'skip'];
+  const a = { batch: 0, step: 0 };
+  await assert.rejects(runs.rate({ a, b: { batch: 1, step: 4 }, choices }));
+  await runs.rate({ a, b: { batch: 1, step: 0 }, choices });
+  const final = (await open()).runs.report();
+  const totals = final.summaries.filter(s => s.by === 'all');
+  assert.deepEqual(totals.map(s => s.planned), [8, 8, 8]);
+  assert.deepEqual(totals.map(s => s.preferences[0].wins), [0, 1, 0]);
+  assert.deepEqual(totals.map(s => s.preferences[1].ties), [1, 1, 0]);
+  for (const format of ['md', 'json', 'csv']) {
+    const text = comparisonFile(final, format).content;
+    for (const key of ['A', 'B', 'C']) assert.ok(text.includes('重点 ' + key));
+    assert.match(text, /日本語の自然さ/);
+    assert.match(text, /冗長性の少なさ/);
+  }
+});
+
+test('A-1-7 v4 history keeps original results, unknown threads and separate conditions after focused preparation', async t => {
+  const { db, open } = setup(t);
+  const { runs, runner } = await open();
+  const id = await runs.prepare('single', 'harbor', 'harbor-free', samplerHost('A'));
+  await runner.play(id, true);
+  const archived = JSON.parse(db.prepare('SELECT payload FROM tnv2_comparisons').get().payload);
+  archived.version = 4;
+  const plan = archived.batches[0];
+  delete plan.host.nThreads;
+  plan.settings.protocol = 'A-1-7.1';
+  db.prepare('UPDATE tnv2_comparisons SET payload=?').run(JSON.stringify(archived));
+  const next = (await open()).runs;
+  await next.prepare('A', '', '');
+  const final = (await open()).runs;
+  assert.deepEqual(final.trials()[0].results, plan.results);
+  assert.deepEqual(final.report().conditions.map(c => c.host.nThreads), [null, 0]);
+  assert.deepEqual(final.report().conditions.map(c => c.sampler), [null, 'A']);
 });

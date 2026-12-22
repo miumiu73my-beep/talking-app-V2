@@ -12,18 +12,19 @@ export const rates = { success: '成功', violation: '操作権違反（当初�
 export const measures = { totalMs: '総生成 ms', ttftMs: 'TTFT ms',
   firstTtftMs: '初回TTFT ms', continuousTtftMs: '連続TTFT ms', speakers: '台詞の話者数', questions: '質問数（疑問符）', outputChars: '出力文字数',
   charsPerSecond: '文字/秒', tokensPerSecond: 'トークン/秒', saveMs: '保存 ms' };
-export const basis = '初回は開始・再開・場面切替直後。旧記録の初回区分は未取得。追加評価は旧記録の再評価を含み、違反確定は操作権の規則判定のみ。' +
+export const basis = '重点試験は各8件の暫定比較です。因果関係は判断できません。盲検の集計はスキップを除いた対比較の組数です。' +
+  '初回は開始・再開・場面切替直後。旧記録の初回区分は未取得。追加評価は旧記録の再評価を含み、違反確定は操作権の規則判定のみ。' +
   '成功率は実行済み全件が母数。失敗に時間切れ・予算超過、中断に手動停止を含む。品質・生成性能は成功分、保存は実行分のうち取得できた件数 n で集計。';
 export const scope = '保存時間は試行内の入力・送信準備・送信印・候補の一括更新と再読込確認の合計。進捗更新は対象外。速度は最初の本文から終了まで。SDK/stop はSDKの終了区分で、モデル内部の停止理由は未取得。';
 export const keys = <T extends object>(value: T) => Object.keys(value) as (keyof T)[];
 export const numberText = (n: number | null) => n === null ? missing : String(Math.round(n * 100) / 100);
-export function conditionText(c: Pick<Condition, 'settings' | 'host'>) {
+export function conditionText(c: Pick<Condition, 'settings' | 'host'> & Partial<Pick<Condition, 'sampler'>>, sampler = c.sampler) {
   const { host, settings: s } = c;
   return ['アプリ ' + s.app, 'SHA ' + (s.commit ?? missing), 'SDK ' + s.sdk, s.protocol,
     'プロンプト版 ' + (s.promptVersion ?? missing), '入力方式版 ' + (s.inputVersion ?? missing),
     '停止処理版 ' + (s.stopVersion ?? missing), '方式 ' + s.format, '品質 ' + s.preset, 'アプリ文脈長 ' + s.context,
     ...keys(fields).map(k => fields[k] + ' ' + (host[k] ?? missing) +
-      (host[k] === null ? '' : '（' + (k === 'layla' ? host.laylaSource : '手動') + '）'))].join(' ／ ');
+      (host[k] === null ? '' : '（' + (k === 'layla' ? host.laylaSource : sampler ? '記録用 ' + sampler : '手動') + '）'))].join(' ／ ');
 }
 export function trialText(row: Row) {
   const flag = (b: boolean | null) => b === null ? missing : b ? '○' : '×';
@@ -43,6 +44,8 @@ export function assessmentText(row: Row) {
 
 function additional(s: Summary): [string, number][] {
   return [
+    ...s.preferences.flatMap(({ criterion, wins, ties, losses }): [string, number][] =>
+      [[criterion + ' 優位', wins], [criterion + ' 同等', ties], [criterion + ' 劣位', losses]]),
     ...s.lengths.map((r, i): [string, number] => [(500 + i * 100) + '字超', r.count]),
     ['追加評価のうち再評価', s.reevaluated],
     ...s.evaluations.flatMap(({ key, auto, human, different, originalDifferent }): [string, number][] => {
@@ -61,6 +64,8 @@ export function summaryCells(s: Summary) {
       const r = s[k];
       return [rates[k], (r.n ? numberText(r.percent) + '%' : missing) + ' (' + r.count + '/' + r.n + ')'];
     }),
+    ...s.preferences.map(p => ['盲検 ' + p.criterion + '（優位 / 同等 / 劣位）',
+      p.wins + p.ties + p.losses ? [p.wins, p.ties, p.losses].join(' / ') : '未評価']),
     ...s.lengths.map((r, i) => [(500 + i * 100) + '字超', r.count + '/' + r.n]),
     ...keys(measures).map(k => {
       const d = s[k];
@@ -140,7 +145,7 @@ function csv(report: Report) {
     return '"' + safe.replace(/"/g, '""') + '"';
   };
   const header = ['条件', '軸', '対象', 'データ版', 'アプリ', 'SHA', 'SDK', 'プロトコル', '方式', '品質', 'アプリ文脈長', 'プロンプト版', '入力方式版', '停止処理版',
-    ...Object.values(fields), 'Layla版取得元', '予定', '失敗', '中断', '未実行',
+    '記録用プリセット', ...Object.values(fields), 'Layla版取得元', '予定', '失敗', '中断', '未実行',
     ...(report.summaries[0] ? additional(report.summaries[0]).map(([name]) => name) : []),
     ...Object.values(rates).flatMap(k => [k + '件', k + '母数', k + '%']),
     ...Object.values(measures).flatMap(k => [k + ' n', k + ' 平均', k + ' 中央値'])];
@@ -148,7 +153,7 @@ function csv(report: Report) {
     const c = report.conditions.find(row => row.name === s.condition)!;
     const a = c.settings;
     return [s.condition, s.by, s.value, c.dataVersion, a.app, a.commit, a.sdk, a.protocol, a.format, a.preset, a.context, a.promptVersion, a.inputVersion, a.stopVersion,
-      ...keys(fields).map(k => c.host[k]), c.host.laylaSource, s.planned, s.errors, s.interrupted, s.unexecuted,
+      c.sampler, ...keys(fields).map(k => c.host[k]), c.host.laylaSource, s.planned, s.errors, s.interrupted, s.unexecuted,
       ...additional(s).map(([, n]) => n),
       ...keys(rates).flatMap(k => [s[k].count, s[k].n, s[k].percent]),
       ...keys(measures).flatMap(k => [s[k].n, s[k].mean, s[k].median])];
@@ -159,7 +164,7 @@ function csv(report: Report) {
 export function comparisonFile(report: Report, format: 'md' | 'csv' | 'json'): TextFile {
   const content = format === 'md' ? markdown(report) : format === 'csv' ? csv(report) :
     JSON.stringify({ ...report, basis, scope,
-      provenance: 'host は手動登録。Layla版のみ laylaSource を参照。batch と step は0始まり。ratings の A・B は a・b に対応。' }, null, 2);
+      provenance: 'host は手動登録または重点試験の記録用プリセット。Layla本体の設定は自動変更・取得していません。Layla版のみ laylaSource を参照。batch と step は0始まり。ratings の A・B は a・b に対応し、プリセット名とは無関係。' }, null, 2);
   return { name: 'talking-novel-comparison-' + Date.now() + '.' + format, content,
     mime: format === 'json' ? 'application/json' : 'text/plain' };
 }

@@ -1,3 +1,5 @@
+import { isSampler, samplerHost } from '../application/comparison-sampler.ts';
+import { samplerPanel } from './comparison-sampler.ts';
 import { counts, modes } from '../application/comparison-runner.ts';
 import type { Batch, ComparisonRunner, Mode, TrialResult } from '../application/comparison-runner.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
@@ -103,9 +105,16 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
       notice.textContent = '試験データを初期化しました。';
     });
   });
+  const focus = samplerPanel(key => void perform(async () => {
+    if (!runs || !runner) return;
+    consent.checked = false;
+    const host = await runner.register(samplerHost(key));
+    selected = await runs.prepare(key, '', '', host);
+    await runConfirmed(runner);
+  }), () => { consent.checked = false; start.disabled = true; });
   const report = element('div');
   node.append(header, element('p', '合成シナリオ専用。各入力は同じ開始履歴から生成し、失敗もそのまま残します。', 'character-muted'),
-    layout, element('h3', '保存した応答'), results, report, reset);
+    focus.node, layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
   let selected = '';
@@ -155,12 +164,14 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const next = batch?.steps[done];
     current.textContent = batch ? (running && next ? '実行中' : states[batch.state]) +
       (next && !finished ? '　' + (done + 1) + '件目　' + stepName(next) : '') : '';
+    focus.refresh(batches, disabled, running ? selected : '');
     if (live) return;
     if (!restored && batch) {
-      form.restore(batch.host);
+      const regular = [...batches].reverse().find(b => !isSampler(b.mode));
+      if (regular) form.restore(regular.host);
       restored = true;
     }
-    if (batch && runs && shown !== selected) {
+    if (batch && !isSampler(batch.mode) && runs && shown !== selected) {
       mode.value = batch.mode;
       const first = batch.steps[0];
       if (first) {
@@ -173,7 +184,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     history.replaceChildren();
     for (const row of [...batches].reverse()) {
       const first = row.steps[0];
-      const name = first && runs && row.steps.length < 5 ? runs.read(first.roomId).data.rooms[0]?.name : '全5場面';
+      const name = isSampler(row.mode) ? '重点4入力' : first && runs && row.steps.length < 5 ? runs.read(first.roomId).data.rooms[0]?.name : '全5場面';
       history.add(new Option(new Date(row.createdAt).toLocaleString('ja-JP') + '　' + modes[row.mode] +
         '・' + name + '　' + (running && row.id === selected ? '実行中' : states[row.state]), row.id));
     }
@@ -194,11 +205,16 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
       blocked ? '推論終了が未確認です。Laylaを完全に再起動し、診断で再起動を確認してください。' : '';
     info.textContent = batch ? (batch.host.model ?? 'モデル未取得') + ' ／ ' + batch.settings.format + '・' +
       batch.settings.preset + ' ／ 文脈 ' + batch.settings.context + '。Layla本体の設定を変えずに続けてください。' : '';
+    if (batch && isSampler(batch.mode)) {
+      info.textContent = '記録条件 ' + batch.mode + '　DRY multiplier ' + batch.host.dryMultiplier +
+        ' ／ 動的温度範囲 ' + batch.host.dynamicRange + '。' + (finished ? '次の条件と復元手順は画面上部にあります。' : info.textContent);
+    }
     frozen.hidden = !batch;
+    reuse.hidden = !!batch && isSampler(batch.mode);
     reuse.disabled = busy;
     const harbor = batch && runs?.list().find(r => r.scenarioId === 'harbor' &&
       batch.steps.some(step => step.roomId === r.roomId));
-    values.textContent = batch ? (harbor ? '港の朝 v' + harbor.scenarioVersion + ' ／ ' : '') + conditionText(batch) : '';
+    values.textContent = batch ? (harbor ? '港の朝 v' + harbor.scenarioVersion + ' ／ ' : '') + conditionText(batch, isSampler(batch.mode) ? batch.mode : null) : '';
     report.replaceChildren();
     let summary;
     if (runs && batch && !busy) {
@@ -253,13 +269,18 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   }
   async function play() {
     if (!runner || !consent.checked) return;
-    await perform(async () => {
-      const task = runner.play(selected, consent.checked, () => draw(true));
-      consent.checked = false;
-      draw();
-      await task;
-      notice.textContent = '';
-    });
+    const active = runner;
+    await perform(() => runConfirmed(active));
+  }
+  async function runConfirmed(active: ComparisonRunner) {
+    const key = runs?.trials().find(b => b.id === selected)?.mode;
+    if (key && isSampler(key)) focus.confirmed(key);
+    const task = active.play(selected, true, () => draw(true));
+    consent.checked = false;
+    draw();
+    panel.scrollIntoView({ block: 'start' });
+    await task;
+    notice.textContent = '';
   }
   function changeSetup() {
     consent.checked = false;

@@ -26,3 +26,8 @@ dialog[aria-label="条件を伏せて比較"]::backdrop { background: var(--pane
 .comparison .comparison-review { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 12px; align-items: end; }
 .comparison-review legend { font-weight: 650; }
 .comparison .character-field[hidden] { display: none; }
+.comparison-sampler details { margin-bottom: 12px; }
+.sampler-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); margin-top: 12px; }
+.sampler-grid > div { padding: 12px; border: 1px solid var(--stroke); border-radius: 12px; }
+.sampler-grid button { width: 100%; }
+.sampler-grid p { margin: 8px 0 0; }

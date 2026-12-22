@@ -3,7 +3,7 @@ import type { Human } from './comparison-evaluation.ts';
 import { emptyLegacyHost, extraDefaults, ratingRule } from './comparison-record.ts';
 import type { Host, Rating } from './comparison-record.ts';
 import { buildReport, checkRating } from './comparison-report.ts';
-import { oldBatch, v3Batch, batchRule, makeBatch, validatePlans } from './comparison-plan.ts';
+import { oldBatch, v3Batch, v4Batch, batchRule, makeBatch, validatePlans } from './comparison-plan.ts';
 import type { Batch, Mode, Attempt } from './comparison-plan.ts';
 import { encode, encodeJournal, JournalReplay } from '../core/domain/changes.ts';
 import { inputModes } from '../core/domain/conversation.ts';
@@ -13,6 +13,7 @@ import type { Shape } from '../core/domain/schema.ts';
 import { decodeDataset } from '../core/domain/validate.ts';
 import { comparisonInput } from '../diagnostics/comparison-schema.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
+import { focusInputs, isSampler, samplerHost } from './comparison-sampler.ts';
 import { touch } from './catalog-record.ts';
 import { comparisonRoom } from './comparison-room.ts';
 import type { ComparisonHead, ComparisonPort } from './ports/comparisons.ts';
@@ -25,7 +26,8 @@ const run = object({ roomId: id, branchId: id, scenarioId: id, scenarioVersion: 
 const legacy = object({ version: oneOf(1), runs: array(run) });
 const previous = object({ version: oneOf(2), runs: array(run), batches: array(oldBatch) });
 const v3 = object({ version: oneOf(3), runs: array(run), batches: array(v3Batch), ratings: array(ratingRule) });
-const archive = object({ version: oneOf(4), runs: array(run), batches: array(batchRule), ratings: array(ratingRule) });
+const v4 = object({ version: oneOf(4), runs: array(run), batches: array(v4Batch), ratings: array(ratingRule) });
+const archive = object({ version: oneOf(5), runs: array(run), batches: array(batchRule), ratings: array(ratingRule) });
 type Run = Shape<typeof run>;
 type Progress = Shape<typeof progress>;
 
@@ -37,11 +39,14 @@ function decode(payload: string) {
     host: emptyLegacyHost(),
     results: plan.results.map(result => ({ ...result, metrics: null, saves: [] })),
   })) } : earlier;
-  const value = v3(measured) ? { ...measured, version: 4, batches: measured.batches.map(plan => ({
+  const fourth = v3(measured) ? { ...measured, version: 4, batches: measured.batches.map(plan => ({
     ...plan, host: { ...extraDefaults, ...plan.host },
     settings: { ...plan.settings, promptVersion: null, inputVersion: null, stopVersion: null },
     results: plan.results.map(result => ({ ...result, evaluation: null, human: null, first: null })),
   })) } : measured;
+  const value = v4(fourth) ? { ...fourth, version: 5, batches: fourth.batches.map(plan => ({
+    ...plan, host: { ...plan.host, nThreads: null },
+  })) } : fourth;
   if (!archive(value)) throw new Error('Invalid comparison archive');
   const rooms = new Set<string>();
   for (const item of value.runs) {
@@ -139,7 +144,7 @@ export class ComparisonRuns {
 
   private async save(runs: Run[], operationId: string = crypto.randomUUID(), batches = this.batches, ratings = this.ratings) {
     if (this.pending) throw new Error('Retry comparison save first');
-    const payload = encode({ version: 4, runs, batches, ratings });
+    const payload = encode({ version: 5, runs, batches, ratings });
     const validated = decode(payload);
     this.pending = { revision: this.revision + 1, operationId, payload };
     await this.commitPending(validated);
@@ -236,13 +241,17 @@ export class ComparisonRuns {
   prepare(mode: Mode, scenarioId: string, inputId: string, host?: Host, harborVersion: 1 | 2 = 2) {
     return this.exclusive(async () => {
       const all = mode === 'standard' || mode === 'detailed';
-      const rooms = comparisonScenarios(harborVersion).filter(row => all || row.id === scenarioId).map(fixture => {
+      const focus = isSampler(mode);
+      const rooms = comparisonScenarios(focus ? 2 : harborVersion)
+        .filter(row => focus ? focusInputs.some(f => f.scenario === row.id) : all || row.id === scenarioId);
+      const prepared = rooms.map(fixture => {
         const item = comparisonRoom(fixture);
-        const progress: Progress = { inputId: all ? item.inputs[0]!.id : inputId, repetition: 1, state: 'ready' };
+        const first = focus ? focusInputs.find(f => f.scenario === fixture.id)!.input : all ? item.inputs[0]!.id : inputId;
+        const progress: Progress = { inputId: first, repetition: 1, state: 'ready' };
         return { ...item, progress };
       });
-      const plan = makeBatch(mode, rooms, inputId, host);
-      await this.save([...this.current(), ...rooms], undefined, [...this.batches, plan]);
+      const plan = makeBatch(mode, prepared, inputId, host ?? (focus ? samplerHost(mode) : undefined));
+      await this.save([...this.current(), ...prepared], undefined, [...this.batches, plan]);
       return plan.id;
     });
   }

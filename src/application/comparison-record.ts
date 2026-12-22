@@ -24,15 +24,17 @@ export const extraDefaults = {
   dynamicRange: null, dynamicExponent: null, dryBase: null, dryAllowed: null, dryRange: null,
   nBatch: null, repeatLastN: null, frequencyPenalty: null, presencePenalty: null, typicalP: null,
 };
-export const hostRule = object({ ...baseHost,
+const v4Fields = { ...baseHost,
   dynamicRange: nullable(duration), dynamicExponent: nullable(duration), dryBase: nullable(duration),
   dryAllowed: nullable(integer), dryRange: nullable(signedInteger), nBatch: nullable(positive),
   repeatLastN: nullable(signedInteger), frequencyPenalty: nullable(finite), presencePenalty: nullable(finite),
   typicalP: nullable(duration),
-});
+};
+export const v4Host = object(v4Fields);
+export const hostRule = object({ ...v4Fields, nThreads: nullable(integer) });
 export type Host = Shape<typeof hostRule>;
 export function emptyHost(): Host {
-  return { ...extraDefaults, ...emptyLegacyHost() };
+  return { ...extraDefaults, ...emptyLegacyHost(), nThreads: null };
 }
 export function emptyLegacyHost(): Shape<typeof legacyHost> {
   return { model: null, quantization: null, hostContext: null, temperature: null, topK: null,
@@ -43,7 +45,7 @@ export const fields = {
   model: 'モデル', quantization: '量子化', hostContext: 'Layla文脈長', temperature: 'Temperature',
   topK: 'Top K', topP: 'Top P', minP: 'Min P', repeatPenalty: 'Repeat penalty', dryMultiplier: 'DRY multiplier',
   dynamicRange: '動的温度幅', dynamicExponent: '動的温度指数', dryBase: 'DRY base',
-  dryAllowed: 'DRY 許容長', dryRange: 'DRY 範囲', nBatch: 'N Batch', repeatLastN: '繰返し判定範囲',
+  dryAllowed: 'DRY 許容長', dryRange: 'DRY 範囲', nThreads: 'N Threads', nBatch: 'N Batch', repeatLastN: '繰返し判定範囲',
   frequencyPenalty: 'Frequency penalty', presencePenalty: 'Presence penalty', typicalP: 'Typical P',
   maxTokens: '最大出力トークン', seed: 'Seed', device: '端末機種', os: 'OSと版', layla: 'Layla版',
 } satisfies Record<Exclude<keyof Host, 'laylaSource'>, string>;

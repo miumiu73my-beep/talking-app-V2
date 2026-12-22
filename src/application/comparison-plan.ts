@@ -3,16 +3,17 @@ import type { Shape } from '../core/domain/schema.ts';
 import { buildInfo } from '../core/build-info.ts';
 import { defaultContext } from '../llm/context-budget.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
-import { emptyHost, hostRule, legacyHost, measurement, writes } from './comparison-record.ts';
+import { emptyHost, hostRule, v4Host, legacyHost, measurement, writes } from './comparison-record.ts';
 import type { Host } from './comparison-record.ts';
 import { evaluationRule, humanRule } from './comparison-evaluation.ts';
+import { focusInputs, isSampler, samplers, samplerHost } from './comparison-sampler.ts';
 
 declare const __BUILD_SHA__: string | null;
-export const modes = { single: '単発', quick: '簡易', standard: '標準', detailed: '詳細' } as const;
+export const modes = { single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', ...samplers } as const;
 export type Mode = keyof typeof modes;
-export const counts = { single: 1, quick: 3, standard: 25, detailed: 125 } as const;
+export const counts = { single: 1, quick: 3, standard: 25, detailed: 125, A: 8, B: 8, C: 8 } as const;
 export const conditions = Object.freeze({
-  protocol: 'A-1-7.1', promptVersion: 'R11', inputVersion: 'R11', stopVersion: 'R11',
+  protocol: 'A-2-0-1.1', promptVersion: 'R11', inputVersion: 'R11', stopVersion: 'R11',
   commit: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null, app: buildInfo.version, sdk: buildInfo.sdkVersion,
   format: 'number', preset: 'standard', context: defaultContext,
 });
@@ -31,21 +32,25 @@ const common = {
 export const oldBatch = object({ ...common, settings: object(settings), results: array(object(resultFields)) });
 export const v3Batch = object({ ...common, settings: object({ ...settings, commit: nullable(text) }),
   host: legacyHost, results: array(object(measured)) });
-export const batchRule = object({ ...common, settings: object({ ...settings, commit: nullable(text),
+const current = { ...common, settings: object({ ...settings, commit: nullable(text),
     promptVersion: nullable(text), inputVersion: nullable(text), stopVersion: nullable(text) }),
-  host: hostRule, results: array(result) });
+  results: array(result) };
+export const v4Batch = object({ ...current, host: v4Host });
+export const batchRule = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'A', 'B', 'C'),
+  host: hostRule });
 export type Batch = Shape<typeof batchRule>;
 export type TrialResult = Shape<typeof result>;
 export type Attempt = Omit<TrialResult, 'human' | 'evaluation' | 'first'>;
-type Room = { roomId: string; scenarioId: string; inputs: ComparisonScenario['inputs'] };
+type Room = { roomId: string; scenarioId: string; scenarioVersion: number; inputs: ComparisonScenario['inputs'] };
 
 export function makeBatch(mode: Mode, rooms: Room[], inputId: string, host: Host = emptyHost()): Batch {
   const steps: Batch['steps'] = [];
   const singleRoom = mode === 'quick' || mode === 'single';
-  const repetitions = mode === 'detailed' ? 5 : mode === 'quick' ? 3 : 1;
+  const repetitions = isSampler(mode) ? 2 : mode === 'detailed' ? 5 : mode === 'quick' ? 3 : 1;
   for (let repetition = 1; repetition <= repetitions; repetition++) {
     for (const room of rooms) {
       for (const input of room.inputs) {
+        if (isSampler(mode) && !focusInputs.some(f => f.input === input.id)) continue;
         if (!singleRoom || input.id === inputId) steps.push({ roomId: room.roomId, inputId: input.id, repetition });
       }
     }
@@ -62,6 +67,22 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
   for (const plan of plans) {
     if (plan.steps.length !== counts[plan.mode] || plan.results.length > plan.steps.length ||
         (plan.state === 'completed') !== (plan.results.length === plan.steps.length)) throw new Error('Invalid trial count');
+    if (isSampler(plan.mode)) {
+      const expected = samplerHost(plan.mode);
+      if (plan.host.laylaSource === 'SDK' && plan.host.layla) {
+        expected.layla = plan.host.layla;
+        expected.laylaSource = 'SDK';
+      }
+      if (plan.settings.context !== 8192 || (Object.keys(expected) as (keyof Host)[]).some(k => expected[k] !== plan.host[k])) {
+        throw new Error('重点試験の記録条件が一致しません。');
+      }
+      plan.steps.forEach((step, i) => {
+        const target = focusInputs[i % focusInputs.length]!;
+        const room = lookup.get(step.roomId);
+        if (step.inputId !== target.input || room?.scenarioId !== target.scenario || room.scenarioVersion !== target.version ||
+            step.repetition !== Math.floor(i / focusInputs.length) + 1) throw new Error('重点試験の入力が一致しません。');
+      });
+    }
     for (const step of plan.steps) {
       const room = lookup.get(step.roomId);
       if (!room?.inputs.some(row => row.id === step.inputId) || !step.repetition ||

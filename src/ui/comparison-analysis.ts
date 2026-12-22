@@ -136,7 +136,7 @@ function blind(pair: readonly [Row, Row], save: (rating: Rating) => void) {
     texts.append(item);
   }
   dialog.append(element('h2', a.title), element('p', '固定入力　' + a.body), texts,
-    element('p', '項目ごとにより良い方を選んでください。未選択の項目はスキップします。'));
+    element('p', '左右のA・Bはプリセット名と無関係です。項目ごとにより良い方を選んでください。未選択の項目はスキップします。'));
   const controls = criteria.map(name => {
     const select = element('select');
     for (const [key, text] of [['skip', 'スキップ'], ['A', 'A'], ['B', 'B'], ['tie', '同等']] as const) {

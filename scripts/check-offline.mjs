@@ -697,7 +697,36 @@ const send=button("送信",chat); send.click(); send.click();`);
         });
         console.log(mode, count, 'ordered responses verified in exported JSON');
       }
+      const focusStart = generationRequests.length;
+      await evaluate(setup + 'button("A を開始（8生成）",panel).click();');
+      assert.equal(generationRequests.length, focusStart);
+      assert.ok(await evaluate(setup + 'return !panel.innerText.includes("重点 A　0 / 8");'));
       acceptDialog = true;
+      for (const [i, key] of ['A', 'B', 'C'].entries()) {
+        if (key === 'C') assert.ok(await evaluate(setup +
+          'return panel.innerText.includes("DRY multiplier → 0.8 ／ 動的温度範囲 → 0");'));
+        await evaluate(setup + 'button("' + key + ' を開始（8生成）",panel).click();');
+        await until(setup + 'return panel.innerText.includes("重点 ' + key + '　8 / 8 件保存済み") && !button("診断に戻る",panel).disabled;',
+          'focused run ' + key, 1500);
+        assert.equal(generationRequests.length, focusStart + (i + 1) * 8);
+      }
+      const focused = generationRequests.slice(focusStart).map(wire => JSON.parse(wire.data));
+      assert.equal(new Set(focused.map(r => JSON.stringify(r))).size, 4);
+      focused.forEach((request, i) => assert.deepEqual(request, focused[i % 4]));
+      assert.ok(await evaluate(setup + 'return panel.innerText.includes("A に戻す操作　動的温度範囲 → 0.5");'));
+      await evaluate(setup + 'button("JSONを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'save sampler results', 300);
+      const file = [...files].filter(([name]) => name.endsWith('.json')).at(-1)[1];
+      const focusedReport = JSON.parse(file.toString('utf8'));
+      assert.deepEqual(focusedReport.conditions.slice(-3).map(c => [c.sampler, c.host.dryMultiplier,
+        c.host.dynamicRange, c.host.nThreads, c.host.laylaSource]), [['A', .8, .5, 0, 'SDK'], ['B', 0, .5, 0, 'SDK'], ['C', .8, 0, 0, 'SDK']]);
+      focusedReport.trials.slice(-24).forEach((r, i) => {
+        assert.equal(r.raw, 'C1: 模擬応答' + (focusStart + i + 1));
+        assert.equal(r.mode, ['A', 'B', 'C'][Math.floor(i / 8)]);
+        assert.equal(r.input, ['harbor-dialogue', 'harbor-free', 'bindery-action', 'festival-free'][i % 4]);
+        assert.equal(r.scenarioVersion, i % 4 < 2 ? 2 : 1);
+      });
+      console.log('Sampler A/B/C: confirmation, transitions, 24 matched payloads, separate results and restoration verified.');
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');
       acceptDialog = false;
