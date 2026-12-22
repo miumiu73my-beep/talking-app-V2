@@ -1,5 +1,5 @@
-import { formats, inputTrials } from '../application/comparison-runner.ts';
-import type { Batch, InputTrial, TrialFormat } from '../application/comparison-runner.ts';
+import { formats, inputTrials, stopTrials } from '../application/comparison-runner.ts';
+import type { Batch, InputTrial, StopTrial, TrialFormat } from '../application/comparison-runner.ts';
 import { samplerHost } from '../application/comparison-sampler.ts';
 import { fields } from '../application/comparison-record.ts';
 import { keys } from '../application/comparison-export.ts';
@@ -8,6 +8,12 @@ import { action, element } from './character-dom.ts';
 export function formatPanel(start: (format: TrialFormat) => void) {
   return pairedPanel(formats, 3, '生成形式を比較　港の朝 v2・台詞', '同じ入力から各3回、計6生成。',
     (b, key) => b.mode === 'contrast' && b.settings.format === key, start);
+}
+
+export function stopPanel(start: (mode: StopTrial) => void) {
+  return pairedPanel(stopTrials, 5, '停止処理を比較　港の朝 v2・自然文',
+    '入力 A-2-2.1、プロンプト A-2-1.1。共通の5入力を各1回、計10生成。返答待ち・誤停止と、停止要求後のSDK終了を確認してください。',
+    (b, key) => b.mode === key, start);
 }
 
 export function inputPanel(start: (mode: InputTrial) => void) {

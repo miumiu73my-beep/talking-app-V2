@@ -1,7 +1,7 @@
 import type { LlmMessage } from '../../core/domain/conversation.ts';
 
 export type Connection = 'unavailable' | 'layla-bridge' | 'mock';
-export type StreamEvent = { type: 'inference' } | { type: 'content'; delta: string };
+export type StreamEvent = { type: 'sdk-error' } | { type: 'inference' } | { type: 'content'; delta: string; requestStop?: () => boolean };
 export type StreamResult = {
   content: string;
   terminal: 'confirmed' | 'unknown';

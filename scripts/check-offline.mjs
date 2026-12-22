@@ -120,11 +120,20 @@ try {
     const generationRequests = [];
     let fastTrials = false;
     let naturalActor = '';
+    let stopTrial = false;
+    const cancels = [];
     let enableGeneration = false;
     const dispatch = (id, reply) => call('Runtime.evaluate', { expression:
       'window.dispatchEvent(new MessageEvent("message", {data:' +
       JSON.stringify(JSON.stringify({ id, ...reply })) + '}));' });
     const simulatedStream = async (id, index) => {
+      if (stopTrial) {
+        for (const delta of ['凪「藍さ', 'ん、どうします', 'か？」', '\n海斗「遅延の断片」', '\n藍「はい」']) {
+          await dispatch(id, { event: 'on_message', data: { delta } });
+        }
+        await dispatch(id, { event: 'on_message_end', data: {} });
+        return;
+      }
       if (naturalActor) {
         for (const delta of [naturalActor + 'は地図を広げた。\n', naturalActor, '「足元に', '注意しましょう」']) {
           await dispatch(id, { event: 'on_message', data: { delta } });
@@ -198,6 +207,7 @@ try {
             void simulatedStream(wire.id, generationRequests.length).catch(error => { bindingError = error; });
             return;
           } else if (enableGeneration && wire.cmd === 'cancel') {
+            if (stopTrial) cancels.push(wire.id);
             return;
           } else throw new Error('Unexpected bridge command: ' + wire.cmd);
         } catch (error) {
@@ -784,6 +794,30 @@ const send=button("送信",chat); send.click(); send.click();`);
       assert.deepEqual(comparison.trials.slice(-10).map(t => t.inputMode), [...order, ...order]);
       assert.ok(comparison.trials.slice(-10).every(t => t.outcome === 'completed' && t.human === null));
       console.log('Input comparison: 10 aligned natural generations, unchanged system prompt and separate JSON records verified.');
+      const beforeStops = generationRequests.length;
+      stopTrial = true;
+      for (const label of ['旧停止 R11', '新停止 A-2-3.1']) {
+        await evaluate(setup + 'button("' + label + 'で5回",panel).click();');
+        await until(setup + 'return panel.innerText.includes("' + label + '・自然文方式　5 / 5 件保存済み") && !button("診断に戻る",panel).disabled;',
+          'stop comparison ' + label, 1200);
+      }
+      stopTrial = false;
+      const sent = generationRequests.slice(beforeStops);
+      assert.equal(sent.length, 10);
+      assert.deepEqual(cancels, sent.slice(5).map(w => w.id));
+      assert.deepEqual(sent.map(w => JSON.parse(w.data).messages), [...inputs.slice(5), ...inputs.slice(5)]);
+      await evaluate(setup + 'panel.querySelector(".comparison-results details").open=true;');
+      await until(setup + 'return !!button("人手判定を保存",panel);', 'stop review');
+      await evaluate(setup + 'choose("誤停止（人手）","なし",panel); button("人手判定を保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("人手判定を保存済み");', 'stop verdict');
+      await evaluate(setup + 'button("JSONを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'export stops', 300);
+      const stopRows = JSON.parse([...files].filter(([name]) => name.endsWith('.json')).at(-1)[1].toString('utf8')).trials.slice(-10);
+      assert.ok(stopRows.slice(0, 5).every(r => r.stop.reason === 'sdk' && r.stop.kept === r.raw));
+      assert.ok(stopRows.slice(5).every(r => r.stop.reason === 'wait' && r.stop.response === 'end' && r.stop.kept === '凪「藍さん、どうしますか？」' &&
+        r.stop.afterRequest === '\n海斗「遅延の断片」\n藍「はい」' && r.original.flags.control && !r.original.flags.keptControl));
+      assert.equal(stopRows[5].human.falseStop, false);
+      console.log('Stop comparison: 10 matched requests, 5 correlated cancels, post-request content, SDK ends and independent review verified.');
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');
       acceptDialog = false;

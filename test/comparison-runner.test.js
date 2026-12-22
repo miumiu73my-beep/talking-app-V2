@@ -590,3 +590,36 @@ test('A-2-2 input comparison aligns ten natural requests, human corrections and 
   fresh.conditions[1].host.layla = '7.9.1';
   assert.equal([...pairs(fresh)].length, 0);
 });
+
+test('A-2-3 stop trials preserve ten matching payloads, raw and retained judgements, manual flags and paired review', async t => {
+  const first = '凪「藍さん、どうしますか？」';
+  const rest = '\n海斗「出発します」\n藍「はい」';
+  let cancels = 0;
+  const { open, requests } = setup(t, async (_, receive) => {
+    for (const delta of [first, rest]) receive({ type: 'content', delta, requestStop: () => { cancels++; return true; } });
+    return { ...reply(first + rest), sdkFinish: 'stop' };
+  });
+  const { runs, runner } = await open();
+  for (const key of ['stopLegacy', 'stopCurrent']) await runner.play(await runs.prepare(key, '', ''), true);
+  assert.equal(requests.length, 10);
+  assert.deepEqual(requests.slice(0, 5), requests.slice(5));
+  assert.equal(cancels, 5);
+  const report = (await open()).runs.report();
+  assert.deepEqual(report.conditions.map(c => c.settings.stopVersion), ['R11', 'A-2-3.1']);
+  assert.ok(report.conditions.every(c => c.settings.inputVersion === 'A-2-2.1' && c.settings.promptVersion === 'A-2-1.1' &&
+    c.host.dryMultiplier === 0 && c.host.dynamicRange === 0.5));
+  assert.ok(report.trials.every(r => r.outcome === 'completed' && r.original.flags.control));
+  assert.ok(report.trials.slice(0, 5).every(r => r.original.flags.keptControl && r.original.flags.continued));
+  assert.ok(report.trials.slice(5).every(r => !r.original.flags.keptControl && !r.original.flags.continued && r.stop.kept === first));
+  assert.equal([...pairs(report)].length, 5);
+  const summary = report.summaries.find(s => s.by === 'all' && s.condition === report.conditions[1].name);
+  assert.equal(summary.requested.count, 5);
+  assert.equal(summary.endedAfterRequest.n, 5);
+  assert.equal(summary.automatic.count, 5);
+  const manual = Object.fromEntries(Object.keys(report.trials[5].original.flags).map(key => [key, null]));
+  await runs.review(runs.trials()[1].id, 0, { ...manual, falseStop: false, abrupt: false, poorReturn: false, unnatural: null });
+  const saved = (await open()).runs.report();
+  assert.equal(saved.trials[5].human.falseStop, false);
+  assert.equal(saved.trials[5].original.flags.falseStop, null);
+  for (const format of ['md','csv','json']) assert.match(comparisonFile(saved, format).content, /A-2-3.1/);
+});

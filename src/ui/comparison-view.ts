@@ -1,8 +1,8 @@
 import { isSampler, samplerHost } from '../application/comparison-sampler.ts';
 import { samplerPanel } from './comparison-sampler.ts';
-import { formatPanel, inputPanel } from './comparison-formats.ts';
-import { counts, modes, formats, isInputTrial } from '../application/comparison-runner.ts';
-import type { Batch, ComparisonRunner, Mode, TrialFormat, TrialResult } from '../application/comparison-runner.ts';
+import { formatPanel, inputPanel, stopPanel } from './comparison-formats.ts';
+import { counts, modes, formats, isFiveTrial } from '../application/comparison-runner.ts';
+import type { Batch, ComparisonRunner, Mode, InputTrial, StopTrial, TrialFormat, TrialResult } from '../application/comparison-runner.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { action, element, label } from './character-dom.ts';
 import { inputNames as inputs } from '../application/comparison-report.ts';
@@ -135,18 +135,20 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     selected = await runs.prepare('contrast', 'harbor', 'harbor-dialogue', host, 2, key);
     await runConfirmed(runner);
   }));
-  const methods = inputPanel(key => void perform(async () => {
+  const five = (key: InputTrial | StopTrial) => void perform(async () => {
     if (!runs || !runner) return;
     consent.checked = false;
     const host = await runner.register(samplerHost('B'));
     selected = await runs.prepare(key, 'harbor', '', host);
     await runConfirmed(runner);
-  }));
+  });
+  const methods = inputPanel(five);
+  const stops = stopPanel(five);
   const previousFormats = element('details');
   previousFormats.append(element('summary', '旧生成形式比較（番号・自然文）'), contrast.node);
   const report = element('div');
   node.append(header, element('p', '合成シナリオ専用。各入力は同じ開始履歴から生成し、失敗もそのまま残します。', 'character-muted'),
-    methods.node, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
+    stops.node, methods.node, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
   let selected = '';
@@ -196,16 +198,17 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const next = batch?.steps[done];
     current.textContent = batch ? (running && next ? '実行中' : states[batch.state]) +
       (next && !finished ? '　' + (done + 1) + '件目　' + stepName(next) : '') : '';
+    stops.refresh(batches, disabled, running ? selected : '');
     methods.refresh(batches, disabled, running ? selected : '');
     contrast.refresh(batches, disabled, running ? selected : '');
     focus.refresh(batches, disabled, running ? selected : '');
     if (live) return;
     if (!restored && batch) {
-      const regular = [...batches].reverse().find(b => !isSampler(b.mode) && !isInputTrial(b.mode) && b.mode !== 'contrast');
+      const regular = [...batches].reverse().find(b => !isSampler(b.mode) && !isFiveTrial(b.mode) && b.mode !== 'contrast');
       if (regular) form.restore(regular.host);
       restored = true;
     }
-    if (batch && !isSampler(batch.mode) && !isInputTrial(batch.mode) && batch.mode !== 'contrast' && runs && shown !== selected) {
+    if (batch && !isSampler(batch.mode) && !isFiveTrial(batch.mode) && batch.mode !== 'contrast' && runs && shown !== selected) {
       mode.value = batch.mode;
       format.value = batch.settings.format;
       const first = batch.steps[0];
@@ -219,7 +222,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     history.replaceChildren();
     for (const row of [...batches].reverse()) {
       const first = row.steps[0];
-      const name = isInputTrial(row.mode) ? '港の朝 v2・5入力' : isSampler(row.mode) ? '重点4入力' : first && runs && row.steps.length < 5 ? runs.read(first.roomId).data.rooms[0]?.name : '全5場面';
+      const name = isFiveTrial(row.mode) ? '港の朝 v2・5入力' : isSampler(row.mode) ? '重点4入力' : first && runs && row.steps.length < 5 ? runs.read(first.roomId).data.rooms[0]?.name : '全5場面';
       history.add(new Option(new Date(row.createdAt).toLocaleString('ja-JP') + '　' + trialName(row) +
         '・' + name + '　' + (running && row.id === selected ? '実行中' : states[row.state]), row.id));
     }
@@ -241,8 +244,8 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
       blocked ? '推論終了が未確認です。Laylaを完全に再起動し、診断で再起動を確認してください。' : '';
     info.textContent = batch ? (batch.host.model ?? 'モデル未取得') + ' ／ ' + batch.settings.format + '・' +
       batch.settings.preset + ' ／ 文脈 ' + batch.settings.context + '。Layla本体の設定を変えずに続けてください。' : '';
-    if (batch && isInputTrial(batch.mode)) {
-      info.textContent = '港の朝 v2 ／ 入力方式版 ' + batch.settings.inputVersion + ' ／ DRY multiplier 0 ／ 動的温度幅 0.5。' +
+    if (batch && isFiveTrial(batch.mode)) {
+      info.textContent = '港の朝 v2 ／ 停止処理版 ' + batch.settings.stopVersion + ' ／ 入力方式版 ' + batch.settings.inputVersion + ' ／ DRY multiplier 0 ／ 動的温度幅 0.5。' +
         (finished ? '条件別の比較と各応答の人手判定を確認できます。' : '再開時も本体の設定を照合してください。');
     }
     if (batch?.mode === 'contrast') {
@@ -254,7 +257,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
         ' ／ 動的温度範囲 ' + batch.host.dynamicRange + '。' + (finished ? '次の条件と復元手順は画面上部にあります。' : info.textContent);
     }
     frozen.hidden = !batch;
-    reuse.hidden = !!batch && (isSampler(batch.mode) || isInputTrial(batch.mode));
+    reuse.hidden = !!batch && (isSampler(batch.mode) || isFiveTrial(batch.mode));
     reuse.disabled = busy;
     const harbor = batch && runs?.list().find(r => r.scenarioId === 'harbor' &&
       batch.steps.some(step => step.roomId === r.roomId));
@@ -281,7 +284,12 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
       if (!step) return;
       const detail = element('details');
       detail.append(element('summary', (i + 1) + '. ' + verdict(row) + '　' + stepName(step)),
-        element('pre', row.raw || '本文なし'));
+        element('strong', '受信原文'), element('pre', row.raw || '本文なし'));
+      if (row.stop) {
+        detail.append(element('strong', '採用候補'), element('pre', row.stop.kept || '本文なし'));
+        if (row.stop.omitted) detail.append(element('strong', '省略部分'), element('pre', row.stop.omitted));
+        if (row.stop.afterRequest) detail.append(element('strong', '要求後の受信'), element('pre', row.stop.afterRequest));
+      }
       const metrics = rows?.[i];
       if (metrics) {
         detail.append(element('p', trialText(metrics), 'character-muted'), element('p', assessmentText(metrics)));

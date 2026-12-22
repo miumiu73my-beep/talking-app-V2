@@ -80,6 +80,9 @@ export function validateConversation(data: Dataset, check: (valid: unknown, deta
       check(turn.dispatch === 'responded' && generation.state === 'completed' && generation.nativeEnd === 'confirmed' &&
         reply?.generationId === generation.id && reply.origin === 'ai' && reply.sequence > sequence &&
         reply.sent?.role === 'assistant' && replies === 1 && !accepted.has(target), 'Invalid or duplicate accepted generation');
+      if (turn.acceptedChars !== undefined) {
+        check(reply?.sent && turn.acceptedChars === Array.from(reply.sent.content).length, 'Invalid accepted reply length');
+      }
       accepted.add(target);
     } else check(turn.acceptedId === null && replies === 0, 'Unaccepted generation cannot have a confirmed reply');
   }

@@ -1,5 +1,6 @@
+import { currentStop, matchesStop, stopRule } from '../core/domain/stop.ts';
 import { array, boolean, id, instant, integer, nullable, object, oneOf, string, text } from '../core/domain/schema.ts';
-import type { Shape } from '../core/domain/schema.ts';
+import type { Rule, Shape } from '../core/domain/schema.ts';
 import { buildInfo } from '../core/build-info.ts';
 import type { InputVersion } from '../llm/roleplay-input.ts';
 import { currentInput } from '../llm/roleplay-input.ts';
@@ -16,10 +17,18 @@ export type InputTrial = keyof typeof inputTrials;
 export function isInputTrial(mode: string): mode is InputTrial {
   return mode === 'inputLegacy' || mode === 'inputCurrent';
 }
+export const stopTrials = { stopLegacy: '旧停止 R11', stopCurrent: '新停止 ' + currentStop } as const;
+export type StopTrial = keyof typeof stopTrials;
+export function isStopTrial(mode: string): mode is StopTrial {
+  return mode === 'stopLegacy' || mode === 'stopCurrent';
+}
+export function isFiveTrial(mode: string): mode is InputTrial | StopTrial {
+  return isInputTrial(mode) || isStopTrial(mode);
+}
 const inputOrder = ['dialogue', 'action', 'thought', 'direction', 'free'] as const;
-export const modes = { ...inputTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
+export const modes = { ...inputTrials, ...stopTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
 export type Mode = keyof typeof modes;
-export const counts = { inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
+export const counts = { stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
 export const conditions = Object.freeze({
   protocol: 'A-2-2.1', promptVersion: 'R11', inputVersion: 'R11', stopVersion: 'R11',
   commit: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null, app: buildInfo.version, sdk: buildInfo.sdkVersion,
@@ -29,7 +38,10 @@ export const formats = { number: '番号方式', natural: '自然文方式' } as
 export type TrialFormat = keyof typeof formats;
 export function trialSettings(format: TrialFormat, mode: Mode) {
   const inputVersion: InputVersion = format === 'natural' && mode !== 'contrast' && mode !== 'inputLegacy' ? currentInput : 'R11';
-  return { ...conditions, format, inputVersion, promptVersion: format === 'natural' ? 'A-2-1.1' : 'R11' } as const;
+  const stopVersion = format === 'natural' && mode !== 'contrast' && mode !== 'stopLegacy' && !isInputTrial(mode)
+    ? currentStop : 'R11';
+  return { ...conditions, protocol: isStopTrial(mode) ? currentStop : conditions.protocol,
+    format, inputVersion, stopVersion, promptVersion: format === 'natural' ? 'A-2-1.1' : 'R11' } as const;
 }
 const step = object({ roomId: id, inputId: id, repetition: integer });
 const resultFields = {
@@ -37,7 +49,11 @@ const resultFields = {
   outcome: oneOf('completed', 'failed', 'stopped', 'interrupted', 'timeout', 'budget'),
 };
 const measured = { ...resultFields, metrics: nullable(measurement), saves: writes };
-const result = object({ ...measured, evaluation: nullable(evaluationRule), human: nullable(humanRule), first: nullable(boolean) });
+const fields = { ...measured, evaluation: nullable(evaluationRule), human: nullable(humanRule), first: nullable(boolean) };
+const priorResult = object(fields);
+const tracedResult = object({ ...fields, stop: stopRule });
+const result: Rule<Shape<typeof priorResult> & { stop?: Shape<typeof stopRule> }> =
+  (value): value is Shape<typeof result> => priorResult(value) || (tracedResult(value) && matchesStop(value.raw, value.stop));
 const settings = { protocol: text, app: text, sdk: text, format: text, preset: text, context: integer };
 const common = {
   id, createdAt: instant, mode: oneOf('single', 'quick', 'standard', 'detailed'),
@@ -50,7 +66,7 @@ const current = { ...common, settings: object({ ...settings, commit: nullable(te
     promptVersion: nullable(text), inputVersion: nullable(text), stopVersion: nullable(text) }),
   results: array(result) };
 export const v4Batch = object({ ...current, host: v4Host });
-export const batchRule = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'A', 'B', 'C'),
+export const batchRule = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'A', 'B', 'C'),
   host: hostRule });
 export type Batch = Shape<typeof batchRule>;
 export type TrialResult = Shape<typeof result>;
@@ -64,7 +80,7 @@ export function makeBatch(mode: Mode, rooms: Room[], inputId: string, host: Host
   const repetitions = isSampler(mode) ? 2 : mode === 'detailed' ? 5 : quick ? 3 : 1;
   for (let repetition = 1; repetition <= repetitions; repetition++) {
     for (const room of rooms) {
-      if (isInputTrial(mode)) {
+      if (isFiveTrial(mode)) {
         for (const kind of inputOrder) steps.push({ roomId: room.roomId, inputId: 'harbor-' + kind, repetition });
         continue;
       }
@@ -86,7 +102,7 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
   for (const plan of plans) {
     if (plan.steps.length !== counts[plan.mode] || plan.results.length > plan.steps.length ||
         (plan.state === 'completed') !== (plan.results.length === plan.steps.length)) throw new Error('Invalid trial count');
-    if (isSampler(plan.mode) || plan.mode === 'contrast' || isInputTrial(plan.mode)) {
+    if (isSampler(plan.mode) || plan.mode === 'contrast' || isFiveTrial(plan.mode)) {
       const expected = samplerHost(isSampler(plan.mode) ? plan.mode : 'B');
       if (plan.host.laylaSource === 'SDK' && plan.host.layla) {
         expected.layla = plan.host.layla;
@@ -97,8 +113,9 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
       }
       plan.steps.forEach((step, i) => {
         const room = lookup.get(step.roomId);
-        if (isInputTrial(plan.mode)) {
-          if (plan.settings.format !== 'natural' || plan.settings.inputVersion !== trialSettings('natural', plan.mode).inputVersion ||
+        if (isFiveTrial(plan.mode)) {
+          if (plan.settings.format !== 'natural' || plan.settings.stopVersion !== trialSettings('natural', plan.mode).stopVersion ||
+              plan.settings.promptVersion !== 'A-2-1.1' || plan.settings.inputVersion !== trialSettings('natural', plan.mode).inputVersion ||
               room?.scenarioId !== 'harbor' || room.scenarioVersion !== 2 || step.inputId !== 'harbor-' + inputOrder[i] ||
               step.repetition !== 1 || step.roomId !== plan.steps[0]?.roomId ||
               !room.inputs.some(row => row.id === step.inputId && row.mode === inputOrder[i])) {
@@ -116,6 +133,7 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
             step.repetition !== Math.floor(i / focusInputs.length) + 1) throw new Error('重点試験の入力が一致しません。');
       });
     }
+    if (plan.results.some(r => r.stop && r.stop.version !== plan.settings.stopVersion)) throw new Error('停止処理版が一致しません。');
     for (const step of plan.steps) {
       const room = lookup.get(step.roomId);
       if (!room?.inputs.some(row => row.id === step.inputId) || !step.repetition ||

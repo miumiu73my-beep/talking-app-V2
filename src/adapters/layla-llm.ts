@@ -29,16 +29,37 @@ export class LaylaLlm implements LlmPort {
     const stream = this.sdk.chat.completions.stream({
       model: 'layla', messages: messages.map(message => ({ role: message.role, content: message.content })), signal,
     });
-    // Consume the SDK queue instead of letting chunks accumulate behind event listeners.
+    // SDK 7.8.1 abort() closes the consumer immediately and swallows late chunks.
+    // Send its cancel command to the same live job without closing the SDK queue.
+    // The Mini-App serializes generations. Only retain the routing id, never the event.
+    let id: string | null = null;
+    function observe(event: MessageEvent) {
+      if (typeof event.data !== 'string') return;
+      try {
+        const wire = JSON.parse(event.data);
+        if (wire?.event === 'on_message') id = typeof wire.id === 'string' ? wire.id : null;
+        if (wire?.event === 'on_error' && id && wire.id === id) receive({ type: 'sdk-error' });
+      } catch { /* Not a Layla event. */ }
+    }
+    function requestStop() {
+      if (stream.isClosed() || signal.aborted || !id || !hasLaylaBridge()) return false;
+      window.ReactNativeWebView!.postMessage(JSON.stringify({ ...stream.cancelMessage(), id }));
+      return true;
+    }
     let observed = false;
-    for await (const chunk of stream) {
-      if (signal.aborted) break;
-      const delta = chunk.choices[0]?.delta;
-      if (!observed && (delta?.content || delta?.reasoning || delta?.tool_calls?.length)) {
-        observed = true;
-        receive({ type: 'inference' });
+    if (typeof window !== 'undefined') window.addEventListener('message', observe, true);
+    try {
+      for await (const chunk of stream) {
+        if (signal.aborted) break;
+        const delta = chunk.choices[0]?.delta;
+        if (!observed && (delta?.content || delta?.reasoning || delta?.tool_calls?.length)) {
+          observed = true;
+          receive({ type: 'inference' });
+        }
+        if (delta?.content) receive({ type: 'content', delta: delta.content, requestStop });
       }
-      if (delta?.content) receive({ type: 'content', delta: delta.content });
+    } finally {
+      if (typeof window !== 'undefined') window.removeEventListener('message', observe, true);
     }
     const final = await stream.finalChatCompletion();
     const choice = final.choices[0];

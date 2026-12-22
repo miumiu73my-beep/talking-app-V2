@@ -1,3 +1,4 @@
+import { stopText } from '../core/domain/stop.ts';
 import { renderChatQuality } from './chat-quality.ts';
 import type { BubbleView } from './roleplay-candidate.ts';
 import { candidateReview } from './roleplay-candidate.ts';
@@ -6,10 +7,11 @@ import type { ChatGeneration } from '../application/chat-generation.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { action, element, label } from './character-dom.ts';
 
-export function generationLabels(phase: 'preparing' | 'waiting' | 'streaming' | 'stopping' | 'saving' | undefined, blocked: boolean) {
+export function generationLabels(phase: 'preparing' | 'waiting' | 'streaming' | 'draining' | 'stopping' | 'saving' | undefined, blocked: boolean) {
   if (phase === 'preparing') return '送信準備中';
   if (phase === 'waiting') return '応答待ち';
   if (phase === 'streaming') return 'ストリーミング中';
+  if (phase === 'draining') return '採用範囲を確定・SDK終了待ち';
   if (phase === 'stopping') return '停止要求中';
   if (phase === 'saving') return '候補を保存中';
   return blocked ? '推論終了未確認。Laylaの完全再起動を確認してください。' : '待機中';
@@ -227,7 +229,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
         const details = element('details', undefined, 'review-details');
         card.append(element('summary', status + ' ／ ' + state));
         details.append(element('summary', '詳細を確認'), element('strong', '生成原文'), source,
-          action('候補をコピー', () => {
+          action(item.stop ? '原文をコピー' : '候補をコピー', () => {
             void (async () => {
               try { await navigator.clipboard.writeText(item.raw); }
               catch {
@@ -239,10 +241,16 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
               }
             })();
           }));
+        if (item.stop) {
+          const accepted = item.turn?.acceptedChars;
+          card.append(element('p', stopText(item.stop) + (accepted === undefined ? '' : ' ／ 確定文 ' + accepted + '字'), 'character-muted'));
+          if (item.stop.omitted) details.append(element('strong', '省略部分'), element('pre', item.stop.omitted));
+          if (item.stop.afterRequest) details.append(element('strong', '停止要求後の受信'), element('pre', item.stop.afterRequest));
+        }
         if (item.turn && resolution === 'open' && item.state !== 'pending' && item.state !== 'streaming') {
           const expand = () => {
             if (!card.open || card.querySelector('.candidate-review')) return;
-            card.append(candidateReview(service, scope, item.id, item.raw, ready, perform, bubbles, details));
+            card.append(candidateReview(service, scope, item.id, item.stop?.kept ?? item.raw, ready, perform, bubbles, details));
           };
           card.ontoggle = expand;
           card.open = visible;

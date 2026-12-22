@@ -75,7 +75,7 @@ export function candidateReview(service: ChatGeneration, scope: ConversationScop
         page();
         reasons.append(element('strong', title + ' ' + value.issues.length + '件'), list, more);
       };
-      appendIssues(original, '原文');
+      appendIssues(original, '採用候補');
       if (editing.open) appendIssues(assessment, '修正文');
     } catch (error) {
       result.textContent = error instanceof Error ? error.message : '候補を確認できませんでした。';

@@ -1,9 +1,9 @@
-import { evaluate, humanRule } from './comparison-evaluation.ts';
+import { evaluate, evaluateStop, humanRule } from './comparison-evaluation.ts';
 import type { Human } from './comparison-evaluation.ts';
 import { emptyLegacyHost, extraDefaults, ratingRule } from './comparison-record.ts';
 import type { Host, Rating } from './comparison-record.ts';
 import { buildReport, checkRating } from './comparison-report.ts';
-import { oldBatch, v3Batch, v4Batch, batchRule, isInputTrial, makeBatch, validatePlans } from './comparison-plan.ts';
+import { oldBatch, v3Batch, v4Batch, batchRule, isFiveTrial, isStopTrial, makeBatch, validatePlans } from './comparison-plan.ts';
 import type { Batch, Mode, Attempt, TrialFormat } from './comparison-plan.ts';
 import { encode, encodeJournal, JournalReplay } from '../core/domain/changes.ts';
 import { inputModes } from '../core/domain/conversation.ts';
@@ -240,8 +240,8 @@ export class ComparisonRuns {
 
   prepare(mode: Mode, scenarioId: string, inputId: string, host?: Host, harborVersion: 1 | 2 = 2, format: TrialFormat = 'number') {
     return this.exclusive(async () => {
-      if (isInputTrial(mode)) format = 'natural';
-      if (mode === 'contrast' || isInputTrial(mode)) {
+      if (isFiveTrial(mode)) format = 'natural';
+      if (mode === 'contrast' || isFiveTrial(mode)) {
         scenarioId = 'harbor';
         inputId = 'harbor-dialogue';
         harborVersion = 2;
@@ -298,8 +298,13 @@ export class ComparisonRuns {
         // Keep the durable gate even when a stopped/error result has been counted.
         if (!item.data.generations.some(row => row.nativeEnd === 'unknown')) clearAttempt(item);
         const fixture = fixtures.find(f => f.id === room.scenarioId && f.version === room.scenarioVersion);
-        const evaluation = fixture && result.outcome === 'completed'
-          ? evaluate(fixture, input, result.raw, plan.settings.format, isInputTrial(plan.mode)) : null;
+        const noPrefix = result.stop?.decision === 'user-line' && !result.stop.kept && result.stop.sdkEndAt;
+        const evaluation = fixture && (result.outcome === 'completed' || noPrefix)
+          ? evaluate(fixture, input, result.raw, plan.settings.format, isFiveTrial(plan.mode)) : null;
+        if (evaluation && result.stop && fixture) {
+          if (isStopTrial(plan.mode)) evaluation.version = 'A-2-3.1';
+          evaluateStop(evaluation, fixture, input, result.raw, result.stop);
+        }
         const first = result.metrics ? lastRoom !== room.roomId : null;
         if (result.metrics) lastRoom = room.roomId;
         const issues = evaluation ? result.issues.filter(k => k !== 'suspect') : result.issues;

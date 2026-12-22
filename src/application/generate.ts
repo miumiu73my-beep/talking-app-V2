@@ -1,3 +1,5 @@
+import { StopMonitor } from './stop-monitor.ts';
+import type { StopOptions } from './stop-monitor.ts';
 import type { Comparison } from '../diagnostics/metrics.ts';
 import { assessParsed } from '../llm/control-validation.ts';
 import { OutputParser } from '../llm/roleplay-output.ts';
@@ -29,11 +31,11 @@ export type GenerationReport = {
 
 export type LiveGeneration = { id: string; roomId: string; branchId: string; raw: string;
   preview?: ReturnType<OutputParser['preview']>;
-  structured?: number; phase: 'preparing' | 'waiting' | 'streaming' | 'stopping' | 'saving' };
+  structured?: number; phase: 'preparing' | 'waiting' | 'streaming' | 'draining' | 'stopping' | 'saving' };
 type Active = LiveGeneration & { parser: OutputParser | undefined; parserMs: number; renderUpdates: number; cancel: (reason: 'stopped' | 'timeout') => void; stopReason: 'stopped' | 'timeout' | null };
 type Start = { id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number;
   comparison?: Pick<Comparison, 'variant' | 'preset'>;
-  format?: RoleplayTurn['format']; links?: RoleplayTurn['inputs']; retryId?: string; promptBuildMs?: number };
+  stop?: StopOptions; format?: RoleplayTurn['format']; links?: RoleplayTurn['inputs']; retryId?: string; promptBuildMs?: number };
 type Events = { clock?: () => number; date?: () => string; report?: (report: GenerationReport) => void };
 
 export class Generate {
@@ -132,6 +134,9 @@ export class Generate {
           acceptedId: null, format: input.format ?? 1 } } : {}),
     };
     const snapshot = input.links ? this.saves.roomRecord(input.roomId)?.snapshot : undefined;
+    const monitor = snapshot && input.stop ? new StopMonitor(snapshot, input.stop, this.date) : null;
+    let sdkEndAt: string | null = null;
+    let shown = '';
     const controller = new AbortController();
     let notifyStop: (reason: 'stopped' | 'timeout') => void = () => {};
     const stopped = new Promise<'stopped' | 'timeout'>(resolve => { notifyStop = resolve; });
@@ -140,12 +145,24 @@ export class Generate {
       parser: snapshot ? new OutputParser(snapshot, input.format) : undefined, parserMs: 0, renderUpdates: 0,
       cancel: reason => {
         if (active.stopReason !== null) return;
+        if (monitor && active.phase !== 'preparing') monitor.abortAt = this.date();
         active.stopReason = reason;
         active.phase = 'stopping';
         this.publish();
         notifyStop(reason);
         controller.abort();
       },
+    };
+    const preview = (value: string) => {
+      if (!active.parser || !snapshot || value === shown) return;
+      const now = performance.now();
+      if (!value.startsWith(shown)) {
+        active.parser = new OutputParser(snapshot, input.format);
+        shown = '';
+      }
+      active.parser.append(value.slice(shown.length));
+      shown = value;
+      active.parserMs += performance.now() - now;
     };
     const release = this.saves.beginGeneration();
     this.active = active;
@@ -187,16 +204,16 @@ export class Generate {
         try {
           const completion = this.port.stream(request, event => {
             if (this.active !== active || active.stopReason !== null) return;
+            if (event.type === 'sdk-error') {
+              if (monitor) monitor.sdkErrorAt = this.date();
+              return;
+            }
             firstEventAt ??= this.clock();
             if (event.type === 'content' && event.delta) {
               firstTextAt ??= this.clock();
               active.raw += event.delta;
-              if (active.parser) {
-                const now = performance.now();
-                active.parser.append(event.delta);
-                active.parserMs += performance.now() - now;
-              }
-              active.phase = 'streaming';
+              preview(monitor?.observe(active.raw, event.requestStop) ?? active.raw);
+              active.phase = monitor?.decided ? 'draining' : 'streaming';
               this.publish();
             }
           }, controller.signal);
@@ -206,14 +223,14 @@ export class Generate {
           else {
             result = response;
             if (response.content && firstTextAt === null) firstTextAt = this.clock();
-            if (active.parser && snapshot && active.raw !== response.content) {
-              const now = performance.now();
-              active.parser = new OutputParser(snapshot, input.format);
-              active.parser.append(response.content);
-              active.parserMs += performance.now() - now;
-            }
-            active.raw = response.content;
-            outcome = response.terminal === 'confirmed' && !response.incomplete && response.content.trim() ? 'completed' : 'error';
+            if (monitor && response.terminal === 'confirmed') sdkEndAt = this.date();
+            // A final snapshot is not a new delta. Never lose streamed text to a shorter
+            // cancellation snapshot or invent a suffix from a conflicting snapshot.
+            const conflict = monitor && !response.content.startsWith(active.raw) && !active.raw.startsWith(response.content);
+            if (!monitor || response.content.startsWith(active.raw)) active.raw = response.content;
+            const kept = monitor?.observe(active.raw, undefined, true) ?? active.raw;
+            preview(kept);
+            outcome = !conflict && response.terminal === 'confirmed' && !response.incomplete && kept.trim() ? 'completed' : 'error';
           }
         } catch {
           outcome = active.stopReason ?? 'error';
@@ -231,6 +248,7 @@ export class Generate {
       this.publish();
       const endedAt = this.clock();
       generation.raw = active.raw;
+      if (monitor) generation.stop = monitor.finish(active.raw, outcome, result, sdkEndAt);
       generation.nativeEnd = sentAt === null ? 'not-started' : result?.terminal ?? 'unknown';
       generation.state = outcome === 'completed' ? 'completed' : outcome === 'stopped' ? 'stopped' : 'failed';
       if (generation.turn && result?.terminal === 'confirmed') generation.turn.dispatch = 'responded';

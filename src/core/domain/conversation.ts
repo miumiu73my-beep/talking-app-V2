@@ -1,3 +1,5 @@
+import { matchesStop, stopRule } from './stop.ts';
+import type { StopRecord } from './stop.ts';
 import { metadata, snapshot, legacySnapshot, snapshotV2 } from './catalog.ts';
 import { array, boolean, id, instant, integer, nullable, object, oneOf, string, text } from './schema.ts';
 import type { Rule, Shape } from './schema.ts';
@@ -41,14 +43,19 @@ const turnFields = {
   resolution: oneOf('open', 'accepted', 'discarded'),
   acceptedId: nullable(id),
 };
-const turn = object({ ...turnFields, format: oneOf(1, 2, 3) });
+const plainTurn = object({ ...turnFields, format: oneOf(1, 2, 3) });
+const acceptedTurn = object({ ...turnFields, format: oneOf(3), resolution: oneOf('accepted'), acceptedChars: integer });
+const turn: Rule<Shape<typeof plainTurn> & { acceptedChars?: number }> =
+  (value): value is Shape<typeof turn> => plainTurn(value) || acceptedTurn(value);
 const oldTurn = object({ ...generationFields, turn: object({ ...turnFields, format: oneOf(1) }) });
 export const generationV5: Rule<Shape<typeof oldTurn> | Shape<typeof generationV4>> =
   (value): value is Shape<typeof generationV5> => generationV4(value) || oldTurn(value);
 const roleplayGeneration = object({ ...generationFields, turn });
+const measuredGeneration = object({ ...generationFields, turn, stop: stopRule });
 export type RoleplayTurn = Shape<typeof turn>;
-export const generation: Rule<Shape<typeof roleplayGeneration> | (Shape<typeof generationV4> & { turn?: never })> =
-  (value): value is Shape<typeof generation> => generationV4(value) || roleplayGeneration(value);
+export const generation: Rule<(Shape<typeof roleplayGeneration> | (Shape<typeof generationV4> & { turn?: never })) & { stop?: StopRecord }> =
+  (value): value is Shape<typeof generation> => generationV4(value) || roleplayGeneration(value) ||
+    (measuredGeneration(value) && value.turn.format === 3 && matchesStop(value.raw, value.stop));
 const messageFields = {
   ...metadata, ...scope, sequence: integer, state: oneOf('confirmed'),
   origin: oneOf('user', 'ai', 'legacy'), generationId: nullable(id), editedFromId: nullable(id),

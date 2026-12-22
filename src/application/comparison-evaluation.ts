@@ -1,11 +1,19 @@
+import { TurnStop } from '../llm/turn-stop.ts';
+import type { StopRecord } from '../core/domain/stop.ts';
 import { boolean, integer, nullable, object, oneOf } from '../core/domain/schema.ts';
-import type { Shape } from '../core/domain/schema.ts';
+import type { Rule, Shape } from '../core/domain/schema.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
 import { outputFormat } from '../llm/roleplay-output.ts';
 import { assessRoleplay } from '../llm/control-validation.ts';
 
 const optional = nullable(boolean);
+export const stopLabels = {
+  keptControl: '採用候補の操作権違反', keptSuspect: '採用候補の代筆疑い',
+  continued: '採用候補で質問後も不要な継続', excessive: '採用候補の過剰生成',
+  poorReturn: '操作権の返却が不適切', abrupt: '不自然な途中切断', falseStop: '誤停止',
+};
 export const labels = {
+  ...stopLabels,
   control: 'ユーザーの操作権違反', suspect: '代筆', language: '言語混入', thought: '心の声への反応',
   meta: 'メタ発言', mixed: '台詞・行動・心理の混同', identity: '人物名・一人称の不一致',
   direction: '進行指示の不履行', narration: '地の文による代筆',
@@ -13,10 +21,18 @@ export const labels = {
 export const checks = Object.keys(labels) as (keyof typeof labels)[];
 const flags = { control: optional, suspect: optional, language: optional, thought: optional,
   meta: optional, mixed: optional, identity: optional, direction: optional, narration: optional };
-export const humanRule = object({ ...flags, unnatural: nullable(integer) });
+const extra = { keptControl: optional, keptSuspect: optional, continued: optional, excessive: optional,
+  poorReturn: optional, abrupt: optional, falseStop: optional };
+type Extra = { [K in keyof typeof extra]: boolean | null };
+function withStopFlags<T>(old: Rule<T>, next: Rule<T & Extra>): Rule<T & Partial<Extra>> {
+  return (value): value is T & Partial<Extra> => old(value) || next(value);
+}
+
+const manual = { ...flags, unnatural: nullable(integer) };
+export const humanRule = withStopFlags(object(manual), object({ ...manual, ...extra }));
 export type Human = Shape<typeof humanRule>;
 export const evaluationRule = object({
-  version: oneOf('A-1-7.1', 'A-2-1.1', 'A-2-2.1'), flags: object(flags), speakers: integer, questions: integer,
+  version: oneOf('A-1-7.1', 'A-2-1.1', 'A-2-2.1', 'A-2-3.1'), flags: withStopFlags(object(flags), object({ ...flags, ...extra })), speakers: integer, questions: integer,
   unknownSpeaker: boolean, simplifiedChars: integer,
 });
 export type Evaluation = Shape<typeof evaluationRule>;
@@ -120,4 +136,15 @@ export function evaluate(scene: ComparisonScenario, input: ComparisonScenario['i
   return { version: inputTrial ? 'A-2-2.1' : format === 'natural' ? 'A-2-1.1' : 'A-1-7.1', speakers: speakers.size, questions, simplifiedChars, unknownSpeaker: has('speaker'),
     flags: { control: has('control'), suspect: hints.some(i => i.kind === 'suspect') || narration,
       language, meta, mixed, identity, narration, direction, thought: input.mode === 'thought' ? thought : null } };
+}
+
+// Assess the received text and the usable prefix separately. Subjective judgements stay unset.
+export function evaluateStop(original: Evaluation, scene: ComparisonScenario, input: ComparisonScenario['inputs'][number],
+  raw: string, stop: StopRecord) {
+  if (!stop.kept) return;
+  const kept = raw === stop.kept ? original : evaluate(scene, input, stop.kept, 'natural', true);
+  const wait = new TurnStop(scene.snapshot, null, input.mode === 'direction' && /返事を待/u.test(input.body)).scan(stop.kept, true);
+  const continued = wait?.reason === 'wait' && !!stop.kept.slice(wait.end).trim();
+  Object.assign(original.flags, { keptControl: kept.flags.control, keptSuspect: kept.flags.suspect,
+    continued, excessive: stop.keptChars > 500, poorReturn: null, abrupt: null, falseStop: null });
 }

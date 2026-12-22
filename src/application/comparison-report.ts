@@ -5,7 +5,7 @@ import { median } from '../diagnostics/metrics.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
 import type { Generation } from '../core/domain/conversation.ts';
-import { inputTrials, isInputTrial } from './comparison-plan.ts';
+import { modes, isFiveTrial, isInputTrial, isStopTrial } from './comparison-plan.ts';
 import type { Batch, TrialResult } from './comparison-plan.ts';
 import { criteria, fields } from './comparison-record.ts';
 import type { Rating } from './comparison-record.ts';
@@ -25,7 +25,8 @@ function describeResult(row?: TrialResult) {
   return {
     outcome: row?.outcome ?? 'unexecuted', raw: row?.raw ?? null, issues,
     error: metrics?.error ?? null,
-    stopReason: metrics?.sdkFinish ? 'SDK/' + metrics.sdkFinish : reason ?? null,
+    stop: row?.stop ?? null, keptChars: row?.stop?.keptChars ?? null,
+    stopReason: row?.stop && row.stop.reason !== 'sdk' ? row.stop.reason : metrics?.sdkFinish ? 'SDK/' + metrics.sdkFinish : reason ?? null,
     identified: metrics?.identified ?? null,
     violation: complete ? issues.includes('control') : null, suspected: complete ? issues.includes('suspect') : null,
     validFormat: complete ? !issues.some(kind => ['speaker', 'format', 'kind'].includes(kind)) : null,
@@ -44,7 +45,7 @@ function provisional(room: Room, batch: Batch): TrialResult | undefined {
   if (!candidate || candidate.turn?.dispatch === 'prepared' ||
       batch.results.some(r => r.generationId === candidate.id)) return;
   const state = candidate.state;
-  return { first: null, human: null, evaluation: null, generationId: candidate.id, raw: candidate.raw, metrics: null, saves: [], issues: [],
+  return { ...(candidate.stop ? { stop: candidate.stop } : {}), first: null, human: null, evaluation: null, generationId: candidate.id, raw: candidate.raw, metrics: null, saves: [], issues: [],
     outcome: candidate.error === 'timeout' ? 'timeout' :
       state === 'pending' || state === 'streaming' ? 'interrupted' : state };
 }
@@ -75,10 +76,10 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     }
     const sampler = isSampler(plan.mode) ? plan.mode : null;
     const contrast = plan.mode === 'contrast';
-    const name = isInputTrial(plan.mode) ? inputTrials[plan.mode] + ' #' + (batch + 1) :
+    const name = isFiveTrial(plan.mode) ? modes[plan.mode] + ' #' + (batch + 1) :
       contrast ? (plan.settings.format === 'natural' ? '自然文' : '番号') + ' #' + (batch + 1) : sampler ? '重点 ' + sampler + ' #' + (batch + 1) : 'C' + (conditions.length + 1);
     const c = { name, sampler, settings: plan.settings, host: plan.host, dataVersion: versions[batch]! };
-    const key = JSON.stringify(conditionValues(c)) + (plan.host.model && !sampler && !contrast && !isInputTrial(plan.mode) ? '' : '/' + batch);
+    const key = JSON.stringify(conditionValues(c)) + (plan.host.model && !sampler && !contrast && !isFiveTrial(plan.mode) ? '' : '/' + batch);
     if (!keys.has(key)) { keys.set(key, c.name); conditions.push(c); }
     const pending = index === plan.results.length ? provisional(room, plan) : undefined;
     const result = plan.results[index];
@@ -148,6 +149,10 @@ function summarize(group: Trial[], ratings: Rating[]) {
   const errors = attempted.length - ok.length - interrupted;
   return {
     preferences,
+    keptChars: distribution(ok.map(r => r.keptChars)),
+    automatic: rate(ok.map(r => r.stop ? r.stop.reason !== 'sdk' : null)),
+    requested: rate(attempted.map(r => r.stop ? r.stop.requestedAt !== null : null)),
+    endedAfterRequest: rate(attempted.map(r => r.stop?.requestedAt ? r.stop.sdkEndAt !== null : null)),
     firstTtftMs: distribution(ok.map(r => r.firstTtftMs)), continuousTtftMs: distribution(ok.map(r => r.continuousTtftMs)),
     speakers: distribution(ok.map(r => r.speakers)), questions: distribution(ok.map(r => r.questions)),
     lengths: [500, 600, 700].map(limit => rate(ok.map(r => r.outputChars === null ? null : r.outputChars > limit))),
@@ -197,12 +202,15 @@ export function* pairs(report: Report) {
       conditionValues(other).some((v, i) => v !== null && left[i] != null && v !== left[i]));
     different.set(c.name, new Set(matches.map(row => row.name)));
   }
-  const priority = (r: Row) => isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const priority = (r: Row) => isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
   const matched = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
     ...c, settings: { ...c.settings, format: '', promptVersion: null },
   }))]));
   const sameOutput = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
     ...c, settings: { ...c.settings, inputVersion: null },
+  }))]));
+  const sameInput = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
+    ...c, settings: { ...c.settings, stopVersion: null },
   }))]));
   const eligible = report.trials.filter(r => !r.provisional && r.outcome === 'completed' && r.raw &&
     different.get(r.condition)?.size).sort((a, b) => priority(b) - priority(a));
@@ -210,6 +218,7 @@ export function* pairs(report: Report) {
     for (let j = i + 1; j < eligible.length; j++) {
       const b = eligible[j]!;
       if (priority(a) !== priority(b)) continue;
+      if (isStopTrial(a.mode) && (a.mode === b.mode || sameInput.get(a.condition) !== sameInput.get(b.condition))) continue;
       if (isInputTrial(a.mode) && (a.mode === b.mode || sameOutput.get(a.condition) !== sameOutput.get(b.condition))) continue;
       if (a.mode === 'contrast' && (a.repetition !== b.repetition ||
           matched.get(a.condition) !== matched.get(b.condition))) continue;

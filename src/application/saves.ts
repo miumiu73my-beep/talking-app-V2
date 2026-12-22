@@ -175,11 +175,11 @@ export class Saves {
         throw new Error('会話の内容または末尾が変更されたか、候補を採用できない状態です。');
       }
       const room = this.requireChatTarget(scope);
-      const original = assessRoleplay(room.snapshot, item.raw, true, userText, turn.format);
+      const original = assessRoleplay(room.snapshot, item.stop?.kept ?? item.raw, true, userText, turn.format);
       if (original.issues.some(issue => issue.kind === 'control')) {
         throw new Error('明確な操作権違反がある候補は採用できません。再試行または破棄してください。');
       }
-      const content = reply.revised ?? item.raw;
+      const content = reply.revised ?? item.stop?.kept ?? item.raw;
       const assessment = reply.revised === undefined ? original : assessRoleplay(room.snapshot, content, true, userText, turn.format);
       if (assessment.blocked || (assessment.warning && !reply.confirmedWarning)) {
         throw new Error('出力形式、操作権、警告の有無を確認してください。');
@@ -189,6 +189,7 @@ export class Saves {
         display: assessment.items.map(item => item.part), sent: { role: 'assistant', content } };
     }
     const record = { ...item, updatedAt: time, turn: { ...turn,
+      ...(item.stop && answer?.sent ? { acceptedChars: Array.from(answer.sent.content).length } : {}),
       resolution: answer ? 'accepted' as const : 'discarded' as const, acceptedId: answer?.id ?? null } };
     if (answer && (!messageRule(answer) || this.hasRecordId(answer.id))) throw new Error('確定する応答の形式が不正です。');
     const generations = this.current.generations.map(row => row.id === id ? record : row);
@@ -200,8 +201,8 @@ export class Saves {
   chatCandidates(scope: ConversationScope) {
     return this.current.generations.filter(item => item.roomId === scope.roomId && item.branchId === scope.branchId &&
       !item.deletedAt && (item.state !== 'pending' || !!item.turn) && (item.state !== 'streaming' || item.raw.length > 0))
-      .slice(-20).reverse().map(({ id, state, nativeEnd, raw, error, createdAt, turn }) =>
-        ({ id, state, nativeEnd, raw, error, createdAt, turn: turn && { dispatch: turn.dispatch, resolution: turn.resolution } }));
+      .slice(-20).reverse().map(({ id, state, nativeEnd, raw, error, createdAt, stop, turn }) =>
+        ({ id, state, nativeEnd, raw, error, createdAt, stop: stop && { ...stop }, turn: turn && { dispatch: turn.dispatch, resolution: turn.resolution, acceptedChars: turn.acceptedChars } }));
   }
 
   private history() {
@@ -632,7 +633,7 @@ function validateGenerationChange(prior: Generation, next: Generation | undefine
       next.turn.format !== prior.turn.format ||
       dispatchOrder.indexOf(next.turn.dispatch) < dispatchOrder.indexOf(prior.turn.dispatch) ||
       (prior.turn.resolution !== 'open' && encode(next.turn) !== encode(prior.turn)) ||
-      (!['pending', 'streaming'].includes(prior.state) && (next.state !== prior.state || next.raw !== prior.raw))) {
+      (!['pending', 'streaming'].includes(prior.state) && (next.state !== prior.state || next.raw !== prior.raw || encode(next.stop ?? null) !== encode(prior.stop ?? null)))) {
     throw new Error('Generation request and result are immutable');
   }
 }

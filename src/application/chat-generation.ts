@@ -1,3 +1,6 @@
+import { currentStop } from '../core/domain/stop.ts';
+import type { StopVersion } from '../core/domain/stop.ts';
+import { replyTarget } from '../llm/turn-stop.ts';
 import { recordMeta, touch } from './catalog-record.ts';
 import { initialQuality, presetInstructions } from '../llm/quality-preset.ts';
 import type { QualitySettings } from '../llm/quality-preset.ts';
@@ -16,7 +19,7 @@ import type { ConversationScope } from './chat.ts';
 import type { Generate } from './generate.ts';
 import type { Saves } from './saves.ts';
 
-type GenerationOptions = { defaultMode?: PromptMode; inputVersion?: InputVersion };
+type GenerationOptions = { defaultMode?: PromptMode; inputVersion?: InputVersion; stopVersion?: StopVersion };
 
 export class ChatGeneration {
   private readonly modes = new Map<string, PromptMode>();
@@ -104,7 +107,13 @@ export class ChatGeneration {
     const { variable, reserve } = presetInstructions(room.snapshot.scenario, this.qualities.get(scope.roomId) ?? initialQuality(room.snapshot.scenario));
     const version = this.options.inputVersion ?? (this.mode(scope) === 'natural' ? currentInput : 'R11');
     const wire = buildRoleplay(room.snapshot, plan.history, plan.inputs, variable, fixed, version);
-    return { ...wire, targetId: plan.targetId, budget: contextBudget(fixed, wire.parts, this.limit, reserve) };
+    const stop = this.mode(scope) === 'natural' ? {
+      version: this.options.stopVersion ?? currentStop,
+      target: replyTarget(room.snapshot, this.quality(scope), plan.inputs),
+      wait: plan.inputs.some(({ message }) => message.composition?.mode === 'direction' &&
+        message.display.some(part => /(?:返事|返答|判断|選択|合図|反応)を待/u.test(part.text))),
+    } : undefined;
+    return { ...wire, stop, targetId: plan.targetId, budget: contextBudget(fixed, wire.parts, this.limit, reserve) };
   }
 
   private syncEpoch() {
@@ -158,7 +167,7 @@ export class ChatGeneration {
     const automatic = this.autoAccept(scope);
     const candidate = await this.engine.start({ ...scope, id: crypto.randomUUID(), timeoutMs: timeout, localConfirmed,
       comparison: { variant: this.mode(scope), preset: this.quality(scope).preset },
-      format: outputFormat(this.mode(scope)), links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
+      ...(plan.stop ? { stop: plan.stop } : {}), format: outputFormat(this.mode(scope)), links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
     if (candidate.nativeEnd === 'unknown' || candidate.state === 'failed') this.local = false;
     if (automatic && this.autoAccept(scope) && candidate.state === 'completed') {
       const assessment = this.review(scope, candidate.id);
@@ -178,7 +187,7 @@ export class ChatGeneration {
     const room = this.saves.roomRecord(scope.roomId);
     if (!room || !item.turn) throw new Error('この候補の解析形式には対応していません。');
     const complete = item.state === 'completed' && item.nativeEnd === 'confirmed';
-    return assessRoleplay(room.snapshot, revised ?? item.raw, complete, userText, item.turn.format);
+    return assessRoleplay(room.snapshot, revised ?? item.stop?.kept ?? item.raw, complete, userText, item.turn.format);
   }
 
   async accept(scope: ConversationScope, id: string, revised?: string, confirmedWarning = false) {

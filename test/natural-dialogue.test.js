@@ -123,5 +123,6 @@ test('normal chat retains the raw natural candidate, revised bubbles, sent histo
   const backup = await decodeBackup(await exportBackup(data, new Date().toISOString()));
   assert.equal(backup.dataset.generations[0].raw, prose);
   assert.equal(backup.dataset.messages[1].sent.content, revision);
+  assert.equal(backup.dataset.generations[0].turn.acceptedChars, Array.from(revision).length);
   assert.deepEqual(backup.dataset.messages[1].display.map(p => p.kind), ['narration', 'dialogue', 'dialogue']);
 });

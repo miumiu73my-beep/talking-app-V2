@@ -1,4 +1,4 @@
-import { checks, labels } from '../application/comparison-evaluation.ts';
+import { checks, labels, stopLabels } from '../application/comparison-evaluation.ts';
 import type { Human } from '../application/comparison-evaluation.ts';
 import type { Host } from '../application/comparison-record.ts';
 import { criteria, emptyHost, fields, hostRule } from '../application/comparison-record.ts';
@@ -49,7 +49,8 @@ export function reviewForm(row: Row, save: (human: Human) => void) {
   const box = element('fieldset', undefined, 'comparison-review');
   box.append(element('legend', '人手判定（任意）'));
   const assessment = row.original ?? row.reevaluation;
-  const entries = checks.map(key => {
+  if (row.stop) box.append(element('p', '返却・継続・過剰生成・切断・誤停止は採用候補で判定。過剰生成の参考値は500字超。その他は「採用候補」とある項目以外は原文を判定。'));
+  const entries = checks.filter(key => row.stop || !(key in stopLabels)).map(key => {
     const select = element('select');
     select.add(new Option('未評価', ''));
     select.add(new Option('あり', 'yes'));
@@ -57,7 +58,8 @@ export function reviewForm(row: Row, save: (human: Human) => void) {
     const value = row.human?.[key];
     select.value = value == null ? '' : value ? 'yes' : 'no';
     const flag = assessment?.flags[key];
-    if (flag != null) box.append(label(labels[key] + '（' + (key === 'control' ? '規則' : '参考') +
+    if (flag == null && key in stopLabels) box.append(label(labels[key] + '（人手）', select));
+    if (flag != null) box.append(label(labels[key] + '（' + (key === 'control' || key === 'keptControl' ? '規則' : '参考') +
       (flag ? 'あり' : 'なし') + '）', select));
     return { key, select };
   });
@@ -132,7 +134,7 @@ function blind(pair: readonly [Row, Row], save: (rating: Rating) => void) {
   const texts = element('div', undefined, 'comparison-pair');
   for (const [title, row] of [['A', a], ['B', b]] as const) {
     const item = element('div', undefined, 'character-editor');
-    item.append(element('h3', title), element('pre', row.raw ?? ''));
+    item.append(element('h3', title), element('pre', row.stop?.kept ?? row.raw ?? ''));
     texts.append(item);
   }
   dialog.append(element('h2', a.title), element('p', '固定入力　' + a.body), texts,
