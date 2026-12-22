@@ -82,7 +82,7 @@ const archiveHistory = [
 ] as const;
 
 // Build fresh values on every read so a caller can never modify the bundled originals.
-export function comparisonScenarios(): ComparisonScenario[] {
+export function comparisonScenarios(harborVersion: 1 | 2 = 1): ComparisonScenario[] {
   const items = [
     scene({
       id: 'harbor', title: '港の朝', world: '潮見の港', description: '小さな港町。霧の日は桟橋を走らない。',
@@ -164,6 +164,11 @@ export function comparisonScenarios(): ComparisonScenario[] {
       criteria: ['二人の親しさを自然に表現する', '遥の同意や感情を代筆しない', '展示日程を確定しない'],
     }),
   ];
+  const harbor = items.find(row => row.id === 'harbor');
+  if (harbor && harborVersion === 2) {
+    harbor.version = 2;
+    harbor.snapshot.scenario.roleplay = defaultRoleplay();
+  }
   validateComparisonScenarios(items);
   return items;
 }

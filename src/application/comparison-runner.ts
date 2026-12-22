@@ -4,14 +4,14 @@ import { Chat } from './chat.ts';
 import { ChatGeneration } from './chat-generation.ts';
 import { Generate } from './generate.ts';
 import { conditions } from './comparison-plan.ts';
-import type { TrialResult } from './comparison-plan.ts';
+import type { Attempt, TrialResult } from './comparison-plan.ts';
 import type { LlmPort } from './ports/llm.ts';
 import type { ComparisonRuns } from './comparison-runs.ts';
 import type { Generation } from '../core/domain/conversation.ts';
 export { counts, modes } from './comparison-plan.ts';
 export type { Mode, Batch, TrialResult } from './comparison-plan.ts';
 
-function result(chat: ChatGeneration, scope: { roomId: string; branchId: string }, candidate: Generation, metrics: TrialResult['metrics'] = null): TrialResult {
+function result(chat: ChatGeneration, scope: { roomId: string; branchId: string }, candidate: Generation, metrics: TrialResult['metrics'] = null): Attempt {
   const review = chat.review(scope, candidate.id);
   const outcome = candidate.error === 'timeout' ? 'timeout' :
     candidate.state === 'pending' || candidate.state === 'streaming' ? 'interrupted' : candidate.state;

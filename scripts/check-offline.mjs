@@ -630,11 +630,16 @@ const send=button("送信",chat); send.click(); send.click();`);
         await call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: true });
         await captureEditor('comparison-' + width, 'window.scrollTo(0,0);');
       }
+      assert.ok(await evaluate(setup + 'return field("モデル",panel).value==="Model-A" && field("Temperature",panel).value==="0" && field("港の朝の版",panel).value==="2";'));
       assert.equal(generationRequests.length, base + 1);
       await evaluate(setup + 'panel.querySelector("input[type=checkbox]").click(); button("再開",panel).click();');
       await until(setup + 'return panel.querySelectorAll(".comparison-results details").length === 3;', 'resume failed');
       assert.equal(generationRequests.length, base + 3);
       assert.deepEqual(JSON.parse(generationRequests[base].data).messages, JSON.parse(generationRequests[base + 2].data).messages);
+      await evaluate(setup + 'panel.querySelector(".comparison-results details").open=true;');
+      await until(setup + 'return !!button("人手判定を保存",panel);', 'review form missing');
+      await evaluate(setup + 'choose("言語混入（参考なし）","あり",panel); button("人手判定を保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("人手と不一致 言語混入");', 'review mismatch missing');
       await evaluate(setup + 'choose("試験モード","単発",panel); field("モデル",panel).value="Model-B"; button("テストルームを作成",panel).click();');
       await until(setup + 'return panel.innerText.includes("0 / 1") && !button("診断に戻る",panel).disabled;', 'second condition missing');
       await evaluate(setup + 'panel.querySelector("input[type=checkbox]").click(); button("固定入力を送信",panel).click();');
@@ -663,6 +668,10 @@ const send=button("送信",chat); send.click(); send.click();`);
           assert.equal(r.conditions[0].host.laylaSource, 'SDK');
           assert.match(r.conditions[0].settings.commit, /^[0-9a-f]{40}$/);
           assert.equal(r.trials.length, 4);
+          assert.equal(r.trials[0].human.language, true);
+          assert.deepEqual(r.trials[0].discrepancies, ['language']);
+          assert.deepEqual(r.trials.map(t => t.first), [true, true, false, true]);
+          assert.equal(r.trials[0].scenarioVersion, 2);
           assert.ok(r.trials.every(row => row.stopReason === 'SDK/stop' && row.saveMs > 0 && row.ttftMs > 0));
         }
       }

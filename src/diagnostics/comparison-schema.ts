@@ -8,7 +8,7 @@ export const comparisonInput = object({ id, mode: oneOf(...inputModes), actorId:
 const line = object({ speakerId: id, body: text });
 const scenario = object({
   id: oneOf('harbor', 'bindery', 'festival', 'archive', 'reunion'),
-  version: oneOf(1), snapshot, history: array(object({ user: line, assistant: line })),
+  version: oneOf(1, 2), snapshot, history: array(object({ user: line, assistant: line })),
   inputs: array(comparisonInput), criteria: array(text),
 });
 const catalog = array(scenario);
@@ -26,6 +26,9 @@ export function validateComparisonScenarios(value: unknown): asserts value is Co
   }
   for (const item of value) {
     const { world, scenario: story, cast, episode } = item.snapshot;
+    const style = story.roleplay;
+    if (item.version === 2 && (item.id !== 'harbor' || style.viewpoint !== 'unspecified' ||
+        style.tense !== 'unspecified' || style.pace !== 'normal')) throw new Error('Invalid comparison revision');
     register(item.id);
     register(world.id);
     register(story.id);

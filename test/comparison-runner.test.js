@@ -294,6 +294,12 @@ test('legacy v2 comparison history retains raw outcomes with unavailable timings
   const [plan] = payload.batches;
   delete plan.host;
   delete plan.settings.commit;
+  delete plan.settings.promptVersion;
+  delete plan.settings.inputVersion;
+  delete plan.settings.stopVersion;
+  delete plan.results[0].evaluation;
+  delete plan.results[0].human;
+  delete plan.results[0].first;
   plan.settings.protocol = 'A-1-3.1';
   delete plan.results[0].metrics;
   delete plan.results[0].saves;
@@ -329,4 +335,75 @@ test('SDK version is preferred, falls back to manual and a changed SDK-reported 
   version = '7.9.0';
   await assert.rejects(runner.play(id, true), /Layla版/);
   assert.equal(calls, 1);
+});
+
+test('v3 original raw, timing and suspect verdict survive migration, human correction and reopening', async t => {
+  const raw = 'T1: （律がどちらを選ぶのか。…）';
+  const { open, db } = setup(t, async () => reply(raw));
+  const { runs, runner } = await open();
+  const id = await runs.prepare('single', 'bindery', 'bindery-action');
+  await runner.play(id, true);
+  const payload = JSON.parse(db.prepare('SELECT payload FROM tnv2_comparisons').get().payload);
+  const plan = payload.batches[0];
+  const row = plan.results[0];
+  assert.equal(row.evaluation.flags.suspect, false);
+  assert.ok(!row.issues.includes('suspect'));
+  payload.version = 3;
+  plan.settings.protocol = 'A-1-4.1';
+  delete plan.settings.promptVersion;
+  delete plan.settings.inputVersion;
+  delete plan.settings.stopVersion;
+  for (const key of ['nBatch', 'repeatLastN', 'frequencyPenalty', 'presencePenalty', 'dryRange', 'dryBase',
+    'dryAllowed', 'dynamicRange', 'dynamicExponent', 'typicalP']) delete plan.host[key];
+  delete row.evaluation;
+  delete row.human;
+  delete row.first;
+  row.issues = ['suspect'];
+  db.prepare('UPDATE tnv2_comparisons SET payload=?').run(JSON.stringify(payload));
+  const upgraded = (await open()).runs;
+  const old = upgraded.report().trials[0];
+  assert.equal(old.suspected, true);
+  assert.equal(old.original, null);
+  assert.equal(old.reevaluation.flags.suspect, false);
+  assert.equal(old.first, null);
+  assert.equal(old.ttftMs, row.metrics.ttftMs);
+  const human = { control: null, suspect: false, language: null, thought: null, meta: null, mixed: null,
+    identity: null, direction: null, narration: null, unnatural: 0 };
+  await assert.rejects(upgraded.review(id, 0, { ...human, notes: 'private' }));
+  await upgraded.review(id, 0, human);
+  const fresh = (await open()).runs;
+  const stored = fresh.trials()[0].results[0];
+  assert.deepEqual(stored.metrics, row.metrics);
+  assert.deepEqual(stored.issues, ['suspect']);
+  assert.equal(stored.raw, raw);
+  assert.deepEqual(stored.human, human);
+  const report = fresh.report();
+  assert.deepEqual(report.trials[0].originalDifferences, ['suspect']);
+  assert.deepEqual(report.trials[0].discrepancies, []);
+  assert.equal(report.summaries[0].reevaluated, 1);
+  assert.equal(report.summaries[0].firstTtftMs.n, 0);
+  assert.equal(report.summaries[0].continuousTtftMs.n, 0);
+});
+
+test('harbor versions, sampler records and per-play TTFT separation survive restart', async t => {
+  const { open, requests } = setup(t);
+  const { runs, runner } = await open();
+  const host = { ...emptyHost(), model: 'test', dryRange: 1024, dryAllowed: 2,
+    dynamicRange: 0.5, nBatch: 64, maxTokens: -1 };
+  const old = await runs.prepare('single', 'harbor', 'harbor-free', host, 1);
+  await runner.play(old, true);
+  const fresh = await runs.prepare('quick', 'harbor', 'harbor-free', host);
+  await runner.play(fresh, true, () => runner.pause());
+  const resumed = await open();
+  await assert.rejects(resumed.runner.play(fresh, false));
+  await resumed.runner.play(fresh, true);
+  const report = (await open()).runs.report();
+  assert.deepEqual(report.conditions.map(c => c.dataVersion), [1, 2]);
+  assert.deepEqual(report.conditions[1].host, host);
+  assert.deepEqual(report.trials.map(r => r.first), [true, true, true, false]);
+  const group = report.summaries.find(s => s.condition === 'C2' && s.by === 'all');
+  assert.equal(group.firstTtftMs.n, 2);
+  assert.equal(group.continuousTtftMs.n, 1);
+  assert.notDeepEqual(requests[0], requests[1]);
+  assert.deepEqual(requests[1], requests[2]);
 });

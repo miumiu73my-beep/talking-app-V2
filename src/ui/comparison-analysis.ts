@@ -1,3 +1,6 @@
+import { checks, labels } from '../application/comparison-evaluation.ts';
+import type { Human } from '../application/comparison-evaluation.ts';
+import type { Host } from '../application/comparison-record.ts';
 import { criteria, emptyHost, fields, hostRule } from '../application/comparison-record.ts';
 import type { Rating } from '../application/comparison-record.ts';
 import { basis, comparisonFile, conditionText, keys, scope, tables } from '../application/comparison-export.ts';
@@ -33,7 +36,42 @@ export function registration(change: () => void) {
     if (host.layla) host.laylaSource = '手動';
     return host;
   }
-  return { node, controls, read, clear: () => { for (const { input } of inputs) input.value = ''; } };
+  function restore(host: Host) {
+    for (const { key, input } of inputs) {
+      // A previously detected SDK version must be fetched again, never relabelled as manual.
+      input.value = key === 'layla' && host.laylaSource === 'SDK' ? '' : String(host[key] ?? '');
+    }
+  }
+  return { node, controls, read, restore, clear: () => { for (const { input } of inputs) input.value = ''; } };
+}
+
+export function reviewForm(row: Row, save: (human: Human) => void) {
+  const box = element('fieldset', undefined, 'comparison-review');
+  box.append(element('legend', '人手判定（任意）'));
+  const assessment = row.original ?? row.reevaluation;
+  const entries = checks.map(key => {
+    const select = element('select');
+    select.add(new Option('未評価', ''));
+    select.add(new Option('あり', 'yes'));
+    select.add(new Option('なし', 'no'));
+    const value = row.human?.[key];
+    select.value = value == null ? '' : value ? 'yes' : 'no';
+    const flag = assessment?.flags[key];
+    if (flag != null) box.append(label(labels[key] + '（' + (key === 'control' ? '規則' : '参考') +
+      (flag ? 'あり' : 'なし') + '）', select));
+    return { key, select };
+  });
+  const count = element('input');
+  count.type = 'number';
+  count.min = '0';
+  count.value = String(row.human?.unnatural ?? '');
+  box.append(label('不自然な箇所数（空欄は未評価）', count), action('人手判定を保存', () => {
+    if (!count.reportValidity()) return;
+    const flags = Object.fromEntries(entries.map(({ key, select }) =>
+      [key, select.value ? select.value === 'yes' : null]));
+    save({ ...flags, unnatural: count.value ? count.valueAsNumber : null } as Human);
+  }));
+  return box;
 }
 
 function exportsPanel(session: DiagnosticSession, report: Report) {

@@ -3,8 +3,8 @@ import type { Batch, ComparisonRunner, Mode, TrialResult } from '../application/
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { action, element, label } from './character-dom.ts';
 import { inputNames as inputs } from '../application/comparison-report.ts';
-import { conditionText, trialText } from '../application/comparison-export.ts';
-import { analysis, registration } from './comparison-analysis.ts';
+import { assessmentText, conditionText, trialText } from '../application/comparison-export.ts';
+import { analysis, registration, reviewForm } from './comparison-analysis.ts';
 import './comparison.css';
 
 const states = { ready: '作成済み', paused: '中断中', completed: '完了', ended: '終了' };
@@ -30,6 +30,10 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   for (const key of ['quick', 'standard', 'detailed', 'single'] as const) mode.add(new Option(modes[key] + '（' + counts[key] + '回）', key));
   const scenario = element('select');
   for (const item of catalog) scenario.add(new Option(item.snapshot.scenario.name, item.id));
+  const revision = element('select');
+  revision.add(new Option('v2　他の場面と統一（推奨）', '2'));
+  revision.add(new Option('v1　三人称・現在・ゆっくり', '1'));
+  const versionField = label('港の朝の版', revision);
   const input = element('select');
   const sample = element('p', undefined, 'character-muted');
   const expected = element('p');
@@ -37,12 +41,12 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   const create = action('テストルームを作成', () => void perform(async () => {
     if (!runs || !runner) return;
     const host = await runner.register(form.read());
-    selected = await runs.prepare(mode.value as Mode, scenario.value, input.value, host);
+    selected = await runs.prepare(mode.value as Mode, scenario.value, input.value, host, revision.value === '1' ? 1 : 2);
     consent.checked = false;
     notice.textContent = '作成しました。開始するまで生成されません。';
   }), 'character-primary');
   setup.append(element('h3', '新しい試験'), label('試験モード', mode), label('シナリオ', scenario),
-    label('固定入力例', input), sample, form.node, expected, create);
+    versionField, label('固定入力例', input), sample, form.node, expected, create);
   const panel = element('div', undefined, 'comparison-panel');
   const frozen = element('details');
   const values = element('p');
@@ -56,7 +60,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   current.setAttribute('role', 'status');
   const consent = element('input');
   consent.type = 'checkbox';
-  const local = label('Laylaでローカルモデルを選択し、同じモデル・推論設定で続けます', consent);
+  const local = label('Laylaのローカルモデルと推論設定を保存した条件と照合しました（変更は自動検知できません）', consent);
   const notice = element('p', undefined, 'character-status');
   notice.setAttribute('role', 'status');
   const warning = element('p', undefined, 'character-status');
@@ -76,6 +80,15 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     void perform(async () => { await runs?.end(selected); consent.checked = false; });
   });
   buttons.append(start, pause, stop, end);
+  const reuse = action('この条件を新しい試験にコピー', () => {
+    const trial = runs?.trials().find(r => r.id === selected);
+    if (!trial) return;
+    form.restore(trial.host);
+    form.node.open = true;
+    changeSetup();
+    form.node.scrollIntoView({ block: 'start' });
+  });
+  frozen.append(reuse);
   panel.append(label('試験履歴', history), title, bar, current, info, frozen, local, buttons, notice, warning);
   layout.append(setup, panel);
   const results = element('div', undefined, 'comparison-results');
@@ -97,6 +110,8 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   let busy = false;
   let selected = '';
   let shown = '';
+  let restored = false;
+  let openReview: number | undefined;
   function populate() {
     input.replaceChildren();
     const item = catalog.find(row => row.id === scenario.value);
@@ -106,6 +121,8 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   function describe() {
     const key = mode.value as Mode;
     const all = key === 'standard' || key === 'detailed';
+    revision.disabled = busy;
+    versionField.hidden = !all && scenario.value !== 'harbor';
     scenario.disabled = input.disabled = busy || all;
     const item = catalog.find(row => row.id === scenario.value);
     sample.textContent = all ? catalog.map(row => row.snapshot.scenario.name).join(' ／ ') :
@@ -133,12 +150,16 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
       let room = rooms.get(step.roomId);
       if (!room) { room = runs.read(step.roomId); rooms.set(step.roomId, room); }
       const row = room.inputs.find(value => value.id === step.inputId);
-      return room.data.rooms[0]?.name + ' ／ ' + (row ? inputs[row.mode] + '「' + row.body + '」' : '') + ' ／ ' + step.repetition + '回目';
+      return room.data.rooms[0]?.name + ' v' + room.scenarioVersion + ' ／ ' + (row ? inputs[row.mode] + '「' + row.body + '」' : '') + ' ／ ' + step.repetition + '回目';
     };
     const next = batch?.steps[done];
     current.textContent = batch ? (running && next ? '実行中' : states[batch.state]) +
       (next && !finished ? '　' + (done + 1) + '件目　' + stepName(next) : '') : '';
     if (live) return;
+    if (!restored && batch) {
+      form.restore(batch.host);
+      restored = true;
+    }
     if (batch && runs && shown !== selected) {
       mode.value = batch.mode;
       const first = batch.steps[0];
@@ -174,7 +195,10 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     info.textContent = batch ? (batch.host.model ?? 'モデル未取得') + ' ／ ' + batch.settings.format + '・' +
       batch.settings.preset + ' ／ 文脈 ' + batch.settings.context + '。Layla本体の設定を変えずに続けてください。' : '';
     frozen.hidden = !batch;
-    values.textContent = batch ? conditionText(batch) : '';
+    reuse.disabled = busy;
+    const harbor = batch && runs?.list().find(r => r.scenarioId === 'harbor' &&
+      batch.steps.some(step => step.roomId === r.roomId));
+    values.textContent = batch ? (harbor ? '港の朝 v' + harbor.scenarioVersion + ' ／ ' : '') + conditionText(batch) : '';
     report.replaceChildren();
     let summary;
     if (runs && batch && !busy) {
@@ -199,7 +223,22 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
       detail.append(element('summary', (i + 1) + '. ' + verdict(row) + '　' + stepName(step)),
         element('pre', row.raw || '本文なし'));
       const metrics = rows?.[i];
-      if (metrics) detail.append(element('p', trialText(metrics), 'character-muted'));
+      if (metrics) {
+        detail.append(element('p', trialText(metrics), 'character-muted'), element('p', assessmentText(metrics)));
+        if (metrics.human) detail.append(element('p', '人手判定を保存済み' +
+          (metrics.originalDifferences.length ? ' ／ 当初の判定との差 ' + metrics.originalDifferences.length + '項目' : '')));
+        if (runs && !disabled && row.outcome === 'completed') {
+          detail.ontoggle = () => {
+            if (!detail.open || detail.querySelector('fieldset')) return;
+            detail.append(reviewForm(metrics, human => void perform(async () => {
+              await runs.review(batch.id, i, human);
+              openReview = i;
+              notice.textContent = '人手判定を保存しました。';
+            })));
+          };
+          if (openReview === i) { detail.open = true; openReview = undefined; }
+        }
+      }
       results.append(detail);
     });
   }
@@ -229,7 +268,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     describe();
   }
   scenario.onchange = () => { populate(); changeSetup(); };
-  mode.onchange = changeSetup;
+  revision.onchange = mode.onchange = changeSetup;
   input.onchange = changeSetup;
   history.onchange = () => { selected = history.value; consent.checked = false; notice.textContent = ''; draw(); };
   consent.onchange = () => draw();

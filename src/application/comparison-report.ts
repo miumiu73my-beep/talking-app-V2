@@ -1,3 +1,4 @@
+import { checks, evaluate } from './comparison-evaluation.ts';
 import { median } from '../diagnostics/metrics.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
@@ -40,7 +41,7 @@ function provisional(room: Room, batch: Batch): TrialResult | undefined {
   if (!candidate || candidate.turn?.dispatch === 'prepared' ||
       batch.results.some(r => r.generationId === candidate.id)) return;
   const state = candidate.state;
-  return { generationId: candidate.id, raw: candidate.raw, metrics: null, saves: [], issues: [],
+  return { first: null, human: null, evaluation: null, generationId: candidate.id, raw: candidate.raw, metrics: null, saves: [], issues: [],
     outcome: candidate.error === 'timeout' ? 'timeout' :
       state === 'pending' || state === 'streaming' ? 'interrupted' : state };
 }
@@ -48,16 +49,19 @@ function provisional(room: Room, batch: Batch): TrialResult | undefined {
 function conditionValues(c: Condition) {
   const { settings, host, dataVersion } = c;
   return [dataVersion, settings.app, settings.commit, settings.protocol, settings.sdk,
-    settings.format, settings.preset, settings.context, ...Object.keys(fields).map(k => host[k as keyof typeof fields])];
+    settings.promptVersion, settings.inputVersion, settings.stopVersion, settings.format, settings.preset,
+    settings.context, ...Object.keys(fields).map(k => host[k as keyof typeof fields])];
 }
 
 // Project only synthetic fixtures, frozen settings, measurements and responses.
 // Never serialize a room, its messages, the diagnostic log or a bridge response.
 export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) {
-  const catalog = comparisonScenarios();
+  const catalog = [...comparisonScenarios(), ...comparisonScenarios(2)];
   const lookup = new Map(rooms.map(room => [room.roomId, room]));
   const conditions: Condition[] = [];
   const keys = new Map<string, string>();
+  // The revised suite changes only harbor. Keep all 25 inputs of one suite together.
+  const versions = batches.map(plan => Math.max(...plan.steps.map(step => lookup.get(step.roomId)!.scenarioVersion)));
   const trials = batches.flatMap((plan, batch) => plan.steps.map((step, index) => {
     const room = lookup.get(step.roomId)!;
     const scenario = catalog.find(s => s.id === room.scenarioId && s.version === room.scenarioVersion);
@@ -66,22 +70,40 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     if (!scenario || !input || input.mode !== saved?.mode || input.body !== saved.body) {
       throw new Error('内蔵データと異なる試行は書き出せません。');
     }
-    const c = { name: 'C' + (conditions.length + 1), settings: plan.settings, host: plan.host, dataVersion: scenario.version };
+    const c = { name: 'C' + (conditions.length + 1), settings: plan.settings, host: plan.host, dataVersion: versions[batch]! };
     const key = JSON.stringify(conditionValues(c)) + (plan.host.model ? '' : '/' + batch);
     if (!keys.has(key)) { keys.set(key, c.name); conditions.push(c); }
     const pending = index === plan.results.length ? provisional(room, plan) : undefined;
-    const details = describeResult(plan.results[index] ?? pending);
+    const result = plan.results[index];
+    const details = describeResult(result ?? pending);
+    const original = result?.evaluation ?? null;
+    const reevaluation = result?.outcome === 'completed' && !original
+      ? evaluate(scenario, input, result.raw, plan.settings.format) : null;
+    const assessment = original ?? reevaluation;
+    const human = result?.human ?? null;
+    const differences = (source: Partial<Record<typeof checks[number], boolean | null>>) =>
+      checks.filter(k => human?.[k] != null && source[k] != null && human[k] !== source[k]);
+    const originalDifferences = differences(original?.flags ?? { control: details.violation, suspect: details.suspected });
+    const discrepancies = differences(assessment?.flags ?? {});
+    const first = result?.first ?? null;
     if (pending) details.validFormat = details.violation = details.suspected = null;
     return { condition: keys.get(key)!, batch, step: index, mode: plan.mode, state: plan.state,
       scenario: scenario.id, title: scenario.snapshot.scenario.name, scenarioVersion: scenario.version,
       input: input.id, inputVersion: scenario.version, body: input.body, inputMode: input.mode,
+      original, reevaluation, human, originalDifferences, discrepancies, first,
+      firstTtftMs: first === true ? details.ttftMs : null, continuousTtftMs: first === false ? details.ttftMs : null,
+      speakers: assessment?.speakers ?? null, questions: assessment?.questions ?? null,
       repetition: step.repetition, provisional: !!pending, ...details };
   }));
-  return { schema: 1, missing: 'null は未取得・対象外', conditions, trials, summaries: summarizeTrials(trials),
+  return { schema: 2, missing: 'null は未取得・対象外', conditions, trials, summaries: summarizeTrials(trials),
     criteria: [...criteria], ratings };
 }
 
-type Trial = ReturnType<typeof describeResult> & { condition: string; scenario: string; inputMode: string };
+type Trial = ReturnType<typeof describeResult> & {
+  condition: string; scenario: string; inputMode: string; original: TrialResult['evaluation'];
+  reevaluation: TrialResult['evaluation']; human: TrialResult['human']; discrepancies: string[]; originalDifferences: string[];
+  firstTtftMs: number | null; continuousTtftMs: number | null; speakers: number | null; questions: number | null;
+};
 export type Report = ReturnType<typeof buildReport>;
 export type Row = Report['trials'][number];
 
@@ -102,6 +124,20 @@ function summarize(group: Trial[]) {
   const interrupted = attempted.filter(r => r.outcome === 'interrupted' || r.outcome === 'stopped').length;
   const errors = attempted.length - ok.length - interrupted;
   return {
+    firstTtftMs: distribution(ok.map(r => r.firstTtftMs)), continuousTtftMs: distribution(ok.map(r => r.continuousTtftMs)),
+    speakers: distribution(ok.map(r => r.speakers)), questions: distribution(ok.map(r => r.questions)),
+    lengths: [500, 600, 700].map(limit => rate(ok.map(r => r.outputChars === null ? null : r.outputChars > limit))),
+    directionCompliance: rate(ok.map(r => {
+      const failed = (r.original ?? r.reevaluation)?.flags.direction;
+      return failed == null ? null : !failed;
+    })),
+    reevaluated: ok.filter(r => r.reevaluation).length,
+    evaluations: checks.map(key => ({
+      key, auto: rate(ok.map(r => (r.original ?? r.reevaluation)?.flags[key] ?? null)),
+      human: rate(ok.map(r => r.human?.[key] ?? null)),
+      different: ok.filter(r => r.discrepancies.includes(key)).length,
+      originalDifferent: ok.filter(r => r.originalDifferences.includes(key)).length,
+    })),
     planned: group.length, unexecuted: group.length - attempted.length, interrupted, errors,
     success: rate(attempted.map(r => r.outcome === 'completed')),
     violation: rate(ok.map(r => r.violation)), suspected: rate(ok.map(r => r.suspected)),

@@ -1,8 +1,10 @@
-import { emptyHost, ratingRule } from './comparison-record.ts';
+import { evaluate, humanRule } from './comparison-evaluation.ts';
+import type { Human } from './comparison-evaluation.ts';
+import { emptyLegacyHost, extraDefaults, ratingRule } from './comparison-record.ts';
 import type { Host, Rating } from './comparison-record.ts';
 import { buildReport, checkRating } from './comparison-report.ts';
-import { oldBatch, batchRule, makeBatch, validatePlans } from './comparison-plan.ts';
-import type { Batch, Mode, TrialResult } from './comparison-plan.ts';
+import { oldBatch, v3Batch, batchRule, makeBatch, validatePlans } from './comparison-plan.ts';
+import type { Batch, Mode, Attempt } from './comparison-plan.ts';
 import { encode, encodeJournal, JournalReplay } from '../core/domain/changes.ts';
 import { inputModes } from '../core/domain/conversation.ts';
 import { dataset } from '../core/domain/dataset.ts';
@@ -22,17 +24,24 @@ const run = object({ roomId: id, branchId: id, scenarioId: id, scenarioVersion: 
   inputs: array(comparisonInput), criteria: array(text), progress, data: dataset });
 const legacy = object({ version: oneOf(1), runs: array(run) });
 const previous = object({ version: oneOf(2), runs: array(run), batches: array(oldBatch) });
-const archive = object({ version: oneOf(3), runs: array(run), batches: array(batchRule), ratings: array(ratingRule) });
+const v3 = object({ version: oneOf(3), runs: array(run), batches: array(v3Batch), ratings: array(ratingRule) });
+const archive = object({ version: oneOf(4), runs: array(run), batches: array(batchRule), ratings: array(ratingRule) });
 type Run = Shape<typeof run>;
 type Progress = Shape<typeof progress>;
 
 function decode(payload: string) {
   const parsed: unknown = JSON.parse(payload);
-  const value = legacy(parsed) ? { version: 3, runs: parsed.runs, batches: [], ratings: [] } :
-    previous(parsed) ? { version: 3, runs: parsed.runs, ratings: [], batches: parsed.batches.map(plan => ({
-      ...plan, settings: { ...plan.settings, commit: null }, host: emptyHost(),
-      results: plan.results.map(result => ({ ...result, metrics: null, saves: [] })),
-    })) } : parsed;
+  const earlier = legacy(parsed) ? { version: 2, runs: parsed.runs, batches: [] } : parsed;
+  const measured = previous(earlier) ? { version: 3, runs: earlier.runs, ratings: [], batches: earlier.batches.map(plan => ({
+    ...plan, settings: { ...plan.settings, commit: null },
+    host: emptyLegacyHost(),
+    results: plan.results.map(result => ({ ...result, metrics: null, saves: [] })),
+  })) } : earlier;
+  const value = v3(measured) ? { ...measured, version: 4, batches: measured.batches.map(plan => ({
+    ...plan, host: { ...extraDefaults, ...plan.host },
+    settings: { ...plan.settings, promptVersion: null, inputVersion: null, stopVersion: null },
+    results: plan.results.map(result => ({ ...result, evaluation: null, human: null, first: null })),
+  })) } : measured;
   if (!archive(value)) throw new Error('Invalid comparison archive');
   const rooms = new Set<string>();
   for (const item of value.runs) {
@@ -62,7 +71,7 @@ function clearAttempt(item: Run) {
 }
 
 type StepAction = (saves: Saves, scope: { roomId: string; branchId: string },
-  input: Run['inputs'][number], messageId: string) => Promise<TrialResult | null>;
+  input: Run['inputs'][number], messageId: string) => Promise<Attempt | null>;
 
 export class ComparisonRuns {
   private ratings: Rating[] = [];
@@ -130,7 +139,7 @@ export class ComparisonRuns {
 
   private async save(runs: Run[], operationId: string = crypto.randomUUID(), batches = this.batches, ratings = this.ratings) {
     if (this.pending) throw new Error('Retry comparison save first');
-    const payload = encode({ version: 3, runs, batches, ratings });
+    const payload = encode({ version: 4, runs, batches, ratings });
     const validated = decode(payload);
     this.pending = { revision: this.revision + 1, operationId, payload };
     await this.commitPending(validated);
@@ -201,6 +210,15 @@ export class ComparisonRuns {
     return buildReport(this.trials(), this.current(), structuredClone(this.ratings));
   }
 
+  review(id: string, step: number, human: Human) {
+    return this.exclusive(async () => {
+      const plan = this.plan(id);
+      if (!humanRule(human) || plan.results[step]?.outcome !== 'completed') throw new Error('評価対象が不正です。');
+      const results = plan.results.map((row, i) => i === step ? { ...row, human } : row);
+      await this.savePlan({ ...plan, results });
+    });
+  }
+
   rate(rating: Rating) {
     return this.exclusive(async () => {
       if (!ratingRule(rating)) throw new Error('評価形式が不正です。');
@@ -215,10 +233,10 @@ export class ComparisonRuns {
     return plan;
   }
 
-  prepare(mode: Mode, scenarioId: string, inputId: string, host?: Host) {
+  prepare(mode: Mode, scenarioId: string, inputId: string, host?: Host, harborVersion: 1 | 2 = 2) {
     return this.exclusive(async () => {
       const all = mode === 'standard' || mode === 'detailed';
-      const rooms = comparisonScenarios().filter(row => all || row.id === scenarioId).map(fixture => {
+      const rooms = comparisonScenarios(harborVersion).filter(row => all || row.id === scenarioId).map(fixture => {
         const item = comparisonRoom(fixture);
         const progress: Progress = { inputId: all ? item.inputs[0]!.id : inputId, repetition: 1, state: 'ready' };
         return { ...item, progress };
@@ -246,6 +264,8 @@ export class ComparisonRuns {
       if (initial.state === 'completed' || initial.state === 'ended') throw new Error('終了済みです。');
       // Persist a resumable state before dispatch. Running is deliberately volatile.
       if (initial.state === 'ready') await this.savePlan({ ...initial, state: 'paused' });
+      const fixtures = [...comparisonScenarios(), ...comparisonScenarios(2)];
+      let lastRoom: string | undefined;
       while (!interrupted() && !this.blocked) {
         const plan = this.plan(id);
         const index = plan.results.length;
@@ -261,7 +281,14 @@ export class ComparisonRuns {
         const item = this.read(room.roomId);
         // Keep the durable gate even when a stopped/error result has been counted.
         if (!item.data.generations.some(row => row.nativeEnd === 'unknown')) clearAttempt(item);
-        const results = [...plan.results, { ...result, saves: writes }];
+        const fixture = fixtures.find(f => f.id === room.scenarioId && f.version === room.scenarioVersion);
+        const evaluation = fixture && result.outcome === 'completed'
+          ? evaluate(fixture, input, result.raw, plan.settings.format) : null;
+        const first = result.metrics ? lastRoom !== room.roomId : null;
+        if (result.metrics) lastRoom = room.roomId;
+        const issues = evaluation ? result.issues.filter(k => k !== 'suspect') : result.issues;
+        if (evaluation?.flags.suspect) issues.push('suspect');
+        const results = [...plan.results, { ...result, issues, saves: writes, human: null, evaluation, first }];
         const state = results.length === plan.steps.length ? 'completed' : 'paused';
         item.progress = { inputId: step.inputId, repetition: step.repetition, state };
         await this.savePlan({ ...plan, results, state }, this.current().map(row => row.roomId === item.roomId ? item : row));

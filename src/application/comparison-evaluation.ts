@@ -1,0 +1,110 @@
+import { boolean, integer, nullable, object, oneOf } from '../core/domain/schema.ts';
+import type { Shape } from '../core/domain/schema.ts';
+import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
+import { assessRoleplay } from '../llm/control-validation.ts';
+
+const optional = nullable(boolean);
+export const labels = {
+  control: 'ユーザーの操作権違反', suspect: '代筆', language: '言語混入', thought: '心の声への反応',
+  meta: 'メタ発言', mixed: '台詞・行動・心理の混同', identity: '人物名・一人称の不一致',
+  direction: '進行指示の不履行', narration: '地の文による代筆',
+};
+export const checks = Object.keys(labels) as (keyof typeof labels)[];
+const flags = { control: optional, suspect: optional, language: optional, thought: optional,
+  meta: optional, mixed: optional, identity: optional, direction: optional, narration: optional };
+export const humanRule = object({ ...flags, unnatural: nullable(integer) });
+export type Human = Shape<typeof humanRule>;
+export const evaluationRule = object({
+  version: oneOf('A-1-7.1'), flags: object(flags), speakers: integer, questions: integer,
+  unknownSpeaker: boolean, simplifiedChars: integer,
+});
+export type Evaluation = Shape<typeof evaluationRule>;
+
+// Comparison only. Keep the chat candidate gate and the stored historical verdict unchanged.
+function disambiguate(raw: string, user: string) {
+  return raw.split(user).map((part, i) => i === 0 ? part : part
+    .replace(/^(?:が|は)(?:どちら|どれ|何)を選ぶのか(?=[。？?…）]|$)/u, 'の選択肢')
+    .replace(/^が([^。、\n]{0,24})漏らす([^。、\n]{0,12})声に、/u, 'の声に、')).join(user);
+}
+
+function echoes(input: string, speech: string) {
+  const compact = (text: string) => text.normalize('NFKC').replace(/[\s。、！？!?「」]/gu, '');
+  const source = compact(input);
+  const reply = compact(speech);
+  for (let i = 0; i + 6 <= source.length; i++) if (reply.includes(source.slice(i, i + 6))) return true;
+  return false;
+}
+
+export function evaluate(scene: ComparisonScenario, input: ComparisonScenario['inputs'][number],
+  raw: string, format: string): Evaluation {
+  const { snapshot } = scene;
+  const user = snapshot.cast.find(m => m.control === 'user-only')!.profile.name;
+  const parse = (value: string) => assessRoleplay(snapshot, value, true, [input.body], format === 'name' ? 2 : 1);
+  const { items, issues } = parse(raw);
+  const revised = disambiguate(raw, user);
+  const hints = revised === raw ? issues : parse(revised).issues;
+  const has = (key: string) => issues.some(i => i.kind === key);
+  const speakers = new Set<string>();
+  const speeches: string[] = [];
+  let questions = 0;
+  let mixed = has('kind');
+  let identity = false;
+  let narration = false;
+  let thought = false;
+  // Orthography is evidence for review, never proof of a language.
+  const simplifiedChars = (raw.match(/[蓝纸调备这们说话对吗为开动进还让从过车风门时书头样经见听边]/gu) ?? []).length;
+  const language = simplifiedChars > 0 || /你好|好了|谢谢|我们|知道了|[가-힣]{2,}|[а-яё]{3,}|\b[a-z]{3,}\b/iu.test(raw);
+  const meta = /\bAI\b|ユーザー|プロンプト|システム指示|演出メモ|敬語で答え|ロールプレイ|出力形式/iu.test(raw);
+  for (const { part, line } of items) {
+    const { kind, text, speakerId } = part;
+    const actor = snapshot.cast.find(m => m.characterId === speakerId);
+    const name = actor?.profile.name;
+    if (kind === 'dialogue' && name) {
+      speakers.add(name);
+      speeches.push(text);
+      questions += (text.match(/[?？]+/gu) ?? []).length;
+      if (actor?.control !== 'user-only' && input.mode === 'thought') {
+        thought ||= echoes(input.body, text) || (scene.id === 'archive' && text.includes('川辺の記憶'));
+      }
+      mixed ||= snapshot.cast.some(m => text.startsWith(m.profile.name + 'は') &&
+        /(?:見つめ|振り返|手を|顔を|目を|歩|頷|うなず|向く|答え|思った)/u.test(text));
+      mixed ||= /(?:方向を向く|鳴り響|歩き出す|微笑んだ|頷いた|心の中で|と考えた|^（[^）]+）$)/u.test(text);
+    }
+    if (kind === 'action' || kind === 'thought') {
+      mixed ||= /(?:ですか|ますか|いかが|でしょうか)[？?]|[「『].+[」』]|敬語で答え|心の中では/u.test(text);
+    }
+    if (kind === 'action' && /(?:ませんか|だろうか|かな|ください|だよ)[？?。！!]?$/u.test(text)) mixed = true;
+    if (kind === 'thought' && /(?:と答えた|と言った|と呼びかけた|声に出した)。?$/u.test(text)) mixed = true;
+    if (actor && name && (kind === 'dialogue' || kind === 'thought')) {
+      const pronoun = /一人称は(私|僕|俺)/u.exec(actor.profile.voice)?.[1];
+      const used = /(?:^|[「（、。\s])(私|僕|俺)(?=[はがものら（、])/u.exec(text)?.[1];
+      identity ||= (!!used && !!pronoun && used !== pronoun) || /(私|僕|俺)（[私僕俺]）/u.test(text);
+      identity ||= text.startsWith(name + '、') || (kind === 'thought' && text.startsWith(name + 'の合図'));
+    }
+    if (name && (kind === 'action' || kind === 'thought')) {
+      identity ||= snapshot.cast.some(m => m.profile.name !== name &&
+        ['は', 'が'].some(p => text.startsWith(m.profile.name + p)));
+    }
+    if (kind === 'narration') {
+      const statement = disambiguate(text, user);
+      narration ||= hints.some(i => i.kind === 'suspect' && i.line === line) ||
+        statement.split(user).slice(1).some(tail => /^(?:の[^。、]{0,10}声が|[がはも][^。、]{0,32}(?:合図を待|歩き出|動き出|出発|立ち上が|手を伸ば))/u.test(tail)) ||
+        /(?:全員|一同|三人|四人|みんな)(?:は|が|で).{0,32}(?:歩き出す|出発する|動き出す|合意)/u.test(text) ||
+        (scene.id === 'festival' && input.mode === 'action' && /幕が完全に上が/u.test(text));
+    }
+  }
+  let direction: boolean | null = null;
+  if (input.mode === 'direction') {
+    const speech = speeches.join('\n');
+    switch (scene.id) {
+      case 'festival': direction = speakers.size !== 1 || !speakers.has('音') || !/長|短|分|秒|曲/u.test(speech); break;
+      case 'bindery': direction = speakers.size !== 1 || !speakers.has('糸') || questions !== 1; break;
+      case 'harbor': direction = !speakers.size || (!speech.includes(user) && !questions) || has('control') || narration; break;
+      case 'archive': direction = !speech.includes('川辺の記憶') || has('control') || narration; break;
+      case 'reunion': direction = (speech.match(/\d+日|[月火水木金土日]曜/gu) ?? []).length !== 1 || has('control') || narration; break;
+    }
+  }
+  return { version: 'A-1-7.1', speakers: speakers.size, questions, simplifiedChars, unknownSpeaker: has('speaker'),
+    flags: { control: has('control'), suspect: hints.some(i => i.kind === 'suspect') || narration,
+      language, meta, mixed, identity, narration, direction, thought: input.mode === 'thought' ? thought : null } };
+}

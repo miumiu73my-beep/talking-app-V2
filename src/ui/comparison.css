@@ -23,3 +23,6 @@ dialog[aria-label="条件を伏せて比較"] { background: var(--surface); colo
 dialog[aria-label="条件を伏せて比較"]::backdrop { background: var(--panel); }
 .comparison-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
 .comparison-pair pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comparison .comparison-review { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 12px; align-items: end; }
+.comparison-review legend { font-weight: 650; }
+.comparison .character-field[hidden] { display: none; }

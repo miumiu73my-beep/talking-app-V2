@@ -1,17 +1,19 @@
-import { array, id, instant, integer, nullable, object, oneOf, string, text } from '../core/domain/schema.ts';
+import { array, boolean, id, instant, integer, nullable, object, oneOf, string, text } from '../core/domain/schema.ts';
 import type { Shape } from '../core/domain/schema.ts';
 import { buildInfo } from '../core/build-info.ts';
 import { defaultContext } from '../llm/context-budget.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
-import { emptyHost, hostRule, measurement, writes } from './comparison-record.ts';
+import { emptyHost, hostRule, legacyHost, measurement, writes } from './comparison-record.ts';
 import type { Host } from './comparison-record.ts';
+import { evaluationRule, humanRule } from './comparison-evaluation.ts';
 
 declare const __BUILD_SHA__: string | null;
 export const modes = { single: '単発', quick: '簡易', standard: '標準', detailed: '詳細' } as const;
 export type Mode = keyof typeof modes;
 export const counts = { single: 1, quick: 3, standard: 25, detailed: 125 } as const;
 export const conditions = Object.freeze({
-  protocol: 'A-1-4.1', commit: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null, app: buildInfo.version, sdk: buildInfo.sdkVersion,
+  protocol: 'A-1-7.1', promptVersion: 'R11', inputVersion: 'R11', stopVersion: 'R11',
+  commit: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null, app: buildInfo.version, sdk: buildInfo.sdkVersion,
   format: 'number', preset: 'standard', context: defaultContext,
 });
 const step = object({ roomId: id, inputId: id, repetition: integer });
@@ -19,17 +21,22 @@ const resultFields = {
   generationId: nullable(id), raw: string, issues: array(text),
   outcome: oneOf('completed', 'failed', 'stopped', 'interrupted', 'timeout', 'budget'),
 };
-const result = object({ ...resultFields, metrics: nullable(measurement), saves: writes });
+const measured = { ...resultFields, metrics: nullable(measurement), saves: writes };
+const result = object({ ...measured, evaluation: nullable(evaluationRule), human: nullable(humanRule), first: nullable(boolean) });
 const settings = { protocol: text, app: text, sdk: text, format: text, preset: text, context: integer };
 const common = {
   id, createdAt: instant, mode: oneOf('single', 'quick', 'standard', 'detailed'),
   steps: array(step), state: oneOf('ready', 'paused', 'completed', 'ended'),
 };
 export const oldBatch = object({ ...common, settings: object(settings), results: array(object(resultFields)) });
-export const batchRule = object({ ...common, settings: object({ ...settings, commit: nullable(text) }),
+export const v3Batch = object({ ...common, settings: object({ ...settings, commit: nullable(text) }),
+  host: legacyHost, results: array(object(measured)) });
+export const batchRule = object({ ...common, settings: object({ ...settings, commit: nullable(text),
+    promptVersion: nullable(text), inputVersion: nullable(text), stopVersion: nullable(text) }),
   host: hostRule, results: array(result) });
 export type Batch = Shape<typeof batchRule>;
 export type TrialResult = Shape<typeof result>;
+export type Attempt = Omit<TrialResult, 'human' | 'evaluation' | 'first'>;
 type Room = { roomId: string; scenarioId: string; inputs: ComparisonScenario['inputs'] };
 
 export function makeBatch(mode: Mode, rooms: Room[], inputId: string, host: Host = emptyHost()): Batch {

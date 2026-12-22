@@ -6,20 +6,35 @@ import type { GenerationReport } from './generate.ts';
 const positive: Rule<number> = (x): x is number => integer(x) && x > 0;
 const finite: Rule<number> = (x): x is number => typeof x === 'number' && Number.isFinite(x);
 const signedInteger: Rule<number> = (x): x is number => Number.isSafeInteger(x);
+const outputLimit: Rule<number> = (x): x is number => x === -1 || positive(x);
 const duration: Rule<number> = (x): x is number => finite(x) && x >= 0;
 const technical: Rule<string> = (x): x is string => string(x) &&
   !/\d(?:[ -]?\d){9}|[a-f0-9]{8}-[a-f0-9]{4}-|[a-f0-9]{24}/i.test(x) &&
   /^[A-Za-z0-9][A-Za-z0-9._+ -]{0,95}$/.test(x);
 export const version: Rule<string> = (x): x is string => string(x) && /^v?\d{1,4}(?:\.\d{1,6}){0,4}(?:[-+][a-zA-Z0-9.]{1,12})?$/.test(x);
-export const hostRule = object({
+const baseHost = {
   model: nullable(technical), quantization: nullable(technical), hostContext: nullable(positive),
   temperature: nullable(duration), topK: nullable(integer), topP: nullable(duration), minP: nullable(duration),
-  repeatPenalty: nullable(duration), dryMultiplier: nullable(duration), maxTokens: nullable(positive), seed: nullable(signedInteger),
+  repeatPenalty: nullable(duration), dryMultiplier: nullable(duration), maxTokens: nullable(outputLimit), seed: nullable(signedInteger),
   device: nullable(technical), os: nullable(technical), layla: nullable(version),
   laylaSource: nullable(oneOf('SDK', '手動')),
+};
+export const legacyHost = object(baseHost);
+export const extraDefaults = {
+  dynamicRange: null, dynamicExponent: null, dryBase: null, dryAllowed: null, dryRange: null,
+  nBatch: null, repeatLastN: null, frequencyPenalty: null, presencePenalty: null, typicalP: null,
+};
+export const hostRule = object({ ...baseHost,
+  dynamicRange: nullable(duration), dynamicExponent: nullable(duration), dryBase: nullable(duration),
+  dryAllowed: nullable(integer), dryRange: nullable(signedInteger), nBatch: nullable(positive),
+  repeatLastN: nullable(signedInteger), frequencyPenalty: nullable(finite), presencePenalty: nullable(finite),
+  typicalP: nullable(duration),
 });
 export type Host = Shape<typeof hostRule>;
 export function emptyHost(): Host {
+  return { ...extraDefaults, ...emptyLegacyHost() };
+}
+export function emptyLegacyHost(): Shape<typeof legacyHost> {
   return { model: null, quantization: null, hostContext: null, temperature: null, topK: null,
     topP: null, minP: null, repeatPenalty: null, dryMultiplier: null, maxTokens: null, seed: null,
     device: null, os: null, layla: null, laylaSource: null };
@@ -27,6 +42,9 @@ export function emptyHost(): Host {
 export const fields = {
   model: 'モデル', quantization: '量子化', hostContext: 'Layla文脈長', temperature: 'Temperature',
   topK: 'Top K', topP: 'Top P', minP: 'Min P', repeatPenalty: 'Repeat penalty', dryMultiplier: 'DRY multiplier',
+  dynamicRange: '動的温度幅', dynamicExponent: '動的温度指数', dryBase: 'DRY base',
+  dryAllowed: 'DRY 許容長', dryRange: 'DRY 範囲', nBatch: 'N Batch', repeatLastN: '繰返し判定範囲',
+  frequencyPenalty: 'Frequency penalty', presencePenalty: 'Presence penalty', typicalP: 'Typical P',
   maxTokens: '最大出力トークン', seed: 'Seed', device: '端末機種', os: 'OSと版', layla: 'Layla版',
 } satisfies Record<Exclude<keyof Host, 'laylaSource'>, string>;
 
