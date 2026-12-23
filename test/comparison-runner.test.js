@@ -708,3 +708,54 @@ test('optional A-2-4 re-evaluation preserves historical text, measurements, huma
   assert.ok(!result.discrepancies.includes('language'));
   assert.equal(requests.length, 5);
 });
+
+test('A-2-4.2 matched prompt runs separate strict, recovered, unknown, forbidden and continued lines on disk', async t => {
+  const outputs = ['凪\n「地図です」', '凪「はい」\n「行こう」', '藍　\r\n 「はい」',
+    '凪「藍さんは？」\n海斗「待てません」\n凪「先へ」', '海斗「僕は待ちます」'];
+  const { open, requests } = setup(t, async n => reply(outputs[(n - 1) % 5]));
+  const { runs, runner } = await open();
+  for (const mode of ['revisionLegacy','revisionCurrent']) {
+    const id = await runs.prepare(mode, '', '');
+    await runner.play(id, true);
+  }
+  const report = (await open()).runs.report();
+  assert.equal(requests.length, 10);
+  const [before, after] = report.conditions;
+  assert.equal(before.settings.promptVersion, 'A-2-4.1');
+  assert.deepEqual({ ...before.settings, promptVersion: 'A-2-4.2' }, after.settings);
+  assert.deepEqual([after.settings.inputVersion, after.settings.stopVersion, after.settings.preset, after.settings.context],
+    ['A-2-2.1','A-2-3.1','standard',8192]);
+  assert.deepEqual(before.host, samplerHost('B'));
+  assert.deepEqual(before.host, after.host);
+  assert.equal([...pairs(report)].length, 5);
+  for (let i = 0; i < 5; i++) {
+    assert.deepEqual(requests[i].slice(1), requests[i+5].slice(1));
+    assert.deepEqual(report.trials[i].speakerAnalysis, report.trials[i+5].speakerAnalysis);
+    assert.deepEqual(report.trials[i].reevaluation, report.trials[i+5].reevaluation);
+  }
+  for (const index of [0,5]) {
+    const rows = report.trials.slice(index, index + 5);
+    assert.deepEqual(rows.map(r => r.raw), outputs);
+    assert.ok(rows.every(r => r.reevaluation.version === 'A-2-4.2' && r.speakerAnalysis.version === 'speaker-2'));
+    assert.equal(rows[0].validFormat, false);
+    assert.equal(rows[0].identified, false);
+    assert.equal(rows[0].speakerAnalysis.usableAfterRecovery, true);
+    assert.equal(rows[1].speakerAnalysis.parsedIdentified, false);
+    assert.equal(rows[2].violation, true);
+    assert.equal(rows[2].speakerAnalysis.usableAfterRecovery, false);
+    assert.equal(rows[3].reevaluation.flags.direction, true);
+    assert.equal(rows[3].reevaluation.flags.continued, true);
+  }
+  for (const summary of report.summaries.filter(s => s.by === 'all')) {
+    assert.equal(summary.validFormat.count, 2);
+    assert.equal(summary.identified.count, 2);
+    assert.equal(summary.parsedIdentified.count, 4);
+    assert.equal(summary.recovered.count, 2);
+    assert.deepEqual(summary.usableAfterRecovery, { count: 1, n: 2, percent: 50 });
+  }
+  for (const ext of ['md','csv','json']) {
+    const file = comparisonFile(report, ext).content;
+    assert.match(file, /解析後の話者識別|parsedIdentified/);
+    assert.match(file, /復元後に採用可能|usableAfterRecovery/);
+  }
+});

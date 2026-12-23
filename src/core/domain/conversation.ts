@@ -51,11 +51,18 @@ const oldTurn = object({ ...generationFields, turn: object({ ...turnFields, form
 export const generationV5: Rule<Shape<typeof oldTurn> | Shape<typeof generationV4>> =
   (value): value is Shape<typeof generationV5> => generationV4(value) || oldTurn(value);
 const roleplayGeneration = object({ ...generationFields, turn });
+export const speakerParserVersion = 'speaker-2';
+export const speakerAnalysisRule = object({
+  version: oneOf(speakerParserVersion), strictFormat: boolean, strictIdentified: nullable(boolean),
+  recoveredLines: array(integer), parsedIdentified: nullable(boolean), usableAfterRecovery: boolean,
+});
+export type SpeakerAnalysis = Shape<typeof speakerAnalysisRule>;
+const analyzedGeneration = object({ ...generationFields, turn, stop: stopRule, speakerAnalysis: speakerAnalysisRule });
 const measuredGeneration = object({ ...generationFields, turn, stop: stopRule });
 export type RoleplayTurn = Shape<typeof turn>;
-export const generation: Rule<(Shape<typeof roleplayGeneration> | (Shape<typeof generationV4> & { turn?: never })) & { stop?: StopRecord }> =
+export const generation: Rule<(Shape<typeof roleplayGeneration> | (Shape<typeof generationV4> & { turn?: never })) & { stop?: StopRecord; speakerAnalysis?: SpeakerAnalysis }> =
   (value): value is Shape<typeof generation> => generationV4(value) || roleplayGeneration(value) ||
-    (measuredGeneration(value) && value.turn.format === 3 && matchesStop(value.raw, value.stop));
+    ((measuredGeneration(value) || analyzedGeneration(value)) && value.turn.format === 3 && matchesStop(value.raw, value.stop));
 const messageFields = {
   ...metadata, ...scope, sequence: integer, state: oneOf('confirmed'),
   origin: oneOf('user', 'ai', 'legacy'), generationId: nullable(id), editedFromId: nullable(id),

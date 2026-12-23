@@ -1,6 +1,8 @@
 import { aiCanControl } from '../core/domain/cast-rules.ts';
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
 import { normalizeLabel, speakerTable } from '../core/domain/speaker-codes.ts';
+import { speakerParserVersion } from '../core/domain/conversation.ts';
+import type { SpeakerAnalysis } from '../core/domain/conversation.ts';
 import { parseRoleplay } from './roleplay-output.ts';
 import type { OutputIssue, OutputFormat } from './roleplay-output.ts';
 
@@ -98,6 +100,16 @@ export function assessParsed(snapshot: RoomSnapshot, parsed: ReturnType<typeof p
     }
   }
   const caution = (issue: OutputIssue) => issue.kind === 'suspect' || issue.kind === 'pace';
-  return { items: parsed.items, issues, blocked: !parsed.items.length || issues.some(issue => !caution(issue)),
+  return { items: parsed.items, issues, recoveredLines: parsed.recoveredLines ?? [], blocked: !parsed.items.length || issues.some(issue => !caution(issue)),
     warning: issues.some(caution) };
+}
+
+export function speakerAnalysis(result: ReturnType<typeof assessParsed>): SpeakerAnalysis {
+  const { recoveredLines } = result;
+  const ambiguous = result.issues.some(i => i.kind === 'format' || i.kind === 'speaker' || i.kind === 'incomplete');
+  const parsedIdentified = ambiguous ? false : result.items.some(r => r.part.speakerId !== null) ? true : null;
+  return { version: speakerParserVersion, recoveredLines,
+    strictFormat: !recoveredLines.length && !ambiguous && !result.issues.some(i => i.kind === 'kind'),
+    strictIdentified: recoveredLines.length ? false : parsedIdentified, parsedIdentified,
+    usableAfterRecovery: !!recoveredLines.length && !result.blocked };
 }

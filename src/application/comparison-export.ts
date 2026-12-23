@@ -10,13 +10,15 @@ type Condition = Report['conditions'][number];
 export const rates = { success: '成功', violation: '操作権違反（当初）', suspected: '代筆疑い（当初）',
   pace: '原文の進行警告（反復・長い展開など）', directionCompliance: '進行指示の遵守（参考）',
   automatic: '自動停止・候補短縮（成功分）', requested: '停止要求（実行分）', endedAfterRequest: '要求後SDK終了（要求分）',
-  validFormat: '形式遵守', identified: '話者識別' };
+  validFormat: '形式遵守', identified: '話者識別', parsedIdentified: '解析後の話者識別',
+  recovered: '話者復元あり', usableAfterRecovery: '復元後に採用可能（復元分）' };
 export const measures = { promptChars: 'プロンプト文字数（送信全文）', systemChars: 'システム指示文字数（設定含む）',
   totalMs: '総生成 ms', ttftMs: 'TTFT ms',
   firstTtftMs: '初回TTFT ms', continuousTtftMs: '連続TTFT ms', speakers: '台詞の話者数', questions: '質問数（疑問符）', outputChars: '出力文字数', keptChars: '採用候補文字数',
   charsPerSecond: '文字/秒', tokensPerSecond: 'トークン/秒', saveMs: '保存 ms' };
 export const basis = 'プロンプト比較・停止比較・入力比較は各5件、形式比較は各3件、旧重点試験は各8件の暫定比較です。因果関係は判断できません。盲検の集計はスキップを除いた対比較の組数です。' +
   '初回は開始・再開・場面切替直後。旧記録の初回区分は未取得。再評価がある試行の追加評価は再評価を集計。原文の進行警告は採用候補の質問後の継続とは別の指標。違反確定は操作権の規則判定のみ。' +
+  '話者解析版のある試行では形式遵守・話者識別は受信原文を厳密に判定。復元は生成品質に加算せず、採用可能には警告の要確認分も含みます。' +
   '成功率は実行済み全件が母数。失敗に時間切れ・予算超過、中断に手動停止を含む。品質・生成性能は成功分、保存は実行分のうち取得できた件数 n で集計。';
 export const scope = 'プロンプトは送信した全メッセージ本文の文字数。システム指示はその内数。トークン数は正確な値のみ。保存時間は試行内の入力・送信準備・送信印・候補の一括更新と再読込確認の合計。進捗更新は対象外。速度は受信原文と最初の本文から終了までの時間で計算。候補の短縮だけでは高速化を示さない。停止要求後のSDK終了は因果関係を示さない。SDK/stop はSDKの終了区分で、モデル内部の停止理由は未取得。';
 export const keys = <T extends object>(value: T) => Object.keys(value) as (keyof T)[];
@@ -31,7 +33,10 @@ export function conditionText(c: Pick<Condition, 'settings' | 'host'> & Partial<
 }
 export function trialText(row: Row) {
   const flag = (b: boolean | null) => b === null ? missing : b ? '○' : '×';
-  return [row.stop ? stopText(row.stop) : '停止記録なし', '話者識別 ' + flag(row.identified), '形式遵守 ' + flag(row.validFormat),
+  const a = row.speakerAnalysis;
+  return [...(a ? [a.version, '原文の復元行 ' + (a.recoveredLines.join('、') || 'なし'),
+    '解析後の話者識別 ' + flag(a.parsedIdentified), ...(a.recoveredLines.length ? ['復元後に採用可能 ' + flag(a.usableAfterRecovery)] : [])] : []),
+    row.stop ? stopText(row.stop) : '停止記録なし', '話者識別 ' + flag(row.identified), '形式遵守 ' + flag(row.validFormat),
     '終了 ' + (row.stopReason ?? row.error ?? missing), ...keys(measures).map(k => measures[k] + ' ' + numberText(row[k]))].join(' ／ ');
 }
 export function assessmentText(row: Row) {
@@ -119,7 +124,7 @@ function markdown(report: Report) {
   lines.push('## 合成試験の生成例', '');
   for (const c of report.conditions) {
     const group = report.trials.filter(r => r.condition === c.name && r.outcome !== 'unexecuted');
-    const problem = (r: Row) => r.outcome !== 'completed' || r.issues.length || r.provisional ||
+    const problem = (r: Row) => r.outcome !== 'completed' || r.issues.length || r.validFormat === false || r.provisional ||
       checks.some(k => (r.reevaluation ?? r.original)?.flags[k] || r.human?.[k]);
     const ok = group.filter(r => !problem(r));
     const problems = group.filter(problem);

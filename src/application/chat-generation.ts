@@ -1,4 +1,4 @@
-import { concisePrompt } from '../llm/natural-dialogue.ts';
+import { revisedPrompt } from '../llm/natural-dialogue.ts';
 import type { DialoguePrompt } from '../llm/natural-dialogue.ts';
 import { currentStop } from '../core/domain/stop.ts';
 import type { StopVersion } from '../core/domain/stop.ts';
@@ -99,7 +99,7 @@ export class ChatGeneration {
     this.syncEpoch();
     let fixed = this.fixed.get(scope.roomId);
     if (!fixed) {
-      fixed = fixedRoleplay(room.snapshot, 'headings', this.mode(scope), this.options.promptVersion ?? concisePrompt);
+      fixed = fixedRoleplay(room.snapshot, 'headings', this.mode(scope), this.options.promptVersion ?? revisedPrompt);
       if (this.fixed.size >= 8) {
         const oldest = this.fixed.keys().next().value;
         if (oldest !== undefined) this.fixed.delete(oldest);

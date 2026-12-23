@@ -1,4 +1,6 @@
-import { concisePrompt, legacyPrompt } from '../llm/natural-dialogue.ts';
+import { concisePrompt, legacyPrompt, revisedPrompt } from '../llm/natural-dialogue.ts';
+import { speakerAnalysisRule } from '../core/domain/conversation.ts';
+import type { SpeakerAnalysis } from '../core/domain/conversation.ts';
 import { currentStop, matchesStop, stopRule } from '../core/domain/stop.ts';
 import { array, boolean, id, instant, integer, nullable, object, oneOf, string, text } from '../core/domain/schema.ts';
 import type { Rule, Shape } from '../core/domain/schema.ts';
@@ -9,7 +11,7 @@ import { defaultContext } from '../llm/context-budget.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
 import { emptyHost, hostRule, v4Host, legacyHost, measurement, writes } from './comparison-record.ts';
 import type { Host } from './comparison-record.ts';
-import { evaluationRule, humanRule, reviewVersion } from './comparison-evaluation.ts';
+import { evaluationRule, humanRule, reviewVersion, revisionReview } from './comparison-evaluation.ts';
 import { focusInputs, isSampler, samplers, samplerHost } from './comparison-sampler.ts';
 
 declare const __BUILD_SHA__: string | null;
@@ -24,18 +26,22 @@ export function isStopTrial(mode: string): mode is StopTrial {
   return mode === 'stopLegacy' || mode === 'stopCurrent';
 }
 export const promptTrials = { promptLegacy: '旧プロンプト ' + legacyPrompt, promptCurrent: '新プロンプト ' + concisePrompt } as const;
-export type PromptTrial = keyof typeof promptTrials;
+export const revisionTrials = { revisionLegacy: '前版 ' + concisePrompt, revisionCurrent: '修正版 ' + revisedPrompt } as const;
+export function isRevision(mode: string): mode is keyof typeof revisionTrials {
+  return mode === 'revisionLegacy' || mode === 'revisionCurrent';
+}
+export type PromptTrial = keyof typeof promptTrials | keyof typeof revisionTrials;
 export function isPromptTrial(mode: string): mode is PromptTrial {
-  return mode === 'promptLegacy' || mode === 'promptCurrent';
+  return isRevision(mode) || mode === 'promptLegacy' || mode === 'promptCurrent';
 }
 export type FiveTrial = InputTrial | StopTrial | PromptTrial;
 export function isFiveTrial(mode: string): mode is FiveTrial {
   return isInputTrial(mode) || isStopTrial(mode) || isPromptTrial(mode);
 }
 const inputOrder = ['dialogue', 'action', 'thought', 'direction', 'free'] as const;
-export const modes = { ...inputTrials, ...stopTrials, ...promptTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
+export const modes = { ...inputTrials, ...stopTrials, ...promptTrials, ...revisionTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
 export type Mode = keyof typeof modes;
-export const counts = { promptLegacy: 5, promptCurrent: 5, stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
+export const counts = { revisionLegacy: 5, revisionCurrent: 5, promptLegacy: 5, promptCurrent: 5, stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
 export const conditions = Object.freeze({
   protocol: 'A-2-2.1', promptVersion: 'R11', inputVersion: 'R11', stopVersion: 'R11',
   commit: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null, app: buildInfo.version, sdk: buildInfo.sdkVersion,
@@ -48,8 +54,9 @@ export function trialSettings(format: TrialFormat, mode: Mode) {
   const stopVersion = format === 'natural' && mode !== 'contrast' && mode !== 'stopLegacy' && !isInputTrial(mode)
     ? currentStop : 'R11';
   const preserve = mode === 'contrast' || isInputTrial(mode) || isStopTrial(mode) || mode === 'promptLegacy' || isSampler(mode);
-  const promptVersion = format !== 'natural' ? 'R11' : preserve ? legacyPrompt : concisePrompt;
-  return { ...conditions, protocol: isPromptTrial(mode) ? concisePrompt : isStopTrial(mode) ? currentStop : conditions.protocol,
+  const promptVersion = format !== 'natural' ? 'R11' : preserve ? legacyPrompt :
+    mode === 'promptCurrent' || mode === 'revisionLegacy' ? concisePrompt : revisedPrompt;
+  return { ...conditions, protocol: isRevision(mode) ? revisedPrompt : isPromptTrial(mode) ? concisePrompt : isStopTrial(mode) ? currentStop : conditions.protocol,
     format, inputVersion, stopVersion, promptVersion } as const;
 }
 const step = object({ roomId: id, inputId: id, repetition: integer });
@@ -62,9 +69,12 @@ const fields = { ...measured, evaluation: nullable(evaluationRule), human: nulla
 const priorResult = object(fields);
 const tracedResult = object({ ...fields, stop: stopRule });
 const reviewedResult = object({ ...fields, stop: stopRule, reevaluation: evaluationRule });
-const result: Rule<Shape<typeof priorResult> & { stop?: Shape<typeof stopRule>; reevaluation?: Shape<typeof evaluationRule> }> =
+const analyzedResult = object({ ...fields, stop: stopRule, speakerAnalysis: speakerAnalysisRule });
+const analyzedReview = object({ ...fields, stop: stopRule, speakerAnalysis: speakerAnalysisRule, reevaluation: evaluationRule });
+const result: Rule<Shape<typeof priorResult> & { speakerAnalysis?: SpeakerAnalysis; stop?: Shape<typeof stopRule>; reevaluation?: Shape<typeof evaluationRule> }> =
   (value): value is Shape<typeof result> => priorResult(value) ||
-    ((tracedResult(value) || (reviewedResult(value) && value.reevaluation.version === reviewVersion && value.evaluation !== null))
+    ((tracedResult(value) || analyzedResult(value) || ((reviewedResult(value) || analyzedReview(value)) &&
+      (value.reevaluation.version === reviewVersion || value.reevaluation.version === revisionReview) && value.evaluation !== null))
       && matchesStop(value.raw, value.stop));
 const settings = { protocol: text, app: text, sdk: text, format: text, preset: text, context: integer };
 const common = {
@@ -78,7 +88,7 @@ const current = { ...common, settings: object({ ...settings, commit: nullable(te
     promptVersion: nullable(text), inputVersion: nullable(text), stopVersion: nullable(text) }),
   results: array(result) };
 export const v4Batch = object({ ...current, host: v4Host });
-export const batchRule = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'promptLegacy', 'promptCurrent', 'A', 'B', 'C'),
+export const batchRule = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'promptLegacy', 'promptCurrent', 'revisionLegacy', 'revisionCurrent', 'A', 'B', 'C'),
   host: hostRule });
 export type Batch = Shape<typeof batchRule>;
 export type TrialResult = Shape<typeof result>;

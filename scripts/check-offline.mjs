@@ -119,6 +119,7 @@ try {
     let failSave = false;
     const generationRequests = [];
     let fastTrials = false;
+    let splitSpeech = false;
     let naturalActor = '';
     let stopTrial = false;
     const cancels = [];
@@ -135,7 +136,7 @@ try {
         return;
       }
       if (naturalActor) {
-        for (const delta of [naturalActor + 'は地図を広げた。\n', naturalActor, '「足元に', '注意しましょう」']) {
+        for (const delta of [naturalActor + 'は地図を広げた。\n', naturalActor, splitSpeech ? '\r\n　「足元に' : '「足元に', '注意しましょう」']) {
           await dispatch(id, { event: 'on_message', data: { delta } });
         }
         await dispatch(id, { event: 'on_message_end', data: {} });
@@ -821,6 +822,7 @@ const send=button("送信",chat); send.click(); send.click();`);
       console.log('Stop comparison: 10 matched requests, 5 correlated cancels, post-request content, SDK ends and independent review verified.');
       await evaluate(setup + 'button("当初判定を残して再評価（A-2-4.1）",panel).click();');
       await until(setup + 'return panel.innerText.includes("再評価を別に保存しました");', 'stop re-evaluation missing');
+      await evaluate(setup + 'group("過去のプロンプト比較（A-2-1.1・A-2-4.1）",panel).open=true;');
       const beforePrompts = generationRequests.length;
       assert.equal(beforePrompts, beforeStops + 10);
       for (const label of ['旧プロンプト A-2-1.1', '新プロンプト A-2-4.1']) {
@@ -849,6 +851,26 @@ const send=button("送信",chat); send.click(); send.click();`);
         r.systemChars === Array.from(prompts[i][0].content).length && r.promptChars === prompts[i].reduce((n,m) => n + Array.from(m.content).length,0) &&
         r.exactInputTokens === null && r.exactOutputTokens === null));
       console.log('Prompt comparison: identical inputs and stop settings, shorter instructions, versioned review, blind ratings and exact character counts verified.');
+      const beforeRevision = generationRequests.length;
+      splitSpeech = true;
+      for (const label of ['前版 A-2-4.1', '修正版 A-2-4.2']) {
+        await evaluate(setup + 'button("' + label + 'で5回",panel).click();');
+        await until(setup + 'return panel.innerText.includes("' + label + '・自然文方式　5 / 5 件保存済み") && !button("診断に戻る",panel).disabled;',
+          'revised prompt comparison ' + label, 1200);
+      }
+      const revision = generationRequests.slice(beforeRevision).map(r => JSON.parse(r.data).messages);
+      assert.equal(revision.length, 10);
+      assert.deepEqual(revision.slice(0, 5), prompts.slice(5));
+      assert.deepEqual(revision.slice(5).map(m => m.slice(1)), prompts.slice(5).map(m => m.slice(1)));
+      assert.ok(revision.slice(5).every(m => m[0].content.includes('同じ行')));
+      await evaluate(setup + 'button("JSONを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'revision export', 300);
+      const updated = JSON.parse([...files].filter(([name]) => name.endsWith('.json')).at(-1)[1].toString('utf8'));
+      assert.deepEqual(updated.trials.slice(0, -10), checked.trials);
+      assert.deepEqual(updated.conditions.slice(-2).map(c => c.settings.promptVersion), ['A-2-4.1','A-2-4.2']);
+      assert.ok(updated.trials.slice(-10).every(r => r.reevaluation.version === 'A-2-4.2' && r.speakerAnalysis.version === 'speaker-2' &&
+        r.speakerAnalysis.usableAfterRecovery && !r.validFormat && !r.identified && r.raw.includes('凪\r\n　「')));
+      console.log('Prompt revision: 10 matched requests, strict failures, recovered speakers and previous trials verified.');
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');
       acceptDialog = false;
@@ -862,6 +884,8 @@ const send=button("送信",chat); send.click(); send.click();`);
       await until('return !screen("chat").hidden && !!field("出力形式",screen("chat"));', 'chat after comparison');
       await evaluate('const chat=screen("chat"); field("Layla本体でローカル推論を選択しました",chat).click(); choose("出力形式","自然文",chat); input("メッセージ入力","地図を見よう。",chat); button("送信",chat).click();');
       await until('return !!screen("chat").querySelector(".chat-generation .candidate-review .chat-side-ai");', 'natural candidate');
+      assert.match(JSON.parse(generationRequests.at(-1).data).messages[0].content, /同じ行/);
+      assert.ok(await evaluate('return screen("chat").innerText.includes("話者を復元した行");'));
       await evaluate('button("候補を採用",screen("chat").querySelector(".chat-generation")).click();');
       await until('return screen("chat").querySelector(".chat-message:last-child .chat-side-narration")?.innerText.includes("地図");', 'natural narration');
       assert.equal(await evaluate('return screen("chat").querySelector(".chat-message:last-child .chat-side-ai .chat-text").textContent;'), '足元に注意しましょう');

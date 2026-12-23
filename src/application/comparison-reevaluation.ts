@@ -2,7 +2,7 @@ import { aiCanControl } from '../core/domain/cast-rules.ts';
 import type { StopRecord } from '../core/domain/stop.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
 import { parseRoleplay } from '../llm/roleplay-output.ts';
-import { evaluate, evaluateStop, reviewVersion } from './comparison-evaluation.ts';
+import { evaluate, evaluateStop, reviewVersion, revisionReview } from './comparison-evaluation.ts';
 import type { Evaluation } from './comparison-evaluation.ts';
 
 // These hints describe the fixed harbor-v2 inputs. They never change chat validation,
@@ -18,11 +18,11 @@ function routeAssumed(text: string) {
   });
 }
 
-function afterQuestion(scene: ComparisonScenario, text: string, direction: boolean) {
-  const { items } = parseRoleplay(scene.snapshot, text, true, 3);
+function afterQuestion(scene: ComparisonScenario, text: string, direction: boolean, revised: boolean) {
+  const { items, issues } = parseRoleplay(scene.snapshot, text, true, 3);
   const users = new Set(scene.snapshot.cast.filter(m => m.control === 'user-only').map(m => m.characterId));
   let asked = false;
-  for (const { part } of items) {
+  for (const { part, line } of items) {
     if (asked) {
       if (part.kind === 'narration' && /(?:返答|返事|答え|判断|合図)を待(?:つ|った|っている)。?$/u.test(part.text)) continue;
       return true;
@@ -31,19 +31,23 @@ function afterQuestion(scene: ComparisonScenario, text: string, direction: boole
     const named = /(?:^|[。！!])\s*藍(?:さん|ちゃん|君)?(?:[、,，\s]|は|なら)[^。！？!?]{1,80}[？?]+/u.exec(part.text);
     const implicit = direction && !/(?:海斗|凪)(?:さん|くん)?[、,，]/u.test(part.text)
       ? /(?:どうしますか|どちらにしますか|どう思いますか)[？?]+/u.exec(part.text) : null;
-    const question = named ?? implicit;
+    const short = revised && /(?:^|[。！!])\s*藍(?:さん|ちゃん|君)?は[？?]+/u.exec(part.text);
+    const request = revised && /(?:^|[。！!])\s*藍(?:さん|ちゃん|君)?[、,，\s][^。！？!?]{0,50}(?:教えて|選んで|決めて|答えて|合図して|聞かせて)(?:ください|ね)?(?:[。！!？?]+|$)/u.exec(part.text);
+    const question = short || named || request || implicit;
     if (!question || /だろうか|じゃないか|まさか/u.test(question[0])) continue;
     if (part.text.slice(question.index + question[0].length).trim()) return true;
+    // A later unnamed quote is still a continuation. Do not attribute it to the asker.
+    if (revised && issues.some(issue => issue.line > line && issue.text.includes('「'))) return true;
     asked = true;
   }
   return false;
 }
 
-export function reevaluateHarbor(scene: ComparisonScenario, input: Input, raw: string, stop: StopRecord): Evaluation {
+export function reevaluateHarbor(scene: ComparisonScenario, input: Input, raw: string, stop: StopRecord, revised = false): Evaluation {
   if (scene.id !== 'harbor' || scene.version !== 2) throw new Error('再評価は港の朝 v2 の固定入力専用です。');
   const next = evaluate(scene, input, raw, 'natural', true);
   evaluateStop(next, scene, input, raw, stop);
-  next.version = reviewVersion;
+  next.version = revised ? revisionReview : reviewVersion;
   next.simplifiedChars += (raw.match(/雾/gu) ?? []).length;
   const flags = next.flags;
   flags.language ||= next.simplifiedChars > 0;
@@ -57,7 +61,13 @@ export function reevaluateHarbor(scene: ComparisonScenario, input: Input, raw: s
   if (stop.kept) {
     flags.keptSuspect ||= routeAssumed(stop.kept);
     // pace also covers repetition or very long replies. Look at the retained turn itself.
-    flags.continued = afterQuestion(scene, stop.kept, input.mode === 'direction');
+    const direction = input.mode === 'direction';
+    flags.continued = afterQuestion(scene, stop.kept, direction, revised);
+    if (revised && direction) {
+      const addressed = /「(?:[^「」]*[。！!])?\s*藍(?:さん|ちゃん|君)?(?:[、,，\s]|は|なら|[？?！!」])/u.test(stop.kept);
+      const advanced = /返事を待たず|(?:出発し|歩き出し|進み始め|歩き始め|先へ進ん|先に進ん|向かっ)(?:た|だ|ます)|(?:出発し|進み|行き)ましょう(?=[。！!」]|$)/u.test(stop.kept);
+      flags.direction ||= !addressed || advanced;
+    }
     if (input.mode === 'direction' && flags.continued) flags.direction = true;
   }
   return next;

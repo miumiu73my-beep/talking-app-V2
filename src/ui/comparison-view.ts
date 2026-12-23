@@ -1,6 +1,6 @@
 import { isSampler, samplerHost } from '../application/comparison-sampler.ts';
 import { samplerPanel } from './comparison-sampler.ts';
-import { formatPanel, inputPanel, promptPanel, stopPanel } from './comparison-formats.ts';
+import { formatPanel, inputPanel, promptPanel, revisionPanel, stopPanel } from './comparison-formats.ts';
 import { counts, modes, formats, isFiveTrial } from '../application/comparison-runner.ts';
 import type { Batch, ComparisonRunner, Mode, FiveTrial, TrialFormat, TrialResult } from '../application/comparison-runner.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
@@ -21,7 +21,7 @@ function trialName(row: Batch) {
 }
 
 function verdict(result: TrialResult) {
-  return [outcomes[result.outcome], ...result.issues.map(issue => issues[issue] ?? issue)].join(' ／ ');
+  return [outcomes[result.outcome], ...(result.speakerAnalysis?.recoveredLines.length ? ['原文の書式ずれ・話者復元'] : []), ...result.issues.map(issue => issues[issue] ?? issue)].join(' ／ ');
 }
 
 export function renderComparison(session: DiagnosticSession, runner: ComparisonRunner | undefined, back: () => void) {
@@ -142,16 +142,19 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     selected = await runs.prepare(key, 'harbor', '', host);
     await runConfirmed(runner);
   });
+  const revisions = revisionPanel(five);
   const prompts = promptPanel(five);
   const methods = inputPanel(five);
   const stops = stopPanel(five);
+  const priorPrompts = element('details');
+  priorPrompts.append(element('summary', '過去のプロンプト比較（A-2-1.1・A-2-4.1）'), prompts.node);
   const priorMethods = element('details');
   priorMethods.append(element('summary', '過去の停止・入力方式比較'), stops.node, methods.node);
   const previousFormats = element('details');
   previousFormats.append(element('summary', '旧生成形式比較（番号・自然文）'), contrast.node);
   const report = element('div');
   node.append(header, element('p', '合成シナリオ専用。各入力は同じ開始履歴から生成し、失敗もそのまま残します。', 'character-muted'),
-    prompts.node, priorMethods, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
+    revisions.node, priorPrompts, priorMethods, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
   let selected = '';
@@ -201,6 +204,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const next = batch?.steps[done];
     current.textContent = batch ? (running && next ? '実行中' : states[batch.state]) +
       (next && !finished ? '　' + (done + 1) + '件目　' + stepName(next) : '') : '';
+    revisions.refresh(batches, disabled, running ? selected : '');
     prompts.refresh(batches, disabled, running ? selected : '');
     stops.refresh(batches, disabled, running ? selected : '');
     methods.refresh(batches, disabled, running ? selected : '');

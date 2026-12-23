@@ -1,4 +1,4 @@
-import { formats, inputTrials, stopTrials, promptTrials } from '../application/comparison-runner.ts';
+import { formats, inputTrials, stopTrials, promptTrials, revisionTrials } from '../application/comparison-runner.ts';
 import type { Batch, InputTrial, PromptTrial, StopTrial, TrialFormat } from '../application/comparison-runner.ts';
 import { samplerHost } from '../application/comparison-sampler.ts';
 import { fields } from '../application/comparison-record.ts';
@@ -10,8 +10,14 @@ export function formatPanel(start: (format: TrialFormat) => void) {
     (b, key) => b.mode === 'contrast' && b.settings.format === key, start);
 }
 
+export function revisionPanel(start: (mode: PromptTrial) => void) {
+  return pairedPanel<keyof typeof revisionTrials>(revisionTrials, 5, 'プロンプトの修正を比較　港の朝 v2・自然文',
+    '台詞・行動・心の声・進行指示・自由入力を各1回、計10生成。入力 A-2-2.1、停止 A-2-3.1、standard、文脈長8192。原文の形式遵守と話者の復元は別に集計します。',
+    (b, key) => b.mode === key, start);
+}
+
 export function promptPanel(start: (mode: PromptTrial) => void) {
-  return pairedPanel(promptTrials, 5, 'プロンプトを比較　港の朝 v2・自然文',
+  return pairedPanel<keyof typeof promptTrials>(promptTrials, 5, 'プロンプトを比較　港の朝 v2・自然文',
     '台詞・行動・心の声・進行指示・自由入力を各1回、計10生成。入力 A-2-2.1、停止 A-2-3.1、アプリ文脈長 8192 は共通です。',
     (b, key) => b.mode === key, start);
 }

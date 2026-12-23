@@ -5,7 +5,7 @@ import { median } from '../diagnostics/metrics.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
 import type { Generation } from '../core/domain/conversation.ts';
-import { modes, isFiveTrial, isInputTrial, isPromptTrial, isStopTrial } from './comparison-plan.ts';
+import { modes, isFiveTrial, isInputTrial, isPromptTrial, isRevision, isStopTrial } from './comparison-plan.ts';
 import type { Batch, TrialResult } from './comparison-plan.ts';
 import { criteria, promptCriteria, fields } from './comparison-record.ts';
 import type { Rating } from './comparison-record.ts';
@@ -28,9 +28,10 @@ function describeResult(row?: TrialResult) {
     error: metrics?.error ?? null,
     stop: row?.stop ?? null, keptChars: row?.stop?.keptChars ?? null,
     stopReason: row?.stop && row.stop.reason !== 'sdk' ? row.stop.reason : metrics?.sdkFinish ? 'SDK/' + metrics.sdkFinish : reason ?? null,
-    identified: metrics?.identified ?? null,
+    speakerAnalysis: row?.speakerAnalysis ?? null,
+    identified: row?.speakerAnalysis ? row.speakerAnalysis.strictIdentified : metrics?.identified ?? null,
     violation: complete ? issues.includes('control') : null, suspected: complete ? issues.includes('suspect') : null,
-    validFormat: complete ? !issues.some(kind => ['speaker', 'format', 'kind'].includes(kind)) : null,
+    validFormat: complete ? row?.speakerAnalysis?.strictFormat ?? !issues.some(kind => ['speaker', 'format', 'kind'].includes(kind)) : null,
     ttftMs: metrics?.ttftMs ?? null, firstEventMs: metrics?.firstEventMs ?? null, totalMs: metrics?.totalMs ?? null,
     outputChars: row && row.outcome !== 'budget' && !(row.outcome === 'interrupted' && !row.raw) ? Array.from(row.raw).length : null,
     charsPerSecond: metrics?.charsPerSecond ?? null, tokensPerSecond: metrics?.tokensPerSecond ?? null,
@@ -151,6 +152,9 @@ function summarize(group: Trial[], ratings: Rating[]) {
   return {
     preferences,
     promptChars: distribution(ok.map(r => r.promptChars)), systemChars: distribution(ok.map(r => r.systemChars)),
+    parsedIdentified: rate(ok.map(r => r.speakerAnalysis?.parsedIdentified ?? null)),
+    recovered: rate(ok.map(r => r.speakerAnalysis ? r.speakerAnalysis.recoveredLines.length > 0 : null)),
+    usableAfterRecovery: rate(ok.map(r => r.speakerAnalysis?.recoveredLines.length ? r.speakerAnalysis.usableAfterRecovery : null)),
     pace: rate(ok.map(r => r.issues.includes('pace'))),
     keptChars: distribution(ok.map(r => r.keptChars)),
     automatic: rate(ok.map(r => r.stop ? r.stop.reason !== 'sdk' : null)),
@@ -205,7 +209,7 @@ export function* pairs(report: Report) {
       conditionValues(other).some((v, i) => v !== null && left[i] != null && v !== left[i]));
     different.set(c.name, new Set(matches.map(row => row.name)));
   }
-  const priority = (r: Row) => isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const priority = (r: Row) => isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
   const matched = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
     ...c, settings: { ...c.settings, format: '', promptVersion: null },
   }))]));

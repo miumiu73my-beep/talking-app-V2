@@ -1,7 +1,7 @@
 import { StopMonitor } from './stop-monitor.ts';
 import type { StopOptions } from './stop-monitor.ts';
 import type { Comparison } from '../diagnostics/metrics.ts';
-import { assessParsed } from '../llm/control-validation.ts';
+import { assessParsed, assessRoleplay, speakerAnalysis } from '../llm/control-validation.ts';
 import { OutputParser } from '../llm/roleplay-output.ts';
 import type { LlmPort, StreamResult } from './ports/llm.ts';
 import type { Saves } from './saves.ts';
@@ -259,8 +259,13 @@ export class Generate {
         if (input.comparison && snapshot && active.parser && outcome === 'completed') {
           const { userText } = this.saves.roleplayCandidate(input, generation.id);
           const result = assessParsed(snapshot, active.parser.finish(true), userText, input.format ?? 1);
+          if (generation.stop && input.format === 3) {
+            // The streaming preview can be a shortened prefix. Score the received original separately.
+            generation.speakerAnalysis = speakerAnalysis(generation.stop.kept === generation.raw ? result :
+              assessRoleplay(snapshot, generation.raw, true, userText, 3));
+          }
           const kinds = new Set(result.issues.map(issue => issue.kind));
-          const ambiguous = kinds.has('format') || kinds.has('speaker');
+          const ambiguous = result.recoveredLines.length > 0 || kinds.has('format') || kinds.has('speaker');
           comparison = { ...input.comparison,
             identified: ambiguous ? false : result.items.some(row => row.part.speakerId !== null) ? true : null,
             validFormat: !ambiguous && !kinds.has('kind'), violation: kinds.has('control'),

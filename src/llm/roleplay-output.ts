@@ -10,7 +10,7 @@ export function outputFormat(mode: string): OutputFormat {
 }
 export type Segment = Message['display'][number];
 export type OutputIssue = { kind: 'format' | 'speaker' | 'incomplete' | 'control' | 'suspect' | 'kind' | 'pace'; line: number; text: string };
-export type ParsedOutput = { items: { line: number; part: Segment }[]; issues: OutputIssue[] };
+export type ParsedOutput = { items: { line: number; part: Segment }[]; issues: OutputIssue[]; recoveredLines?: number[] };
 
 const code = /^[ \t]*([CATNＣＡＴＮ])([0-9０-９]*)[ \t]*[:：][ \t]?(.*)$/u;
 const japanese = /^(?:([^|｜]+)[|｜](台詞|行動|心理)|地の文)[:：][ \t]?(.*)$/u;
@@ -37,6 +37,7 @@ export class OutputParser {
   private line = 0;
   private previous: Segment | undefined;
   private ended = false;
+  private pendingLabel: { name: string; id: string; line: number } | undefined;
 
   private readonly allowed: Set<string>;
   private readonly format: OutputFormat;
@@ -85,7 +86,27 @@ export class OutputParser {
     const more = continuation.exec(text);
     if (this.format !== 3 && more && this.previous) { this.previous.text += '\n' + (more[1] ?? ''); return; }
     this.previous = undefined;
-    const result = this.decode(text);
+    let result = this.decode(text);
+    if (this.format === 3) {
+      const prior = this.pendingLabel;
+      this.pendingLabel = undefined;
+      const value = text.trim();
+      if (prior && /^[「『]/u.test(value)) {
+        // A blank line or a malformed quote cannot establish an AI speaker.
+        // Still block an explicit protected name, including on subsequent edits.
+        const joined = prior.line + 1 === this.line ? this.decode(prior.name + value) : null;
+        if (joined && typeof joined !== 'string' && joined.kind === 'dialogue') {
+          this.parsed.items.pop();
+          result = joined;
+          (this.parsed.recoveredLines ??= []).push(this.line);
+        } else if (!this.allowed.has(prior.id)) this.issue('control', text);
+      } else if (typeof result !== 'string' && result.kind === 'narration') {
+        const id = this.speakers.get(normalizeLabel(value));
+        if (id) this.pendingLabel = { name: value, id, line: this.line };
+      } else if (typeof result !== 'string' && result.kind === 'dialogue' && /\s$/u.test(value.slice(0, value.indexOf('「')))) {
+        (this.parsed.recoveredLines ??= []).push(this.line);
+      }
+    }
     if (typeof result === 'string') { this.issue(result, text); return; }
     this.previous = result;
     this.parsed.items.push({ line: this.line, part: result });
@@ -93,6 +114,8 @@ export class OutputParser {
 
   preview() {
     const rows = this.parsed.items.slice(0, 100).map(row => row.part);
+    // Don't flash a possible speaker label as a separate scenery bubble.
+    if (!this.ended && this.pendingLabel && rows.length === this.parsed.items.length) rows.pop();
     const pendingName = this.format === 3 && !/[。！？」]\s*$/u.test(this.rest);
     const partial = !this.ended && this.rest ? pendingName ? 'format' : this.decode(this.rest.replace(/\r$/u, '')) : null;
     if (partial && typeof partial !== 'string' && rows.length < 100) rows.push(partial);

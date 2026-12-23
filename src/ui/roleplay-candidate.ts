@@ -56,6 +56,7 @@ export function candidateReview(service: ChatGeneration, scope: ConversationScop
       result.replaceChildren();
       if (summary) result.append(element('p', summary, 'review-notice'));
       if (!assessment.blocked && !prohibited) {
+        if (assessment.recoveredLines.length) result.append(element('small', '原文の書式にずれがあります。話者を復元した行　' + assessment.recoveredLines.join('、')));
         bubbles.render(result, assessment.items.slice(0, 100).map(item => item.part));
         if (assessment.items.length > 100) result.append(element('small', '先頭100項目を表示。詳細で全文を確認してください。'));
       }

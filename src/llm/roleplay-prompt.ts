@@ -1,7 +1,7 @@
 import { roleplayInput } from './roleplay-input.ts';
 import type { InputVersion } from './roleplay-input.ts';
 import type { DialoguePrompt } from './natural-dialogue.ts';
-import { concisePrompt, dialogueNames, dialogueRules } from './natural-dialogue.ts';
+import { concisePrompt, revisedPrompt, dialogueNames, dialogueRules } from './natural-dialogue.ts';
 import { aiCanControl } from '../core/domain/cast-rules.ts';
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
 import type { LlmMessage, Message, RoleplayTurn } from '../core/domain/conversation.ts';
@@ -55,7 +55,7 @@ export function fixedRoleplay(snapshot: RoomSnapshot, style: PromptStyle = 'head
   const codes = new Map(cast.map(({ code, member }) => [member.characterId, natural ? natural.labels.get(member.characterId) ?? member.profile.name : code]));
   const list = cast.filter(({ member }) => aiCanControl(member.control)).map(({ code }) => code).join('、') || 'なし';
   const section = (title: string, body: string) => body ? (style === 'headings' ? '## ' : '≡') + title + '\n' + body : '';
-  const rules = natural && version === concisePrompt
+  const rules = natural && (version === concisePrompt || version === revisedPrompt)
     ? [dialogueRules(snapshot, natural.labels, version),
       writing.allowExtras ? '無名の人物は情景でのみ扱います。' : '登場人物は登録された配役に限ります。']
     : [

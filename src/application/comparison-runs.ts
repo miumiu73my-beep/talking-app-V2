@@ -4,7 +4,7 @@ import type { Human } from './comparison-evaluation.ts';
 import { emptyLegacyHost, extraDefaults, ratingRule } from './comparison-record.ts';
 import type { Host, Rating } from './comparison-record.ts';
 import { buildReport, checkRating } from './comparison-report.ts';
-import { oldBatch, v3Batch, v4Batch, batchRule, isFiveTrial, isPromptTrial, isStopTrial, makeBatch, validatePlans } from './comparison-plan.ts';
+import { oldBatch, v3Batch, v4Batch, batchRule, isFiveTrial, isPromptTrial, isRevision, isStopTrial, makeBatch, validatePlans } from './comparison-plan.ts';
 import type { Batch, Mode, Attempt, TrialFormat } from './comparison-plan.ts';
 import { encode, encodeJournal, JournalReplay } from '../core/domain/changes.ts';
 import { inputModes } from '../core/domain/conversation.ts';
@@ -325,7 +325,7 @@ export class ComparisonRuns {
         const issues = evaluation ? result.issues.filter(k => k !== 'suspect') : result.issues;
         if (evaluation?.flags.suspect) issues.push('suspect');
         const revision = isPromptTrial(plan.mode) && fixture && result.stop && evaluation
-          ? { reevaluation: reevaluateHarbor(fixture, input, result.raw, result.stop) } : {};
+          ? { reevaluation: reevaluateHarbor(fixture, input, result.raw, result.stop, isRevision(plan.mode)) } : {};
         const results = [...plan.results, { ...result, issues, saves: writes, human: null, evaluation, first, ...revision }];
         const state = results.length === plan.steps.length ? 'completed' : 'paused';
         item.progress = { inputId: step.inputId, repetition: step.repetition, state };

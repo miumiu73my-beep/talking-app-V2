@@ -126,3 +126,36 @@ test('normal chat retains the raw natural candidate, revised bubbles, sent histo
   assert.equal(backup.dataset.generations[0].turn.acceptedChars, Array.from(revision).length);
   assert.deepEqual(backup.dataset.messages[1].display.map(p => p.kind), ['narration', 'dialogue', 'dialogue']);
 });
+
+test('split user speech cannot be edited into an accepted reply, and recovery metadata survives backup', async () => {
+  const room = comparisonRoom(harbor());
+  const scope = { roomId: room.roomId, branchId: room.branchId };
+  const disk = new MemoryStorage();
+  const saves = new Saves(disk);
+  await saves.open();
+  saves.edit(data => Object.assign(data, room.data));
+  await saves.flush();
+  let content = '凪\n「地図です」';
+  const gen = new ChatGeneration(new Generate({ connection: () => 'layla-bridge',
+    stream: async () => ({ content, terminal: 'confirmed' }) }, saves), saves);
+  gen.setMode(scope, 'natural');
+  const input = room.inputs[0];
+  const send = async id => {
+    await new Chat(saves).confirm({ ...scope, id, mode: input.mode, actorId: input.actorId, text: input.body });
+    return gen.run(scope, true, id);
+  };
+  const first = await send('first');
+  await gen.accept(scope, first.id);
+  content = ' 藍　\r\n　「行きます」';
+  const second = await send('second');
+  await assert.rejects(gen.accept(scope, second.id, '凪「どうぞ」', true), /操作権違反/);
+  const { dataset } = await decodeBackup(await exportBackup((await disk.load()).data, new Date().toISOString()));
+  assert.equal(dataset.messages[1].display[0].speakerId, room.data.rooms[0].snapshot.cast.find(m => m.profile.name === '凪').characterId);
+  assert.equal(dataset.messages[1].display[0].text, '地図です');
+  assert.equal(dataset.generations[0].raw, first.raw);
+  assert.deepEqual(dataset.generations[0].speakerAnalysis.recoveredLines, [2]);
+  assert.equal(dataset.generations[0].speakerAnalysis.strictFormat, false);
+  assert.equal(dataset.generations[1].raw, content);
+  assert.equal(dataset.generations[1].speakerAnalysis.usableAfterRecovery, false);
+  assert.equal(dataset.generations[1].turn.resolution, 'open');
+});
