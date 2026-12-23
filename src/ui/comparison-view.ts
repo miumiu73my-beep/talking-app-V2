@@ -1,11 +1,11 @@
-import type { RangeTrial } from '../application/comparison-sampler.ts';
-import { isRangeTrial, rangeHost, isSampler, samplerHost } from '../application/comparison-sampler.ts';
+import type { SamplerTrial } from '../application/comparison-sampler.ts';
+import { isTemperatureTrial, isSamplerTrial, samplerTrialHost, isSampler, samplerHost } from '../application/comparison-sampler.ts';
 import { samplerPanel } from './comparison-sampler.ts';
 import { isThoughtTrial } from '../application/comparison-thought.ts';
 import type { ThoughtPolicy } from '../core/domain/thought-policy.ts';
 import { isSuite } from '../application/comparison-plan.ts';
 import type { SuiteTrial } from '../application/comparison-plan.ts';
-import { rangePanel, thoughtPanel, suitePanel, formatPanel, inputPanel, promptPanel, revisionPanel, stopPanel } from './comparison-formats.ts';
+import { temperaturePanel, rangePanel, thoughtPanel, suitePanel, formatPanel, inputPanel, promptPanel, revisionPanel, stopPanel } from './comparison-formats.ts';
 import { counts, modes, formats, isFiveTrial } from '../application/comparison-runner.ts';
 import type { Batch, ComparisonRunner, Mode, FiveTrial, TrialFormat, TrialResult } from '../application/comparison-runner.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
@@ -140,14 +140,17 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     selected = await runs.prepare('contrast', 'harbor', 'harbor-dialogue', host, 2, key);
     await runConfirmed(runner);
   }));
-  const fixedTrial = (key: FiveTrial | SuiteTrial | ThoughtPolicy | RangeTrial) => void perform(async () => {
+  const fixedTrial = (key: FiveTrial | SuiteTrial | ThoughtPolicy | SamplerTrial) => void perform(async () => {
     if (!runs || !runner) return;
     consent.checked = false;
-    const host = await runner.register(isRangeTrial(key) ? rangeHost(key) : samplerHost('B'));
+    const host = await runner.register(isSamplerTrial(key) ? samplerTrialHost(key) : samplerHost('B'));
     selected = await runs.prepare(key, 'harbor', '', host);
     await runConfirmed(runner);
   });
+  const temperature = temperaturePanel(fixedTrial);
   const range = rangePanel(fixedTrial);
+  const priorRange = element('details');
+  priorRange.append(element('summary', '旧試験 A-3-1 動的温度幅（S1は参考用）'), range.node);
   const privacy = thoughtPanel(fixedTrial);
   const suite = suitePanel(fixedTrial);
   const revisions = revisionPanel(fixedTrial);
@@ -162,7 +165,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   previousFormats.append(element('summary', '旧生成形式比較（番号・自然文）'), contrast.node);
   const report = element('div');
   node.append(header, element('p', '合成シナリオ専用。心の声比較の2件目だけは直前の応答を引き継ぎます。失敗も記録します。', 'character-muted'),
-    range.node, privacy.node, suite.node, revisions.node, priorPrompts, priorMethods, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
+    temperature.node, priorRange, privacy.node, suite.node, revisions.node, priorPrompts, priorMethods, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
   let selected = '';
@@ -212,6 +215,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const next = batch?.steps[done];
     current.textContent = batch ? (running && next ? '実行中' : states[batch.state]) +
       (next && !finished ? '　' + (done + 1) + '件目　' + stepName(next) : '') : '';
+    temperature.refresh(batches, disabled, running ? selected : '');
     range.refresh(batches, disabled, running ? selected : '');
     privacy.refresh(batches, disabled, running ? selected : '');
     suite.refresh(batches, disabled, running ? selected : '');
@@ -223,11 +227,11 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     focus.refresh(batches, disabled, running ? selected : '');
     if (live) return;
     if (!restored && batch) {
-      const regular = [...batches].reverse().find(b => !isRangeTrial(b.mode) && !isThoughtTrial(b.mode) && !isSuite(b.mode) && !isSampler(b.mode) && !isFiveTrial(b.mode) && b.mode !== 'contrast');
+      const regular = [...batches].reverse().find(b => !isSamplerTrial(b.mode) && !isThoughtTrial(b.mode) && !isSuite(b.mode) && !isSampler(b.mode) && !isFiveTrial(b.mode) && b.mode !== 'contrast');
       if (regular) form.restore(regular.host);
       restored = true;
     }
-    if (batch && !isRangeTrial(batch.mode) && !isThoughtTrial(batch.mode) && !isSuite(batch.mode) && !isSampler(batch.mode) && !isFiveTrial(batch.mode) && batch.mode !== 'contrast' && runs && shown !== selected) {
+    if (batch && !isSamplerTrial(batch.mode) && !isThoughtTrial(batch.mode) && !isSuite(batch.mode) && !isSampler(batch.mode) && !isFiveTrial(batch.mode) && batch.mode !== 'contrast' && runs && shown !== selected) {
       mode.value = batch.mode;
       format.value = batch.settings.format;
       const first = batch.steps[0];
@@ -275,16 +279,20 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
       info.textContent = '記録条件 ' + batch.mode + '　DRY multiplier ' + batch.host.dryMultiplier +
         ' ／ 動的温度範囲 ' + batch.host.dynamicRange + '。' + (finished ? '次の条件と復元手順は画面上部にあります。' : info.textContent);
     }
-    if (batch && isRangeTrial(batch.mode)) {
+    if (batch && isTemperatureTrial(batch.mode)) {
+      info.textContent = 'Layla本体の動的温度幅 0 ／ Temperature ' + batch.host.temperature + '（手動照合・実効値未確認）。' +
+        (finished ? '次の条件は画面上部から開始します。全試験後はTemperatureを0.82に戻し、動的温度幅は0のままにします。' :
+          '開始・再開前に両方の値を確認してください。');
+    } else if (batch && isSamplerTrial(batch.mode)) {
       info.textContent = 'Layla本体の動的温度幅 ' + batch.host.dynamicRange + '（手動照合・実効値未確認）。' +
         (finished ? '次の条件は画面上部から開始します。終了後は0.5に戻してください。' : '開始・再開前に値を確認してください。');
     }
     frozen.hidden = !batch;
-    reuse.hidden = !!batch && (isRangeTrial(batch.mode) || isThoughtTrial(batch.mode) || isSuite(batch.mode) || isSampler(batch.mode) || isFiveTrial(batch.mode));
+    reuse.hidden = !!batch && (isSamplerTrial(batch.mode) || isThoughtTrial(batch.mode) || isSuite(batch.mode) || isSampler(batch.mode) || isFiveTrial(batch.mode));
     reuse.disabled = busy;
     const harbor = batch && runs?.list().find(r => r.scenarioId === 'harbor' &&
       batch.steps.some(step => step.roomId === r.roomId));
-    values.textContent = batch ? (harbor ? '港の朝 v' + harbor.scenarioVersion + ' ／ ' : '') + conditionText(batch, isRangeTrial(batch.mode) || isSampler(batch.mode) ? batch.mode : null) : '';
+    values.textContent = batch ? (harbor ? '港の朝 v' + harbor.scenarioVersion + ' ／ ' : '') + conditionText(batch, isSamplerTrial(batch.mode) || isSampler(batch.mode) ? batch.mode : null) : '';
     report.replaceChildren();
     let summary;
     if (runs && batch && !busy) {

@@ -1,6 +1,6 @@
 import { isThoughtTrial, thoughtScenarios, thoughtEvidence } from './comparison-thought.ts';
-import { isRangeTrial, isSampler } from './comparison-sampler.ts';
-import type { RangeTrial, Sampler } from './comparison-sampler.ts';
+import { isTemperatureTrial, samplerAxis, isSamplerTrial, isSampler } from './comparison-sampler.ts';
+import type { SamplerTrial, Sampler } from './comparison-sampler.ts';
 import { checks, evaluate } from './comparison-evaluation.ts';
 import { median } from '../diagnostics/metrics.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
@@ -13,7 +13,7 @@ import type { Rating } from './comparison-record.ts';
 
 type Room = { roomId: string; scenarioId: string; scenarioVersion: number; inputs: ComparisonScenario['inputs'];
   data: { generations: Generation[] } };
-type Condition = { sampler: Sampler | RangeTrial | null; name: string; settings: Batch['settings']; host: Batch['host']; dataVersion: number };
+type Condition = { sampler: Sampler | SamplerTrial | null; name: string; settings: Batch['settings']; host: Batch['host']; dataVersion: number };
 export const inputNames = { dialogue: '台詞', free: '自由入力', action: '行動', thought: '心の声', direction: '進行指示' };
 export const missing = '未取得';
 
@@ -78,9 +78,9 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     if (!scenario || !input || input.mode !== saved?.mode || input.body !== saved.body) {
       throw new Error('内蔵データと異なる試行は書き出せません。');
     }
-    const sampler = isRangeTrial(plan.mode) || isSampler(plan.mode) ? plan.mode : null;
+    const sampler = isSamplerTrial(plan.mode) || isSampler(plan.mode) ? plan.mode : null;
     const contrast = plan.mode === 'contrast';
-    const name = isRangeTrial(plan.mode) || isThoughtTrial(plan.mode) || isSuite(plan.mode) || isFiveTrial(plan.mode) ? modes[plan.mode] + ' #' + (batch + 1) :
+    const name = isSamplerTrial(plan.mode) || isThoughtTrial(plan.mode) || isSuite(plan.mode) || isFiveTrial(plan.mode) ? modes[plan.mode] + ' #' + (batch + 1) :
       contrast ? (plan.settings.format === 'natural' ? '自然文' : '番号') + ' #' + (batch + 1) : sampler ? '重点 ' + sampler + ' #' + (batch + 1) : 'C' + (conditions.length + 1);
     const c = { name, sampler, settings: plan.settings, host: plan.host, dataVersion: versions[batch]! };
     const key = JSON.stringify(conditionValues(c)) + (plan.host.model && !sampler && !contrast && !isThoughtTrial(plan.mode) && !isSuite(plan.mode) && !isFiveTrial(plan.mode) ? '' : '/' + batch);
@@ -109,7 +109,7 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     const discrepancies = differences(assessment?.flags ?? {});
     const first = result?.first ?? null;
     if (pending) details.validFormat = details.violation = details.suspected = null;
-    return { ...(isRangeTrial(plan.mode) ? { thoughtPolicy: 'P2', effectiveSampler: null,
+    return { ...(isSamplerTrial(plan.mode) ? { thoughtPolicy: 'P2', effectiveSampler: null,
         ...(dynamic ? { dynamic, parsedIdentified } : {}) } : {}),
       ...(privacy ? { privacy: { ...privacy, ...thoughtEvidence(input.id, details.raw) }, parsedIdentified } : {}),
       ...(suite ? { suite, parsedIdentified } : {}), condition: keys.get(key)!, batch, step: index, mode: plan.mode, state: plan.state,
@@ -225,10 +225,13 @@ export function* pairs(report: Report) {
       conditionValues(other).some((v, i) => v !== null && left[i] != null && v !== left[i]));
     different.set(c.name, new Set(matches.map(row => row.name)));
   }
-  const priority = (r: Row) => isRangeTrial(r.mode) ? 9 : isThoughtTrial(r.mode) ? 8 : isSuite(r.mode) ? 7 : isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
-  const sameRangeBaseline = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
-    ...c, sampler: null, host: { ...c.host, dynamicRange: null },
-  }))]));
+  const priority = (r: Row) => isTemperatureTrial(r.mode) ? 10 : isSamplerTrial(r.mode) ? 9 : isThoughtTrial(r.mode) ? 8 : isSuite(r.mode) ? 7 : isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const sameSamplerBaseline = new Map<string, string>();
+  for (const c of report.conditions) {
+    if (!c.sampler || !isSamplerTrial(c.sampler)) continue;
+    const host = { ...c.host, [samplerAxis(c.sampler)]: null };
+    sameSamplerBaseline.set(c.name, JSON.stringify(conditionValues({ ...c, sampler: null, host })));
+  }
   const samePrivacy = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
     ...c, settings: { ...c.settings, protocol: '' },
   }))]));
@@ -253,8 +256,8 @@ export function* pairs(report: Report) {
     for (let j = i + 1; j < eligible.length; j++) {
       const b = eligible[j]!;
       if (priority(a) !== priority(b)) continue;
-      if (isRangeTrial(a.mode) && (a.mode === b.mode || a.repetition !== b.repetition ||
-          sameRangeBaseline.get(a.condition) !== sameRangeBaseline.get(b.condition))) continue;
+      if (isSamplerTrial(a.mode) && (a.mode === b.mode || a.repetition !== b.repetition ||
+          sameSamplerBaseline.get(a.condition) !== sameSamplerBaseline.get(b.condition))) continue;
       if (isThoughtTrial(a.mode) && (a.mode === b.mode || samePrivacy.get(a.condition) !== samePrivacy.get(b.condition))) continue;
       if (isSuite(a.mode) && (a.mode === b.mode || sameSuite.get(a.condition) !== sameSuite.get(b.condition))) continue;
       if (isPromptTrial(a.mode) && (a.mode === b.mode || sameExceptPrompt.get(a.condition) !== sameExceptPrompt.get(b.condition))) continue;

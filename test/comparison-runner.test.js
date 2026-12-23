@@ -961,3 +961,87 @@ test('A-3-1 rejects drift in the recorded range, shared settings, fixed input, r
   }
   assert.equal(requests.length,1);
 });
+
+test('A-3-2 generates a fresh baseline and matches only T0 and T1 for the same public input and repetition', async t => {
+  const { open, requests } = setup(t, async n => reply('凪「新規応答' + n + '」'));
+  const { runs, runner } = await open();
+  const s1 = await runs.prepare('S1', '', '');
+  await runner.play(s1, true);
+  await runs.review(s1, 0, { ...runs.report().trials[0].reevaluation.flags, unnatural: 1 }, true);
+  const old = runs.report();
+  const t0 = await runs.prepare('T0', '', '');
+  assert.equal(runs.trials()[1].results.length, 0);
+  await assert.rejects(runner.play(t0, false));
+  assert.equal(requests.length, 20);
+  await runner.play(t0, true, () => runner.pause());
+  const fresh = await open();
+  const t1 = await fresh.runs.prepare('T1', '', '');
+  await fresh.runner.play(t1, true);
+  await fresh.runner.play(t0, true);
+  await assert.rejects(fresh.runs.prepare('T0', '', ''), /各条件1回/);
+  assert.equal(requests.length, 60);
+  const data = (await open()).runs;
+  const report = data.report();
+  const [reference, baseline, testCase] = report.conditions;
+  assert.deepEqual(baseline.host, reference.host);
+  assert.equal(baseline.host.dynamicRange, 0);
+  assert.equal(baseline.host.temperature, 0.82);
+  assert.deepEqual(testCase.host, { ...baseline.host, temperature: 0.65 });
+  assert.deepEqual(baseline.settings, { ...reference.settings, protocol: 'A-3-2.1/P2' });
+  assert.deepEqual(baseline.settings, testCase.settings);
+  assert.deepEqual(report.trials.slice(0,20), old.trials);
+  const rows = report.trials.slice(20);
+  assert.equal(rows.length, 40);
+  assert.equal(rows[1].dynamic.order, 22);
+  assert.equal(new Set(rows.map(r => r.dynamic.order)).size, 40);
+  for (const [i, row] of rows.entries()) {
+    const prior = old.trials[i%20];
+    assert.equal(row.input, prior.input);
+    assert.equal(row.repetition, prior.repetition);
+    assert.equal(row.mode, i < 20 ? 'T0' : 'T1');
+    assert.equal(row.raw, '凪「新規応答' + (20 + row.dynamic.order) + '」');
+    assert.equal(row.human, null);
+    assert.equal(row.dynamic.repeated, null);
+    assert.equal(row.thoughtPolicy, 'P2');
+    assert.equal(row.reevaluation.version, 'A-2-5.1');
+    assert.equal(row.speakerAnalysis.version, 'speaker-2');
+    assert.equal(row.effectiveSampler, null);
+    assert.deepEqual(requests[19 + row.dynamic.order], requests[i%20]);
+  }
+  const matches = [...pairs(report)];
+  assert.equal(matches.length, 20);
+  for (const [a,b] of matches) {
+    assert.deepEqual([a.mode,b.mode], ['T0','T1']);
+    assert.equal(a.input,b.input);
+    assert.equal(a.repetition,b.repetition);
+  }
+  const rating = {a:{batch:1,step:0},b:{batch:2,step:0},choices:Array(6).fill('tie')};
+  await assert.rejects(data.rate({...rating,a:{batch:0,step:0}}));
+  await assert.rejects(data.rate({...rating,b:{batch:2,step:10}}));
+  await data.rate(rating);
+  await data.review(t0,0,{...rows[0].reevaluation.flags,unnatural:2},false);
+  const saved = (await open()).runs.report();
+  assert.deepEqual(saved.ratings,[rating]);
+  assert.deepEqual(saved.trials.slice(0,20),old.trials);
+  assert.equal(saved.trials[20].dynamic.repeated,false);
+  assert.deepEqual(saved.trials[20].original,rows[0].original);
+  const file = JSON.parse(comparisonFile(saved,'json').content);
+  assert.deepEqual(file.trials, saved.trials);
+  assert.deepEqual(file.summaries.filter(s => s.by === 'all').map(s => s.planned), [20,20,20]);
+  const md = comparisonFile(saved,'md').content;
+  const section = md.split('## Temperature比較 A-3-2')[1].split('## 動的温度幅比較 A-3-1')[0];
+  for (const r of rows) assert.ok(section.includes(r.raw));
+  for (const r of old.trials) assert.ok(!section.includes(r.raw));
+});
+
+test('A-3-2 refuses any recorded change outside the assigned temperature before dispatch', async t => {
+  const { open, requests } = setup(t);
+  const { runs } = await open();
+  const baseline = { ...samplerHost('B'), dynamicRange: 0 };
+  for (const change of [{temperature: 0.82}, {dynamicRange: 0.5}, {topK: 41}, {seed: 42}, {dryMultiplier: 0.8}]) {
+    await assert.rejects(runs.prepare('T1','','',{...baseline,temperature:0.65,...change}));
+  }
+  await assert.rejects(runs.prepare('T0','','',{...baseline,temperature:0.65}));
+  assert.equal(requests.length,0);
+  assert.deepEqual(runs.trials(),[]);
+});

@@ -5,7 +5,7 @@ import type { Human } from './comparison-evaluation.ts';
 import { emptyLegacyHost, extraDefaults, ratingRule } from './comparison-record.ts';
 import type { Host, Rating } from './comparison-record.ts';
 import { buildReport, checkRating } from './comparison-report.ts';
-import { oldBatch, v3Batch, v4Batch, batchRule, isSuite, isFiveTrial, isPromptTrial, isRevision, isStopTrial, makeBatch, validatePlans } from './comparison-plan.ts';
+import { sameSamplerStudy, oldBatch, v3Batch, v4Batch, batchRule, isSuite, isFiveTrial, isPromptTrial, isRevision, isStopTrial, makeBatch, validatePlans } from './comparison-plan.ts';
 import type { Batch, Mode, Attempt, TrialFormat } from './comparison-plan.ts';
 import { encode, encodeJournal, JournalReplay } from '../core/domain/changes.ts';
 import { inputModes } from '../core/domain/conversation.ts';
@@ -15,7 +15,7 @@ import type { Shape } from '../core/domain/schema.ts';
 import { decodeDataset } from '../core/domain/validate.ts';
 import { comparisonInput } from '../diagnostics/comparison-schema.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
-import { isRangeTrial, rangeHost, focusInputs, isSampler, samplerHost } from './comparison-sampler.ts';
+import { isSamplerTrial, samplerTrialHost, focusInputs, isSampler, samplerHost } from './comparison-sampler.ts';
 import { recordMeta, touch } from './catalog-record.ts';
 import { comparisonRoom } from './comparison-room.ts';
 import type { ComparisonHead, ComparisonPort } from './ports/comparisons.ts';
@@ -264,12 +264,12 @@ export class ComparisonRuns {
         harborVersion = 2;
         host ??= samplerHost('B');
       }
-      if (isRangeTrial(mode) || isSuite(mode) || isThoughtTrial(mode)) {
+      if (isSamplerTrial(mode) || isSuite(mode) || isThoughtTrial(mode)) {
         harborVersion = 2;
         format = mode === 'suiteA' ? 'number' : 'natural';
-        host ??= isRangeTrial(mode) ? rangeHost(mode) : samplerHost('B');
+        host ??= isSamplerTrial(mode) ? samplerTrialHost(mode) : samplerHost('B');
       }
-      const all = isRangeTrial(mode) || isThoughtTrial(mode) || isSuite(mode) || mode === 'standard' || mode === 'detailed';
+      const all = isSamplerTrial(mode) || isThoughtTrial(mode) || isSuite(mode) || mode === 'standard' || mode === 'detailed';
       const focus = isSampler(mode);
       const rooms = (isThoughtTrial(mode) ? thoughtScenarios() : comparisonScenarios(focus ? 2 : harborVersion))
         .filter(row => focus ? focusInputs.some(f => f.scenario === row.id) : all || row.id === scenarioId);
@@ -302,9 +302,9 @@ export class ComparisonRuns {
       if (initial.state === 'completed' || initial.state === 'ended') throw new Error('終了済みです。');
       // A saved response may still be waiting for its progress write after a crash.
       // Finalize that step first so a later condition cannot take its sequence number.
-      if (isRangeTrial(initial.mode) || isSuite(initial.mode) || isThoughtTrial(initial.mode)) {
+      if (isSamplerTrial(initial.mode) || isSuite(initial.mode) || isThoughtTrial(initial.mode)) {
         for (const other of this.batches) {
-          const sameGroup = isRangeTrial(initial.mode) ? isRangeTrial(other.mode) : isSuite(initial.mode) ? isSuite(other.mode) : isThoughtTrial(other.mode);
+          const sameGroup = isSamplerTrial(initial.mode) ? sameSamplerStudy(initial, other) : isSuite(initial.mode) ? isSuite(other.mode) : isThoughtTrial(other.mode);
           if (other.id === id || !sameGroup || other.state !== 'paused' || other.settings.commit !== initial.settings.commit) continue;
           const next = other.steps[other.results.length];
           if (next && this.read(next.roomId).data.generations.some(g =>
@@ -359,11 +359,10 @@ export class ComparisonRuns {
         if (result.metrics) lastRoom = room.roomId;
         const issues = evaluation ? result.issues.filter(k => k !== 'suspect') : result.issues;
         if (evaluation?.flags.suspect) issues.push('suspect');
-        const range = isRangeTrial(plan.mode);
-        const suite = (range || isSuite(plan.mode)) && fixture ? {
-          ...(range ? { dynamic: {
-            order: 1 + this.batches.reduce((n, p) => n + (isRangeTrial(p.mode) &&
-              p.settings.commit === plan.settings.commit ? p.results.length : 0), 0),
+        const sampler = isSamplerTrial(plan.mode);
+        const suite = (sampler || isSuite(plan.mode)) && fixture ? {
+          ...(sampler ? { dynamic: {
+            order: 1 + this.batches.reduce((n, p) => n + (sameSamplerStudy(plan, p) ? p.results.length : 0), 0),
             unquotedLines: unquotedLines(fixture, result.raw), repeated: null,
           } } : { suite: {
             order: 1 + this.batches.reduce((n, p) => n + (isSuite(p.mode) ? p.results.length : 0), 0),

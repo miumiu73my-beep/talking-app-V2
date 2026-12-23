@@ -14,13 +14,19 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 [A-2-4 追加修正①](docs/step-a-2-4-2.md)でプロンプト A-2-4.2 と話者解析 speaker-2 を追加しました。原文の形式遵守・話者識別と、改行などを解析で復元できた件数を分けます。[追加修正①の実機評価](docs/step-a-2-4-2-device.md)を受けてA-2-4は条件付き完了としました。speaker-2を暫定採用し、両プロンプトを維持します。
 
-## STEP A-3-1 動的温度幅の比較（実機結果待ち）
+## STEP A-3-2 Temperatureの比較（実機結果待ち）
 
-**[A-3-1 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-3-1/talking-novel-v2-a-3-1-layla.zip)** ・ [iPad実機試験手順](docs/step-a-3-1-guide.md) ・ [開発記録とSDKの設定対応表](docs/step-a-3-1.md)
+**[A-3-2 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-3-2/talking-novel-v2-a-3-2-layla.zip)** ・ [iPad実機試験手順](docs/step-a-3-2-guide.md) ・ [開発記録](docs/step-a-3-2.md)
 
-「設定・データ管理」→「診断」→「比較試験」→「動的温度幅の比較 A-3-1」を開きます。Layla本体で**動的温度幅だけ**をS0は0.5、S1は0にし、終了後は0.5に戻します。Temperatureは0.82で固定。記録値は手動照合用で、モデルへの反映は未確認です。
+「設定・データ管理」→「診断」→「比較試験」→「Temperatureの比較 A-3-2」を開きます。Layla本体で**動的温度幅は両条件とも0に固定**し、TemperatureだけをT0は0.82、T1は0.65にします。終了後はTemperatureを0.82に戻します。SDKによる上書きはなく、本体の表示値を手動で照合します。実効値は未確認です。
 
-自然文 A-2-4.1・入力 A-2-2.1・停止 A-2-3.1・speaker-2・P2・評価 A-2-5.1・standard を共通にします。5場面の公開入力各2件を固定開始履歴から2周し、条件ごとに20件、計40件です。中断と再開、実行順の保存、同じ入力・同じ周回の盲検評価、全試行の原文と採用候補の確認、JSON・Markdownの書き出しに対応します。
+A-3-1と同じ5場面の公開入力各2件を固定開始履歴から2周し、T0とT1で新しく各20件、計40件を生成します。S1の結果は参考用に残します。自然文 A-2-4.1・入力 A-2-2.1・停止 A-2-3.1・speaker-2・P2・評価 A-2-5.1・standard を維持します。途中保存・再開、同じ入力と周回の盲検比較、実行順・原文・採用候補・判定の確認、JSON・Markdownの書き出しに対応します。
+
+## STEP A-3-1 動的温度幅の比較（暫定完了）
+
+[実機報告](docs/step-a-3-1-device.md)は両条件20/20成功。S0とS1の順に形式遵守・厳密な話者識別が12/20と14/20、解析後の話者識別が14/20と16/20、進行指示遵守が1/6と2/6でした。自動判定の操作権違反は両条件0件ですが、実行順6の結の台詞の見逃しと32の道順の先取りが報告されています。動的温度幅0を以降の比較で暫定採用し、優位性や因果関係は未確定とします。
+
+[旧配布版 A-3-1 のLayla用ZIP](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-3-1/talking-novel-v2-a-3-1-layla.zip) ・ [旧試験手順](docs/step-a-3-1-guide.md) ・ [開発記録とSDKの設定対応表](docs/step-a-3-1.md)
 
 ## STEP A-2-6 心の声の送信比較（送信除外合格）
 

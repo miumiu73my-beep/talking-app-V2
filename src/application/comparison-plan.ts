@@ -14,7 +14,7 @@ import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
 import { emptyHost, hostRule, v4Host, legacyHost, measurement, writes } from './comparison-record.ts';
 import type { Host } from './comparison-record.ts';
 import { evaluationRule, humanRule, suiteVersion, reviewVersion, revisionReview } from './comparison-evaluation.ts';
-import { rangeTrials, rangeHost, rangeSteps, isRangeTrial, focusInputs, isSampler, samplers, samplerHost } from './comparison-sampler.ts';
+import { temperatureTrials, isTemperatureTrial, rangeTrials, samplerTrialHost, samplerSteps, isSamplerTrial, focusInputs, isSampler, samplers, samplerHost } from './comparison-sampler.ts';
 
 declare const __BUILD_SHA__: string | null;
 export const inputTrials = { inputLegacy: '旧入力 R11', inputCurrent: '新入力 ' + currentInput } as const;
@@ -46,9 +46,9 @@ export type SuiteTrial = keyof typeof suiteTrials;
 export function isSuite(mode: string): mode is SuiteTrial {
   return Object.prototype.hasOwnProperty.call(suiteTrials, mode);
 }
-export const modes = { ...rangeTrials, ...thoughtTrials, ...suiteTrials, ...inputTrials, ...stopTrials, ...promptTrials, ...revisionTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
+export const modes = { ...temperatureTrials, ...rangeTrials, ...thoughtTrials, ...suiteTrials, ...inputTrials, ...stopTrials, ...promptTrials, ...revisionTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
 export type Mode = keyof typeof modes;
-export const counts = { S0: 20, S1: 20, P1: 10, P2: 10, suiteA: 25, suiteB: 25, suiteC: 25, revisionLegacy: 5, revisionCurrent: 5, promptLegacy: 5, promptCurrent: 5, stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
+export const counts = { T0: 20, T1: 20, S0: 20, S1: 20, P1: 10, P2: 10, suiteA: 25, suiteB: 25, suiteC: 25, revisionLegacy: 5, revisionCurrent: 5, promptLegacy: 5, promptCurrent: 5, stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
 export const conditions = Object.freeze({
   protocol: 'A-2-2.1', promptVersion: 'R11', inputVersion: 'R11', stopVersion: 'R11',
   commit: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null, app: buildInfo.version, sdk: buildInfo.sdkVersion,
@@ -57,16 +57,18 @@ export const conditions = Object.freeze({
 export const formats = { number: '番号方式', natural: '自然文方式' } as const;
 export type TrialFormat = keyof typeof formats;
 export function trialSettings(format: TrialFormat, mode: Mode) {
-  if (isRangeTrial(mode) || isThoughtTrial(mode)) format = 'natural';
+  if (isSamplerTrial(mode) || isThoughtTrial(mode)) format = 'natural';
   if (isSuite(mode)) format = mode === 'suiteA' ? 'number' : 'natural';
   const inputVersion: InputVersion = format === 'natural' && mode !== 'contrast' && mode !== 'inputLegacy' ? currentInput : 'R11';
   const stopVersion = format === 'natural' && mode !== 'contrast' && mode !== 'stopLegacy' && !isInputTrial(mode)
     ? currentStop : 'R11';
   const preserve = mode === 'contrast' || isInputTrial(mode) || isStopTrial(mode) || mode === 'promptLegacy' || isSampler(mode);
   const promptVersion = format !== 'natural' ? 'R11' : preserve ? legacyPrompt :
-    isRangeTrial(mode) || isThoughtTrial(mode) || mode === 'suiteB' || mode === 'promptCurrent' || mode === 'revisionLegacy' ? concisePrompt : revisedPrompt;
-  return { ...conditions, protocol: isRangeTrial(mode) ? 'A-3-1.1/P2' : isThoughtTrial(mode) ? 'A-2-6.1/' + mode : isSuite(mode) ? suiteVersion : isRevision(mode) ? revisedPrompt : isPromptTrial(mode) ? concisePrompt : isStopTrial(mode) ? currentStop : conditions.protocol,
-    format, inputVersion, stopVersion, promptVersion } as const;
+    isSamplerTrial(mode) || isThoughtTrial(mode) || mode === 'suiteB' || mode === 'promptCurrent' || mode === 'revisionLegacy' ? concisePrompt : revisedPrompt;
+  const protocol = isTemperatureTrial(mode) ? 'A-3-2.1/P2' : isSamplerTrial(mode) ? 'A-3-1.1/P2' :
+    isThoughtTrial(mode) ? 'A-2-6.1/' + mode : isSuite(mode) ? suiteVersion : isRevision(mode) ? revisedPrompt :
+    isPromptTrial(mode) ? concisePrompt : isStopTrial(mode) ? currentStop : conditions.protocol;
+  return { ...conditions, protocol, format, inputVersion, stopVersion, promptVersion } as const;
 }
 const step = object({ roomId: id, inputId: id, repetition: integer });
 const resultFields = {
@@ -115,9 +117,14 @@ const current = { ...common, settings: object({ ...settings, commit: nullable(te
     promptVersion: nullable(text), inputVersion: nullable(text), stopVersion: nullable(text) }),
   results: array(result) };
 export const v4Batch = object({ ...current, host: v4Host });
-export const batchRule = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'promptLegacy', 'promptCurrent', 'revisionLegacy', 'revisionCurrent', 'suiteA', 'suiteB', 'suiteC', 'S0', 'S1', 'P1', 'P2', 'A', 'B', 'C'),
+export const batchRule = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'promptLegacy', 'promptCurrent', 'revisionLegacy', 'revisionCurrent', 'suiteA', 'suiteB', 'suiteC', 'T0', 'T1', 'S0', 'S1', 'P1', 'P2', 'A', 'B', 'C'),
   host: hostRule });
 export type Batch = Shape<typeof batchRule>;
+// S1 and T0 have equal host settings but distinct protocols, progress and order.
+export function sameSamplerStudy(a: Batch, b: Batch) {
+  return isSamplerTrial(a.mode) && isSamplerTrial(b.mode) &&
+    a.settings.protocol === b.settings.protocol && a.settings.commit === b.settings.commit;
+}
 export type TrialResult = Shape<typeof result>;
 export type Attempt = Omit<TrialResult, 'human' | 'evaluation' | 'reevaluation' | 'first' | 'privacy' | 'dynamic'> &
   { audit?: Shape<typeof auditRule> };
@@ -127,11 +134,11 @@ export function makeBatch(mode: Mode, rooms: Room[], inputId: string, host: Host
   const steps: Batch['steps'] = [];
   const quick = mode === 'quick' || mode === 'contrast';
   const singleRoom = quick || mode === 'single';
-  const repetitions = isRangeTrial(mode) || isSampler(mode) ? 2 : mode === 'detailed' ? 5 : quick ? 3 : 1;
+  const repetitions = isSamplerTrial(mode) || isSampler(mode) ? 2 : mode === 'detailed' ? 5 : quick ? 3 : 1;
   for (let repetition = 1; repetition <= repetitions; repetition++) {
     for (const room of rooms) {
-      if (isRangeTrial(mode) || isThoughtTrial(mode)) {
-        for (const { scene, input } of isRangeTrial(mode) ? rangeSteps : thoughtSteps) {
+      if (isSamplerTrial(mode) || isThoughtTrial(mode)) {
+        for (const { scene, input } of isSamplerTrial(mode) ? samplerSteps : thoughtSteps) {
           if (scene.id === room.scenarioId) steps.push({ roomId: room.roomId, inputId: input.id, repetition });
         }
         continue;
@@ -155,7 +162,7 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
   const lookup = new Map(rooms.map(room => [room.roomId, room]));
   const owners = new Map<string, string>();
   if (new Set(plans.map(row => row.id)).size !== plans.length) throw new Error('Duplicate comparison plan');
-  const dynamicOrders = new Map<string | null, Set<number>>();
+  const studyOrders = new Map<string, Set<number>>();
   const privacyOrders = new Set<number>();
   const orders = new Set<number>();
   const suite = plans.filter(p => isSuite(p.mode));
@@ -179,26 +186,27 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
         orders.add(row.suite.order);
       }
     } else if (plan.results.some(row => row.suite)) throw new Error('総合比較以外の実行順です。');
-    if (isRangeTrial(plan.mode)) {
+    if (isSamplerTrial(plan.mode)) {
       const fixed = trialSettings('natural', plan.mode);
-      const peers = plans.filter(p => isRangeTrial(p.mode) && p.settings.commit === plan.settings.commit);
+      const peers = plans.filter(p => sameSamplerStudy(plan, p));
       if (peers.some(p => (p !== plan && p.mode === plan.mode) || p.host.layla !== plan.host.layla ||
           p.host.laylaSource !== plan.host.laylaSource || p.settings.sdk !== plan.settings.sdk) ||
           plan.settings.format !== fixed.format || plan.settings.inputVersion !== fixed.inputVersion ||
           plan.settings.stopVersion !== fixed.stopVersion || plan.settings.promptVersion !== fixed.promptVersion ||
           plan.settings.protocol !== fixed.protocol || plan.settings.preset !== fixed.preset)
-        throw new Error('動的温度幅の比較は同じビルド・Layla版で各条件1回です。');
-      const seen = dynamicOrders.get(plan.settings.commit) ?? new Set<number>();
-      dynamicOrders.set(plan.settings.commit, seen);
+        throw new Error('サンプラー比較は同じビルド・Layla版で各条件1回です。');
+      const study = JSON.stringify([plan.settings.protocol, plan.settings.commit]);
+      const seen = studyOrders.get(study) ?? new Set<number>();
+      studyOrders.set(study, seen);
       let last = 0;
       for (const row of plan.results) {
         const order = row.dynamic?.order;
         if (!order || order <= last || seen.has(order) || (row.evaluation && row.reevaluation?.version !== suiteVersion))
-          throw new Error('動的温度幅の実行順または評価版が不正です。');
+          throw new Error('サンプラー比較の実行順または評価版が不正です。');
         seen.add(order);
         last = order;
       }
-    } else if (plan.results.some(row => row.dynamic)) throw new Error('動的温度幅比較以外の実行順です。');
+    } else if (plan.results.some(row => row.dynamic)) throw new Error('サンプラー比較以外の実行順です。');
     if (isThoughtTrial(plan.mode)) {
       const fixed = trialSettings('natural', plan.mode);
       const peers = plans.filter(p => isThoughtTrial(p.mode) && p.settings.commit === plan.settings.commit);
@@ -213,8 +221,8 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
         privacyOrders.add(row.privacy.order);
       }
     } else if (plan.results.some(row => row.privacy)) throw new Error('心の声比較以外の送信検査です。');
-    if (isRangeTrial(plan.mode) || isThoughtTrial(plan.mode) || isSuite(plan.mode) || isSampler(plan.mode) || plan.mode === 'contrast' || isFiveTrial(plan.mode)) {
-      const expected = isRangeTrial(plan.mode) ? rangeHost(plan.mode) : samplerHost(isSampler(plan.mode) ? plan.mode : 'B');
+    if (isSamplerTrial(plan.mode) || isThoughtTrial(plan.mode) || isSuite(plan.mode) || isSampler(plan.mode) || plan.mode === 'contrast' || isFiveTrial(plan.mode)) {
+      const expected = isSamplerTrial(plan.mode) ? samplerTrialHost(plan.mode) : samplerHost(isSampler(plan.mode) ? plan.mode : 'B');
       if (plan.host.laylaSource === 'SDK' && plan.host.layla) {
         expected.layla = plan.host.layla;
         expected.laylaSource = 'SDK';
@@ -232,10 +240,10 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
               (i % 2 && step.roomId !== plan.steps[i - 1]?.roomId)) throw new Error('心の声比較の入力が一致しません。');
           return;
         }
-        if (isRangeTrial(plan.mode) || isSuite(plan.mode)) {
-          const range = isRangeTrial(plan.mode);
-          const { scene, input } = range ? rangeSteps[i % rangeSteps.length]! : fixtures[i]!;
-          const repetition = range ? 1 + Math.floor(i / rangeSteps.length) : 1;
+        if (isSamplerTrial(plan.mode) || isSuite(plan.mode)) {
+          const sampler = isSamplerTrial(plan.mode);
+          const { scene, input } = sampler ? samplerSteps[i % samplerSteps.length]! : fixtures[i]!;
+          const repetition = sampler ? 1 + Math.floor(i / samplerSteps.length) : 1;
           const saved = room?.inputs.find(r => r.id === step.inputId);
           if (room?.scenarioId !== scene.id || room.scenarioVersion !== scene.version || step.repetition !== repetition ||
               step.inputId !== input.id || saved?.body !== input.body || saved.mode !== input.mode)
@@ -272,7 +280,7 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
       owners.set(step.roomId, plan.id);
     }
   }
-  for (const seen of dynamicOrders.values()) {
-    if ([...seen].some(n => n > seen.size)) throw new Error('動的温度幅の実行順に欠番があります。');
+  for (const seen of studyOrders.values()) {
+    if ([...seen].some(n => n > seen.size)) throw new Error('サンプラー比較の実行順に欠番があります。');
   }
 }

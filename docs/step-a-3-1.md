@@ -1,6 +1,6 @@
 # STEP A-3-1　動的温度幅の比較
 
-基点は `codex/step-a-preparation` の `954898cb7a2253cf91f281622ab0d40f16d7a9a4`。[A-2-6実機報告](step-a-2-6-device.md)を受け、比較試験の基準にP2を暫定採用した。A-2は暫定完了。通常チャットの既定、既存ルーム、P1および旧試験の各方式を維持する。配布は `distribution/step-a-3-1`。[実機試験手順](step-a-3-1-guide.md)の結果を待つ。Temperatureなどの追加調整には進まない。
+基点は `codex/step-a-preparation` の `954898cb7a2253cf91f281622ab0d40f16d7a9a4`。[A-2-6実機報告](step-a-2-6-device.md)を受け、比較試験の基準にP2を暫定採用した。A-2は暫定完了。通常チャットの既定、既存ルーム、P1および旧試験の各方式を維持する。配布は `distribution/step-a-3-1`。[実機試験手順](step-a-3-1-guide.md)で配布後に停止した。[実機報告](step-a-3-1-device.md)を受けて暫定完了。次の比較試験では動的温度幅0を暫定採用する。
 
 ## Layla本体とSDKの境界
 

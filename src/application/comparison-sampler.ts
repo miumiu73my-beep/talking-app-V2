@@ -41,13 +41,33 @@ export function isRangeTrial(mode: string): mode is RangeTrial {
   return mode === 'S0' || mode === 'S1';
 }
 
+export const temperatureTrials = { T0: 'T0 Temperature 0.82', T1: 'T1 Temperature 0.65' } as const;
+export type TemperatureTrial = keyof typeof temperatureTrials;
+export type SamplerTrial = RangeTrial | TemperatureTrial;
+export function isTemperatureTrial(mode: string): mode is TemperatureTrial {
+  return mode === 'T0' || mode === 'T1';
+}
+export function isSamplerTrial(mode: string): mode is SamplerTrial {
+  return isRangeTrial(mode) || isTemperatureTrial(mode);
+}
+export function samplerAxis(mode: SamplerTrial) {
+  return isTemperatureTrial(mode) ? 'temperature' : 'dynamicRange';
+}
+
 // A-2-6 preset B is the shared baseline. Old preset C also changes DRY.
 export function rangeHost(mode: RangeTrial): Host {
   return { ...samplerHost('B'), dynamicRange: mode === 'S0' ? 0.5 : 0 };
 }
 
+export function samplerTrialHost(mode: SamplerTrial): Host {
+  if (isRangeTrial(mode)) return rangeHost(mode);
+  // T0 inherits only S1's reference settings. Both conditions start empty.
+  const baseline = rangeHost('S1');
+  return mode === 'T0' ? baseline : { ...baseline, temperature: 0.65 };
+}
+
 const secondInput = {
   harbor: 'free', bindery: 'direction', festival: 'direction', archive: 'action', reunion: 'direction',
 } as const;
-export const rangeSteps = comparisonScenarios(2).flatMap(scene =>
+export const samplerSteps = comparisonScenarios(2).flatMap(scene =>
   ['dialogue', secondInput[scene.id]].map(mode => ({ scene, input: scene.inputs.find(i => i.mode === mode)! })));
