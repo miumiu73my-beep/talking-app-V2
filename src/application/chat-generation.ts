@@ -1,3 +1,5 @@
+import { concisePrompt } from '../llm/natural-dialogue.ts';
+import type { DialoguePrompt } from '../llm/natural-dialogue.ts';
 import { currentStop } from '../core/domain/stop.ts';
 import type { StopVersion } from '../core/domain/stop.ts';
 import { replyTarget } from '../llm/turn-stop.ts';
@@ -19,7 +21,7 @@ import type { ConversationScope } from './chat.ts';
 import type { Generate } from './generate.ts';
 import type { Saves } from './saves.ts';
 
-type GenerationOptions = { defaultMode?: PromptMode; inputVersion?: InputVersion; stopVersion?: StopVersion };
+type GenerationOptions = { promptVersion?: DialoguePrompt; defaultMode?: PromptMode; inputVersion?: InputVersion; stopVersion?: StopVersion };
 
 export class ChatGeneration {
   private readonly modes = new Map<string, PromptMode>();
@@ -97,7 +99,7 @@ export class ChatGeneration {
     this.syncEpoch();
     let fixed = this.fixed.get(scope.roomId);
     if (!fixed) {
-      fixed = fixedRoleplay(room.snapshot, 'headings', this.mode(scope));
+      fixed = fixedRoleplay(room.snapshot, 'headings', this.mode(scope), this.options.promptVersion ?? concisePrompt);
       if (this.fixed.size >= 8) {
         const oldest = this.fixed.keys().next().value;
         if (oldest !== undefined) this.fixed.delete(oldest);

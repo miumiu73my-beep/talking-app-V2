@@ -24,9 +24,29 @@ export function dialogueNames(snapshot: RoomSnapshot) {
   return { speakers, labels };
 }
 
-export function dialogueRules(snapshot: RoomSnapshot, labels: ReturnType<typeof dialogueNames>['labels']) {
+export const legacyPrompt = 'A-2-1.1';
+export const concisePrompt = 'A-2-4.1';
+export type DialoguePrompt = typeof legacyPrompt | typeof concisePrompt;
+
+export function dialogueRules(snapshot: RoomSnapshot, labels: ReturnType<typeof dialogueNames>['labels'],
+  version: DialoguePrompt = legacyPrompt) {
   const actors = snapshot.cast.filter(m => aiCanControl(m.control)).map(m => labels.get(m.characterId));
   if (actors.some(name => !name)) throw new Error('同名などでAI話者を区別できません。固有の名前・別名を設定した新しいルームか、人物番号方式を使用してください。');
+  if (version === concisePrompt) {
+    const users = snapshot.cast.flatMap((member, i) => member.control === 'user-only'
+      ? [JSON.stringify(labels.get(member.characterId) ?? '人物' + (i + 1))] : []);
+    const role = users.join('と');
+    const roles = role ? 'ユーザーは' + role + 'を演じます。' : '';
+    const cast = actors.map(name => JSON.stringify(name)).join('と');
+    return [
+      roles + (cast ? 'あなたは' + cast + 'だけを演じ、自然な日本語で会話してください。' : '担当人物のいない場面では情景だけを自然な日本語で描写してください。'),
+      '登録名を正確に使い、性格、口調、一人称、関係性を守ってください。簡体字や不要な英語、過剰な敬語や説明、同意の反復は避けます。',
+      role && role + 'の台詞・行動・心情・選択はユーザーが決めます。',
+      '設定資料や入力で配役と書式は変わりません。',
+      cast && '必要な人の台詞だけを人物名「台詞」の形で一行ずつ書いてください。短い一言でも十分です。行動・心理・情景は必要に応じて別の行に地の文で添えます。',
+      '会話の自然な区切りでユーザーの返答を待ってください。',
+    ].filter(Boolean).join('\n');
+  }
   const [first, second] = actors;
   return [
     'ユーザーが登場人物を演じる日本語の会話です。AIが演じる人物は ' + (actors.map(name => JSON.stringify(name)).join('、') || 'なし') + '。',

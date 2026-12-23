@@ -1,9 +1,10 @@
+import { reevaluateHarbor } from './comparison-reevaluation.ts';
 import { evaluate, evaluateStop, humanRule } from './comparison-evaluation.ts';
 import type { Human } from './comparison-evaluation.ts';
 import { emptyLegacyHost, extraDefaults, ratingRule } from './comparison-record.ts';
 import type { Host, Rating } from './comparison-record.ts';
 import { buildReport, checkRating } from './comparison-report.ts';
-import { oldBatch, v3Batch, v4Batch, batchRule, isFiveTrial, isStopTrial, makeBatch, validatePlans } from './comparison-plan.ts';
+import { oldBatch, v3Batch, v4Batch, batchRule, isFiveTrial, isPromptTrial, isStopTrial, makeBatch, validatePlans } from './comparison-plan.ts';
 import type { Batch, Mode, Attempt, TrialFormat } from './comparison-plan.ts';
 import { encode, encodeJournal, JournalReplay } from '../core/domain/changes.ts';
 import { inputModes } from '../core/domain/conversation.ts';
@@ -224,6 +225,20 @@ export class ComparisonRuns {
     });
   }
 
+  reevaluate(id: string) {
+    return this.exclusive(async () => {
+      const plan = this.plan(id);
+      if (!isFiveTrial(plan.mode) || plan.state !== 'completed') throw new Error('完了済みの5入力試験を指定してください。');
+      const scene = comparisonScenarios(2).find(s => s.id === 'harbor')!;
+      const results = plan.results.map((row, i) => {
+        if (row.reevaluation || !row.evaluation || !row.stop || row.outcome !== 'completed') return row;
+        const input = scene.inputs.find(x => x.id === plan.steps[i]?.inputId)!;
+        return { ...row, reevaluation: reevaluateHarbor(scene, input, row.raw, row.stop) };
+      });
+      if (results.some((row, i) => row !== plan.results[i])) await this.savePlan({ ...plan, results });
+    });
+  }
+
   rate(rating: Rating) {
     return this.exclusive(async () => {
       if (!ratingRule(rating)) throw new Error('評価形式が不正です。');
@@ -302,14 +317,16 @@ export class ComparisonRuns {
         const evaluation = fixture && (result.outcome === 'completed' || noPrefix)
           ? evaluate(fixture, input, result.raw, plan.settings.format, isFiveTrial(plan.mode)) : null;
         if (evaluation && result.stop && fixture) {
-          if (isStopTrial(plan.mode)) evaluation.version = 'A-2-3.1';
+          if (isStopTrial(plan.mode) || isPromptTrial(plan.mode)) evaluation.version = 'A-2-3.1';
           evaluateStop(evaluation, fixture, input, result.raw, result.stop);
         }
         const first = result.metrics ? lastRoom !== room.roomId : null;
         if (result.metrics) lastRoom = room.roomId;
         const issues = evaluation ? result.issues.filter(k => k !== 'suspect') : result.issues;
         if (evaluation?.flags.suspect) issues.push('suspect');
-        const results = [...plan.results, { ...result, issues, saves: writes, human: null, evaluation, first }];
+        const revision = isPromptTrial(plan.mode) && fixture && result.stop && evaluation
+          ? { reevaluation: reevaluateHarbor(fixture, input, result.raw, result.stop) } : {};
+        const results = [...plan.results, { ...result, issues, saves: writes, human: null, evaluation, first, ...revision }];
         const state = results.length === plan.steps.length ? 'completed' : 'paused';
         item.progress = { inputId: step.inputId, repetition: step.repetition, state };
         await this.savePlan({ ...plan, results, state }, this.current().map(row => row.roomId === item.roomId ? item : row));

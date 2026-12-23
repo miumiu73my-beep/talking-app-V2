@@ -5,9 +5,9 @@ import { median } from '../diagnostics/metrics.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
 import type { Generation } from '../core/domain/conversation.ts';
-import { modes, isFiveTrial, isInputTrial, isStopTrial } from './comparison-plan.ts';
+import { modes, isFiveTrial, isInputTrial, isPromptTrial, isStopTrial } from './comparison-plan.ts';
 import type { Batch, TrialResult } from './comparison-plan.ts';
-import { criteria, fields } from './comparison-record.ts';
+import { criteria, promptCriteria, fields } from './comparison-record.ts';
 import type { Rating } from './comparison-record.ts';
 
 type Room = { roomId: string; scenarioId: string; scenarioVersion: number; inputs: ComparisonScenario['inputs'];
@@ -24,6 +24,7 @@ function describeResult(row?: TrialResult) {
   const reason = row?.outcome === 'completed' || row?.outcome === 'failed' ? null : row?.outcome;
   return {
     outcome: row?.outcome ?? 'unexecuted', raw: row?.raw ?? null, issues,
+    promptChars: metrics?.promptChars ?? null, systemChars: metrics?.systemChars ?? null,
     error: metrics?.error ?? null,
     stop: row?.stop ?? null, keptChars: row?.stop?.keptChars ?? null,
     stopReason: row?.stop && row.stop.reason !== 'sdk' ? row.stop.reason : metrics?.sdkFinish ? 'SDK/' + metrics.sdkFinish : reason ?? null,
@@ -85,9 +86,9 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     const result = plan.results[index];
     const details = describeResult(result ?? pending);
     const original = result?.evaluation ?? null;
-    const reevaluation = result?.outcome === 'completed' && !original
-      ? evaluate(scenario, input, result.raw, plan.settings.format) : null;
-    const assessment = original ?? reevaluation;
+    const reevaluation = result?.reevaluation ?? (result?.outcome === 'completed' && !original
+      ? evaluate(scenario, input, result.raw, plan.settings.format) : null);
+    const assessment = reevaluation ?? original;
     const human = result?.human ?? null;
     const differences = (source: Partial<Record<typeof checks[number], boolean | null>>) =>
       checks.filter(k => human?.[k] != null && source[k] != null && human[k] !== source[k]);
@@ -104,7 +105,7 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
       repetition: step.repetition, provisional: !!pending, ...details };
   }));
   return { schema: 3, missing: 'null は未取得・対象外', conditions, trials, summaries: summarizeTrials(trials, ratings),
-    criteria: [...criteria], ratings };
+    criteria: [...criteria], promptCriteria: [...promptCriteria], ratings };
 }
 
 type Trial = ReturnType<typeof describeResult> & {
@@ -128,7 +129,7 @@ function rate(values: (boolean | null)[]) {
 
 function summarize(group: Trial[], ratings: Rating[]) {
   const members = new Set(group.map(r => r.batch + '/' + r.step));
-  const preferences = [0, 4].map(index => {
+  const preferences = [0, 4, 1, 2, 3, 5, 6, 7].map(index => {
     let wins = 0, ties = 0, losses = 0;
     for (const rating of ratings) {
       const choice = rating.choices[index];
@@ -141,7 +142,7 @@ function summarize(group: Trial[], ratings: Rating[]) {
         else losses++;
       }
     }
-    return { criterion: criteria[index]!, wins, ties, losses };
+    return { criterion: promptCriteria[index]!, wins, ties, losses };
   });
   const attempted = group.filter(r => r.outcome !== 'unexecuted');
   const ok = attempted.filter(r => r.outcome === 'completed');
@@ -149,6 +150,8 @@ function summarize(group: Trial[], ratings: Rating[]) {
   const errors = attempted.length - ok.length - interrupted;
   return {
     preferences,
+    promptChars: distribution(ok.map(r => r.promptChars)), systemChars: distribution(ok.map(r => r.systemChars)),
+    pace: rate(ok.map(r => r.issues.includes('pace'))),
     keptChars: distribution(ok.map(r => r.keptChars)),
     automatic: rate(ok.map(r => r.stop ? r.stop.reason !== 'sdk' : null)),
     requested: rate(attempted.map(r => r.stop ? r.stop.requestedAt !== null : null)),
@@ -157,12 +160,12 @@ function summarize(group: Trial[], ratings: Rating[]) {
     speakers: distribution(ok.map(r => r.speakers)), questions: distribution(ok.map(r => r.questions)),
     lengths: [500, 600, 700].map(limit => rate(ok.map(r => r.outputChars === null ? null : r.outputChars > limit))),
     directionCompliance: rate(ok.map(r => {
-      const failed = (r.original ?? r.reevaluation)?.flags.direction;
+      const failed = (r.reevaluation ?? r.original)?.flags.direction;
       return failed == null ? null : !failed;
     })),
     reevaluated: ok.filter(r => r.reevaluation).length,
     evaluations: checks.map(key => ({
-      key, auto: rate(ok.map(r => (r.original ?? r.reevaluation)?.flags[key] ?? null)),
+      key, auto: rate(ok.map(r => (r.reevaluation ?? r.original)?.flags[key] ?? null)),
       human: rate(ok.map(r => r.human?.[key] ?? null)),
       different: ok.filter(r => r.discrepancies.includes(key)).length,
       originalDifferent: ok.filter(r => r.originalDifferences.includes(key)).length,
@@ -202,7 +205,7 @@ export function* pairs(report: Report) {
       conditionValues(other).some((v, i) => v !== null && left[i] != null && v !== left[i]));
     different.set(c.name, new Set(matches.map(row => row.name)));
   }
-  const priority = (r: Row) => isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const priority = (r: Row) => isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
   const matched = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
     ...c, settings: { ...c.settings, format: '', promptVersion: null },
   }))]));
@@ -212,12 +215,16 @@ export function* pairs(report: Report) {
   const sameInput = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
     ...c, settings: { ...c.settings, stopVersion: null },
   }))]));
+  const sameExceptPrompt = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
+    ...c, settings: { ...c.settings, promptVersion: null },
+  }))]));
   const eligible = report.trials.filter(r => !r.provisional && r.outcome === 'completed' && r.raw &&
     different.get(r.condition)?.size).sort((a, b) => priority(b) - priority(a));
   for (const [i, a] of eligible.entries()) {
     for (let j = i + 1; j < eligible.length; j++) {
       const b = eligible[j]!;
       if (priority(a) !== priority(b)) continue;
+      if (isPromptTrial(a.mode) && (a.mode === b.mode || sameExceptPrompt.get(a.condition) !== sameExceptPrompt.get(b.condition))) continue;
       if (isStopTrial(a.mode) && (a.mode === b.mode || sameInput.get(a.condition) !== sameInput.get(b.condition))) continue;
       if (isInputTrial(a.mode) && (a.mode === b.mode || sameOutput.get(a.condition) !== sameOutput.get(b.condition))) continue;
       if (a.mode === 'contrast' && (a.repetition !== b.repetition ||
@@ -231,8 +238,9 @@ export function* pairs(report: Report) {
   }
 }
 export function checkRating(report: Report, rating: Rating) {
-  if (rating.choices.length === criteria.length) {
-    for (const [a, b] of pairs(report)) if (pairKey(a, b) === pairKey(rating.a, rating.b)) return;
+  for (const [a, b] of pairs(report)) {
+    const expected = isPromptTrial(a.mode) ? promptCriteria : criteria;
+    if (rating.choices.length === expected.length && pairKey(a, b) === pairKey(rating.a, rating.b)) return;
   }
   throw new Error('対象外または評価済みの組です。');
 }

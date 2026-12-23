@@ -623,3 +623,88 @@ test('A-2-3 stop trials preserve ten matching payloads, raw and retained judgeme
   assert.equal(saved.trials[5].original.flags.falseStop, null);
   for (const format of ['md','csv','json']) assert.match(comparisonFile(saved, format).content, /A-2-3.1/);
 });
+
+test('A-2-4 prompt pilot freezes everything except instructions, persists counts and pairs only matching trials', async t => {
+  const { open, requests } = setup(t, async () => reply('凪「雾が濃いですね🌊」'));
+  const { runs, runner } = await open();
+  await assert.rejects(runs.prepare('promptCurrent', '', '', samplerHost('A')));
+  for (const mode of ['promptLegacy', 'promptCurrent']) {
+    const id = await runs.prepare(mode, 'other', '', undefined, 1, 'number');
+    await runner.play(id, true);
+  }
+  const fresh = (await open()).runs;
+  const report = fresh.report();
+  assert.equal(requests.length, 10);
+  const [older, newer] = report.conditions;
+  assert.equal(older.settings.promptVersion, 'A-2-1.1');
+  assert.equal(newer.settings.promptVersion, 'A-2-4.1');
+  assert.deepEqual({ ...older.settings, promptVersion: 'A-2-4.1' }, newer.settings);
+  assert.deepEqual(older.host, samplerHost('B'));
+  assert.deepEqual(older.host, newer.host);
+  assert.equal(older.settings.context, 8192);
+  assert.equal(older.settings.inputVersion, 'A-2-2.1');
+  assert.equal(older.settings.stopVersion, 'A-2-3.1');
+  assert.equal(older.settings.format, 'natural');
+  const order = ['dialogue','action','thought','direction','free'];
+  assert.deepEqual(report.trials.map(row => row.inputMode), [...order, ...order]);
+  for (const [i, row] of report.trials.entries()) {
+    const request = requests[i];
+    assert.equal(row.promptChars, request.reduce((n, m) => n + Array.from(m.content).length, 0));
+    assert.equal(row.systemChars, Array.from(request[0].content).length);
+    assert.equal(row.exactInputTokens, null);
+    assert.equal(row.exactOutputTokens, null);
+    assert.equal(row.original.version, 'A-2-3.1');
+    assert.equal(row.original.flags.language, false);
+    assert.equal(row.reevaluation.version, 'A-2-4.1');
+    assert.equal(row.reevaluation.flags.language, true);
+    assert.equal(row.stop.version, 'A-2-3.1');
+    if (i >= 5) {
+      assert.deepEqual(request.slice(1), requests[i - 5].slice(1));
+      assert.ok(row.promptChars < report.trials[i - 5].promptChars);
+      assert.match(request[0].content, /会話の自然な区切り/);
+      assert.doesNotMatch(request[0].content, /書式例/);
+    }
+  }
+  for (const s of report.summaries.filter(row => row.by === 'all')) {
+    assert.equal(s.systemChars.n, 5);
+    assert.equal(s.reevaluated, 5);
+    assert.equal(s.evaluations.find(e => e.key === 'language').auto.count, 5);
+  }
+  assert.equal([...pairs(report)].length, 5);
+  const changed = structuredClone(report);
+  changed.conditions[1].host.dynamicRange = 0;
+  assert.equal([...pairs(changed)].length, 0);
+  const rating = { a: { batch: 0, step: 0 }, b: { batch: 1, step: 0 }, choices: ['A','B','tie','B','A','skip','B','tie'] };
+  await fresh.rate(rating);
+  const saved = (await open()).runs.report();
+  assert.equal(saved.ratings[0].choices[6], 'B');
+  assert.equal(saved.summaries[0].preferences.find(p => p.criterion === '会話の自然な進行').losses, 1);
+  assert.equal([...pairs(saved)].length, 4);
+  for (const ext of ['md','csv','json']) {
+    const text = comparisonFile(saved, ext).content;
+    assert.match(text, /A-2-4.1/);
+    assert.match(text, /プロンプト文字数|promptChars/);
+    assert.doesNotMatch(text, /estimatedInputTokens|会話の自然な区切りでユーザー/);
+  }
+});
+
+test('optional A-2-4 re-evaluation preserves historical text, measurements, human judgements and original verdicts', async t => {
+  const { open, requests } = setup(t, async () => reply('凪「雾が出ています」'));
+  const { runs, runner } = await open();
+  const id = await runs.prepare('stopCurrent', '', '');
+  await runner.play(id, true);
+  const flags = runs.trials()[0].results[0].evaluation.flags;
+  await runs.review(id, 0, { ...flags, language: true, unnatural: 1 });
+  const before = runs.trials()[0].results;
+  assert.equal(runs.report().trials[0].reevaluation, null);
+  await runs.reevaluate(id);
+  const fresh = (await open()).runs;
+  await fresh.reevaluate(id);
+  const after = fresh.trials()[0].results;
+  assert.deepEqual(after.map(({ reevaluation, ...rest }) => rest), before);
+  assert.equal(after[0].reevaluation.flags.language, true);
+  const result = fresh.report().trials[0];
+  assert.ok(result.originalDifferences.includes('language'));
+  assert.ok(!result.discrepancies.includes('language'));
+  assert.equal(requests.length, 5);
+});

@@ -8,11 +8,17 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 [A-2-1の実機評価](docs/step-a-2-1-device.md)を暫定合格とし、[A-2-2 ユーザー入力方式](docs/step-a-2-2.md)を実装しました。
 
-[A-2-2の実機評価](docs/step-a-2-2-device.md)で新入力を暫定採用し、[A-2-3 生成停止・出力長制御](docs/step-a-2-3.md)を実装しました。実機比較の結果待ちです。
+[A-2-2の実機評価](docs/step-a-2-2-device.md)で新入力を暫定採用し、[A-2-3 生成停止・出力長制御](docs/step-a-2-3.md)を実装しました。
 
-**[A-2-3 Layla用ZIP](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-2-3/talking-novel-v2-a-2-3-layla.zip)** ・ [10生成の実機操作手順](docs/step-a-2-3-guide.md)
+[A-2-3の実機評価](docs/step-a-2-3-device.md)で停止A-2-3.1を暫定採用し、[A-2-4 プロンプトの簡素化](docs/step-a-2-4.md)を実装しました。新プロンプトの実機結果待ちです。
 
-「診断」→「比較試験」→「停止処理を比較」で「旧停止 R11で5回」「新停止 A-2-3.1で5回」の順に実行します。「港の朝」v2、自然文、入力A-2-2.1、プロンプトA-2-1.1は共通です。Layla本体のDRY multiplier 0、動的温度幅0.5を維持します。
+**[A-2-4 Layla用ZIP](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-2-4/talking-novel-v2-a-2-4-layla.zip)** ・ [10生成の実機操作手順](docs/step-a-2-4-guide.md)
+
+「診断」→「比較試験」→「プロンプトを比較」で「旧プロンプト A-2-1.1で5回」「新プロンプト A-2-4.1で5回」の順に実行します。「港の朝」v2、自然文、入力A-2-2.1、停止A-2-3.1、アプリ文脈長8192は共通です。Layla本体のDRY multiplier 0、動的温度幅0.5を維持します。
+
+通常の自然文チャットでは配役から簡潔な指示を組み立て、人物設定や履歴を維持します。試験では送信文字数と停止記録を比較し、自動判定・再評価・任意の人手評価を分けて保存します。
+
+[旧配布版のLayla用ZIP（A-2-3）](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-2-3/talking-novel-v2-a-2-3-layla.zip) ・ [当時の操作手順](docs/step-a-2-3-guide.md)
 
 自然文ではユーザーへの返答待ちやユーザー専用の台詞を検出し、採用候補と受信原文を分けます。通常の返信量は200〜350字前後を目安とし、句点や台詞の終端を優先します。SDKの終了を確認できない場合は再送できません。候補の短縮だけでは推論時間の短縮は判断できません。
 

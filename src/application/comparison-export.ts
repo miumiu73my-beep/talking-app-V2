@@ -8,16 +8,17 @@ import type { Report, Row } from './comparison-report.ts';
 type Summary = Report['summaries'][number];
 type Condition = Report['conditions'][number];
 export const rates = { success: '成功', violation: '操作権違反（当初）', suspected: '代筆疑い（当初）',
-  directionCompliance: '進行指示の遵守（参考）',
+  pace: '原文の進行警告（反復・長い展開など）', directionCompliance: '進行指示の遵守（参考）',
   automatic: '自動停止・候補短縮（成功分）', requested: '停止要求（実行分）', endedAfterRequest: '要求後SDK終了（要求分）',
   validFormat: '形式遵守', identified: '話者識別' };
-export const measures = { totalMs: '総生成 ms', ttftMs: 'TTFT ms',
+export const measures = { promptChars: 'プロンプト文字数（送信全文）', systemChars: 'システム指示文字数（設定含む）',
+  totalMs: '総生成 ms', ttftMs: 'TTFT ms',
   firstTtftMs: '初回TTFT ms', continuousTtftMs: '連続TTFT ms', speakers: '台詞の話者数', questions: '質問数（疑問符）', outputChars: '出力文字数', keptChars: '採用候補文字数',
   charsPerSecond: '文字/秒', tokensPerSecond: 'トークン/秒', saveMs: '保存 ms' };
-export const basis = '停止比較・入力比較は各5件、形式比較は各3件、旧重点試験は各8件の暫定比較です。因果関係は判断できません。盲検の集計はスキップを除いた対比較の組数です。' +
-  '初回は開始・再開・場面切替直後。旧記録の初回区分は未取得。追加評価は旧記録の再評価を含み、違反確定は操作権の規則判定のみ。' +
+export const basis = 'プロンプト比較・停止比較・入力比較は各5件、形式比較は各3件、旧重点試験は各8件の暫定比較です。因果関係は判断できません。盲検の集計はスキップを除いた対比較の組数です。' +
+  '初回は開始・再開・場面切替直後。旧記録の初回区分は未取得。再評価がある試行の追加評価は再評価を集計。原文の進行警告は採用候補の質問後の継続とは別の指標。違反確定は操作権の規則判定のみ。' +
   '成功率は実行済み全件が母数。失敗に時間切れ・予算超過、中断に手動停止を含む。品質・生成性能は成功分、保存は実行分のうち取得できた件数 n で集計。';
-export const scope = '保存時間は試行内の入力・送信準備・送信印・候補の一括更新と再読込確認の合計。進捗更新は対象外。速度は受信原文と最初の本文から終了までの時間で計算。候補の短縮だけでは高速化を示さない。停止要求後のSDK終了は因果関係を示さない。SDK/stop はSDKの終了区分で、モデル内部の停止理由は未取得。';
+export const scope = 'プロンプトは送信した全メッセージ本文の文字数。システム指示はその内数。トークン数は正確な値のみ。保存時間は試行内の入力・送信準備・送信印・候補の一括更新と再読込確認の合計。進捗更新は対象外。速度は受信原文と最初の本文から終了までの時間で計算。候補の短縮だけでは高速化を示さない。停止要求後のSDK終了は因果関係を示さない。SDK/stop はSDKの終了区分で、モデル内部の停止理由は未取得。';
 export const keys = <T extends object>(value: T) => Object.keys(value) as (keyof T)[];
 export const numberText = (n: number | null) => n === null ? missing : String(Math.round(n * 100) / 100);
 export function conditionText(c: Pick<Condition, 'settings' | 'host'> & Partial<Pick<Condition, 'sampler'>>, sampler = c.sampler) {
@@ -34,12 +35,15 @@ export function trialText(row: Row) {
     '終了 ' + (row.stopReason ?? row.error ?? missing), ...keys(measures).map(k => measures[k] + ' ' + numberText(row[k]))].join(' ／ ');
 }
 export function assessmentText(row: Row) {
-  const e = row.original ?? row.reevaluation;
+  const e = row.reevaluation ?? row.original;
   if (!e) return '';
   const warnings = checks.filter(k => k !== 'control' && k !== 'keptControl' && e.flags[k]).map(k => labels[k]);
   const kept = (v: boolean | null | undefined) => v == null ? missing : v ? 'あり' : 'なし';
   return [row.stop ? '採用候補の操作権違反 ' + kept(e.flags.keptControl) + '・代筆疑い ' + kept(e.flags.keptSuspect) : '',
-    (row.original ? '記録時' : '再評価') + ' ' + e.version,
+    (row.reevaluation ? '再評価' : '記録時') + ' ' + e.version,
+    ...(row.original && row.reevaluation ? ['当初 ' + row.original.version + ' からの変更 ' +
+      (checks.filter(k => row.original?.flags[k] !== e.flags[k]).map(k => labels[k]).join('・') || 'なし')] : []),
+    '原文の進行警告 ' + (row.issues.includes('pace') ? 'あり' : 'なし'),
     '自動判定 ' + ([e.flags.control && '操作権違反', e.unknownSpeaker && '話者不明'].filter(Boolean).join('・') || '該当なし'),
     '参考警告 ' + (warnings.join('・') || 'なし'),
     '簡体字候補 ' + e.simplifiedChars + '字', row.first == null ? '初回区分未取得' : row.first ? '初回' : '連続',
@@ -116,7 +120,7 @@ function markdown(report: Report) {
   for (const c of report.conditions) {
     const group = report.trials.filter(r => r.condition === c.name && r.outcome !== 'unexecuted');
     const problem = (r: Row) => r.outcome !== 'completed' || r.issues.length || r.provisional ||
-      checks.some(k => (r.original ?? r.reevaluation)?.flags[k] || r.human?.[k]);
+      checks.some(k => (r.reevaluation ?? r.original)?.flags[k] || r.human?.[k]);
     const ok = group.filter(r => !problem(r));
     const problems = group.filter(problem);
     for (const [title, row] of [['代表例（最初の警告なし）', ok[0]],
@@ -169,7 +173,7 @@ function csv(report: Report) {
 export function comparisonFile(report: Report, format: 'md' | 'csv' | 'json'): TextFile {
   const content = format === 'md' ? markdown(report) : format === 'csv' ? csv(report) :
     JSON.stringify({ ...report, basis, scope,
-      provenance: 'host は手動登録または停止比較・入力比較・形式比較・重点試験の記録用プリセット。Layla本体の設定は自動変更・取得していません。Layla版のみ laylaSource を参照。batch と step は0始まり。ratings の A・B は a・b に対応し、プリセット名とは無関係。' }, null, 2);
+      provenance: 'host は手動登録またはプロンプト比較・停止比較・入力比較・形式比較・重点試験の記録用プリセット。Layla本体の設定は自動変更・取得していません。Layla版のみ laylaSource を参照。batch と step は0始まり。プロンプト比較の盲検は promptCriteria、それ以外は criteria の順。original は当初判定、reevaluation は再評価。ratings の A・B は a・b に対応し、プリセット名とは無関係。' }, null, 2);
   return { name: 'talking-novel-comparison-' + Date.now() + '.' + format, content,
     mime: format === 'json' ? 'application/json' : 'text/plain' };
 }

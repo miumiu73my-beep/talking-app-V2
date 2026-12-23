@@ -1,7 +1,8 @@
+import { isPromptTrial } from '../application/comparison-plan.ts';
 import { checks, labels, stopLabels } from '../application/comparison-evaluation.ts';
 import type { Human } from '../application/comparison-evaluation.ts';
 import type { Host } from '../application/comparison-record.ts';
-import { criteria, emptyHost, fields, hostRule } from '../application/comparison-record.ts';
+import { criteria, promptCriteria, emptyHost, fields, hostRule } from '../application/comparison-record.ts';
 import type { Rating } from '../application/comparison-record.ts';
 import { basis, comparisonFile, conditionText, keys, scope, tables } from '../application/comparison-export.ts';
 import { pairs } from '../application/comparison-report.ts';
@@ -48,7 +49,7 @@ export function registration(change: () => void) {
 export function reviewForm(row: Row, save: (human: Human) => void) {
   const box = element('fieldset', undefined, 'comparison-review');
   box.append(element('legend', '人手判定（任意）'));
-  const assessment = row.original ?? row.reevaluation;
+  const assessment = row.reevaluation ?? row.original;
   if (row.stop) box.append(element('p', '返却・継続・過剰生成・切断・誤停止は採用候補で判定。過剰生成の参考値は500字超。その他は「採用候補」とある項目以外は原文を判定。'));
   const entries = checks.filter(key => row.stop || !(key in stopLabels)).map(key => {
     const select = element('select');
@@ -139,7 +140,7 @@ function blind(pair: readonly [Row, Row], save: (rating: Rating) => void) {
   }
   dialog.append(element('h2', a.title), element('p', '固定入力　' + a.body), texts,
     element('p', '左右のA・Bはプリセット名と無関係です。項目ごとにより良い方を選んでください。未選択の項目はスキップします。'));
-  const controls = criteria.map(name => {
+  const controls = (isPromptTrial(a.mode) ? promptCriteria : criteria).map(name => {
     const select = element('select');
     for (const [key, text] of [['skip', 'スキップ'], ['A', 'A'], ['B', 'B'], ['tie', '同等']] as const) {
       select.add(new Option(text, key));

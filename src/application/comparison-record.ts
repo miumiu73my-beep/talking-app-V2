@@ -50,18 +50,24 @@ export const fields = {
   maxTokens: '最大出力トークン', seed: 'Seed', device: '端末機種', os: 'OSと版', layla: 'Layla版',
 } satisfies Record<Exclude<keyof Host, 'laylaSource'>, string>;
 
-export const measurement = object({
+const metrics = {
   ttftMs: nullable(duration), totalMs: nullable(duration), firstEventMs: nullable(duration),
   charsPerSecond: nullable(duration), tokensPerSecond: nullable(duration),
   exactInputTokens: nullable(integer), exactOutputTokens: nullable(integer),
   error: nullable(oneOf('timeout', 'context-changed', 'generation-error')),
   identified: nullable(boolean), sdkFinish: nullable(oneOf('stop', 'tool_calls')),
-});
+};
+const previous = object(metrics);
+const counted = object({ ...metrics, promptChars: integer, systemChars: integer });
+export const measurement: Rule<Shape<typeof previous> & { promptChars?: number; systemChars?: number }> =
+  (value): value is Shape<typeof measurement> => previous(value) || counted(value);
 export function measure(event: GenerationReport): Shape<typeof measurement> {
   const m = generationMetric({ outcome: event.outcome, request: event.generation.request, prior: event.prior,
     output: event.generation.raw, timing: event.timing, exactTokens: event.exactTokens });
   const error = event.generation.error;
   return { error: error === 'timeout' || error === 'context-changed' || error === 'generation-error' ? error : null,
+    promptChars: m.inputChars,
+    systemChars: event.generation.request.reduce((n, message) => message.role === 'system' ? n + Array.from(message.content).length : n, 0),
     ttftMs: m.ttftMs, totalMs: m.totalMs, firstEventMs: m.firstEventMs,
     charsPerSecond: m.charsPerSecond, tokensPerSecond: m.tokensPerSecond,
     exactInputTokens: m.exactInputTokens, exactOutputTokens: m.exactOutputTokens,
@@ -70,6 +76,7 @@ export function measure(event: GenerationReport): Shape<typeof measurement> {
 export const writes = array(duration);
 
 export const criteria = ['日本語の自然さ', 'キャラクターの口調', '役割の遵守', '心理・情景描写の適切さ', '冗長性の少なさ', '総合的な好み'];
+export const promptCriteria = [...criteria, '会話の自然な進行', '一人称の一貫性'];
 const ref = object({ batch: integer, step: integer });
 export const ratingRule = object({ a: ref, b: ref, choices: array(oneOf('A', 'B', 'tie', 'skip')) });
 export type Rating = Shape<typeof ratingRule>;

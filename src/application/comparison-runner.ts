@@ -8,8 +8,8 @@ import type { Attempt, TrialResult } from './comparison-plan.ts';
 import type { LlmPort } from './ports/llm.ts';
 import type { ComparisonRuns } from './comparison-runs.ts';
 import type { Generation } from '../core/domain/conversation.ts';
-export { counts, modes, formats, isFiveTrial, isInputTrial, inputTrials, stopTrials } from './comparison-plan.ts';
-export type { StopTrial, InputTrial, Mode, TrialFormat, Batch, TrialResult } from './comparison-plan.ts';
+export { counts, modes, formats, isFiveTrial, isInputTrial, inputTrials, stopTrials, promptTrials } from './comparison-plan.ts';
+export type { FiveTrial, PromptTrial, StopTrial, InputTrial, Mode, TrialFormat, Batch, TrialResult } from './comparison-plan.ts';
 
 function result(chat: ChatGeneration, scope: { roomId: string; branchId: string }, candidate: Generation, metrics: TrialResult['metrics'] = null): Attempt {
   const review = chat.review(scope, candidate.id, candidate.raw);
@@ -65,7 +65,10 @@ export class ComparisonRunner {
       await this.runs.execute(id, async (saves, scope, input, messageId) => {
         let metrics: TrialResult['metrics'] = null;
         const engine = new Generate(this.llm, saves, { report: event => { metrics = measure(event); } });
-        const chat = new ChatGeneration(engine, saves, { inputVersion: expected.inputVersion, stopVersion: expected.stopVersion });
+        const chat = new ChatGeneration(engine, saves, {
+          ...(expected.promptVersion === 'R11' ? {} : { promptVersion: expected.promptVersion }),
+          inputVersion: expected.inputVersion, stopVersion: expected.stopVersion,
+        });
         const { settings } = batch;
         chat.setMode(scope, expected.format);
         if (chat.mode(scope) !== settings.format || chat.quality(scope).preset !== settings.preset ||

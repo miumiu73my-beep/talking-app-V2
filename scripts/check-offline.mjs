@@ -770,6 +770,7 @@ const send=button("送信",chat); send.click(); send.click();`);
       assert.ok(formats.trials.slice(-6).every(t => t.validFormat && t.identified && t.input === 'harbor-dialogue'));
       assert.ok(formats.trials.slice(-3).every(t => t.raw.includes('凪「足元に注意しましょう」')));
       console.log('Matched number/natural trials and JSON verified.');
+      await evaluate(setup + 'group("過去の停止・入力方式比較",panel).open=true;');
       const beforeInputs = generationRequests.length;
       for (const label of ['旧入力 R11', '新入力 A-2-2.1']) {
         await evaluate(setup + 'button("' + label + 'で5回",panel).click();');
@@ -818,6 +819,36 @@ const send=button("送信",chat); send.click(); send.click();`);
         r.stop.afterRequest === '\n海斗「遅延の断片」\n藍「はい」' && r.original.flags.control && !r.original.flags.keptControl));
       assert.equal(stopRows[5].human.falseStop, false);
       console.log('Stop comparison: 10 matched requests, 5 correlated cancels, post-request content, SDK ends and independent review verified.');
+      await evaluate(setup + 'button("当初判定を残して再評価（A-2-4.1）",panel).click();');
+      await until(setup + 'return panel.innerText.includes("再評価を別に保存しました");', 'stop re-evaluation missing');
+      const beforePrompts = generationRequests.length;
+      assert.equal(beforePrompts, beforeStops + 10);
+      for (const label of ['旧プロンプト A-2-1.1', '新プロンプト A-2-4.1']) {
+        await evaluate(setup + 'button("' + label + 'で5回",panel).click();');
+        await until(setup + 'return panel.innerText.includes("' + label + '・自然文方式　5 / 5 件保存済み") && !button("診断に戻る",panel).disabled;',
+          'prompt comparison ' + label, 1200);
+      }
+      const prompts = generationRequests.slice(beforePrompts).map(r => JSON.parse(r.data).messages);
+      assert.equal(prompts.length, 10);
+      assert.deepEqual(prompts.slice(0, 5), inputs.slice(5));
+      assert.deepEqual(prompts.slice(0, 5).map(m => m.slice(1)), prompts.slice(5).map(m => m.slice(1)));
+      assert.ok(prompts.slice(5).every(m => m[0].content.includes('会話の自然な区切り') && m[0].content.length < prompts[0][0].content.length));
+      await evaluate(setup + 'button("条件を伏せて比較",panel).click();');
+      assert.ok(await evaluate('const d=document.querySelector("dialog[open]");return d.querySelectorAll("select").length===8 && !/A-2-|プロンプト/.test(d.innerText);'));
+      await evaluate('const d=document.querySelector("dialog[open]"); choose("会話の自然な進行","同等",d); button("評価を保存",d).click();');
+      await until(setup + 'return !button("診断に戻る",panel).disabled && panel.innerText.includes("評価済み 2組");', 'prompt blind rating');
+      await evaluate(setup + 'button("JSONを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'export prompts', 300);
+      const checked = JSON.parse([...files].filter(([name]) => name.endsWith('.json')).at(-1)[1].toString('utf8'));
+      assert.equal(checked.ratings.at(-1).choices[6], 'tie');
+      assert.equal(checked.trials.at(-15).human.falseStop, false);
+      assert.deepEqual(checked.trials.at(-15).original, stopRows[5].original);
+      assert.equal(checked.trials.at(-15).reevaluation.version, 'A-2-4.1');
+      assert.deepEqual(checked.conditions.slice(-2).map(c => c.settings.promptVersion), ['A-2-1.1','A-2-4.1']);
+      assert.ok(checked.trials.slice(-10).every((r,i) => r.stop.version === 'A-2-3.1' && r.reevaluation.version === 'A-2-4.1' &&
+        r.systemChars === Array.from(prompts[i][0].content).length && r.promptChars === prompts[i].reduce((n,m) => n + Array.from(m.content).length,0) &&
+        r.exactInputTokens === null && r.exactOutputTokens === null));
+      console.log('Prompt comparison: identical inputs and stop settings, shorter instructions, versioned review, blind ratings and exact character counts verified.');
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');
       acceptDialog = false;

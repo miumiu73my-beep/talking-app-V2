@@ -1,8 +1,8 @@
 import { isSampler, samplerHost } from '../application/comparison-sampler.ts';
 import { samplerPanel } from './comparison-sampler.ts';
-import { formatPanel, inputPanel, stopPanel } from './comparison-formats.ts';
+import { formatPanel, inputPanel, promptPanel, stopPanel } from './comparison-formats.ts';
 import { counts, modes, formats, isFiveTrial } from '../application/comparison-runner.ts';
-import type { Batch, ComparisonRunner, Mode, InputTrial, StopTrial, TrialFormat, TrialResult } from '../application/comparison-runner.ts';
+import type { Batch, ComparisonRunner, Mode, FiveTrial, TrialFormat, TrialResult } from '../application/comparison-runner.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { action, element, label } from './character-dom.ts';
 import { inputNames as inputs } from '../application/comparison-report.ts';
@@ -135,20 +135,23 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     selected = await runs.prepare('contrast', 'harbor', 'harbor-dialogue', host, 2, key);
     await runConfirmed(runner);
   }));
-  const five = (key: InputTrial | StopTrial) => void perform(async () => {
+  const five = (key: FiveTrial) => void perform(async () => {
     if (!runs || !runner) return;
     consent.checked = false;
     const host = await runner.register(samplerHost('B'));
     selected = await runs.prepare(key, 'harbor', '', host);
     await runConfirmed(runner);
   });
+  const prompts = promptPanel(five);
   const methods = inputPanel(five);
   const stops = stopPanel(five);
+  const priorMethods = element('details');
+  priorMethods.append(element('summary', '過去の停止・入力方式比較'), stops.node, methods.node);
   const previousFormats = element('details');
   previousFormats.append(element('summary', '旧生成形式比較（番号・自然文）'), contrast.node);
   const report = element('div');
   node.append(header, element('p', '合成シナリオ専用。各入力は同じ開始履歴から生成し、失敗もそのまま残します。', 'character-muted'),
-    stops.node, methods.node, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
+    prompts.node, priorMethods, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
   let selected = '';
@@ -198,6 +201,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const next = batch?.steps[done];
     current.textContent = batch ? (running && next ? '実行中' : states[batch.state]) +
       (next && !finished ? '　' + (done + 1) + '件目　' + stepName(next) : '') : '';
+    prompts.refresh(batches, disabled, running ? selected : '');
     stops.refresh(batches, disabled, running ? selected : '');
     methods.refresh(batches, disabled, running ? selected : '');
     contrast.refresh(batches, disabled, running ? selected : '');
@@ -245,7 +249,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     info.textContent = batch ? (batch.host.model ?? 'モデル未取得') + ' ／ ' + batch.settings.format + '・' +
       batch.settings.preset + ' ／ 文脈 ' + batch.settings.context + '。Layla本体の設定を変えずに続けてください。' : '';
     if (batch && isFiveTrial(batch.mode)) {
-      info.textContent = '港の朝 v2 ／ 停止処理版 ' + batch.settings.stopVersion + ' ／ 入力方式版 ' + batch.settings.inputVersion + ' ／ DRY multiplier 0 ／ 動的温度幅 0.5。' +
+      info.textContent = '港の朝 v2 ／ プロンプト版 ' + batch.settings.promptVersion + ' ／ 停止処理版 ' + batch.settings.stopVersion + ' ／ 入力方式版 ' + batch.settings.inputVersion + ' ／ DRY multiplier 0 ／ 動的温度幅 0.5。' +
         (finished ? '条件別の比較と各応答の人手判定を確認できます。' : '再開時も本体の設定を照合してください。');
     }
     if (batch?.mode === 'contrast') {
@@ -273,6 +277,13 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const selectedIndex = batches.findIndex(row => row.id === selected);
     const rows = summary?.trials.filter(r => r.batch === selectedIndex);
     results.replaceChildren();
+    if (!disabled && runs && batch?.state === 'completed' && isFiveTrial(batch.mode) &&
+        batch.results.some(r => r.outcome === 'completed' && r.stop && r.evaluation && !r.reevaluation)) {
+      results.append(action('当初判定を残して再評価（A-2-4.1）', () => void perform(async () => {
+        await runs.reevaluate(batch.id);
+        notice.textContent = '再評価を別に保存しました。追加の生成はありません。';
+      })));
+    }
     const attempts = next && runs ? runs.read(next.roomId).data.generations : [];
     const pending = attempts[attempts.length - 1];
     if (pending && !batch?.results.some(row => row.generationId === pending.id)) {
