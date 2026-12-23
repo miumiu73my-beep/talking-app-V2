@@ -327,7 +327,7 @@ export class Saves {
     for (const candidate of this.durable.data.generations) {
       if (candidate.roomId !== message.roomId || candidate.branchId !== message.branchId || candidate.deletedAt || !candidate.turn) continue;
       const input = candidate.turn.inputs.find(link => link.messageId === message.id);
-      const wire = input && candidate.request[input.requestIndex];
+      const wire = input && input.requestIndex !== null && candidate.request[input.requestIndex];
       if (!wire || candidate.turn.dispatch === 'prepared' || candidate.nativeEnd === 'not-started') continue;
       first ??= { ...wire };
       if (candidate.turn.dispatch === 'responded') return { status: 'responded' as const, wire: first };

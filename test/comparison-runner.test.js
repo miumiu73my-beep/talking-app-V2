@@ -809,3 +809,60 @@ test('suite rejects changed inference settings before sending', async t => {
   await assert.rejects(runs.prepare('suiteA','','',{...samplerHost('B'), temperature:0.4}));
   assert.equal(requests.length,0);
 });
+
+test('A-2-6 chains five real prefixes per policy across restart and audits the wire separately from replies', async t => {
+  const { open, requests } = setup(t, async i => reply('凪「模擬' + i + '」'));
+  const { runs, runner } = await open();
+  const p2 = await runs.prepare('P2', '', '');
+  await runner.play(p2, true, () => runner.pause());
+  const fresh = await open();
+  await fresh.runner.play(await fresh.runs.prepare('P1', '', ''), true);
+  await fresh.runner.play(p2, true);
+  await assert.rejects(fresh.runs.prepare('P1', '', ''), /各条件1回/);
+  const report = (await open()).runs.report();
+  assert.equal(requests.length,20);
+  assert.equal(report.trials.length,20);
+  assert.equal([...pairs(report)].length,10);
+  assert.equal(report.trials[1].privacy.order,12);
+  for (const c of report.conditions) {
+    assert.deepEqual([c.settings.format,c.settings.promptVersion,c.settings.inputVersion,c.settings.stopVersion],
+      ['natural','A-2-4.1','A-2-2.1','A-2-3.1']);
+    assert.deepEqual(c.host,samplerHost('B'));
+  }
+  for (const [i,row] of report.trials.entries()) {
+    const { audit, order, thought, marker, neutralContinuation } = row.privacy;
+    const wire = requests[order - 1];
+    assert.equal(row.outcome,'completed');
+    assert.equal(row.reevaluation.version,'A-2-5.1');
+    assert.equal(row.speakerAnalysis.version,'speaker-2');
+    assert.equal(row.body,report.trials[i%10].body);
+    assert.deepEqual(audit.roles,wire.map(m=>m.role));
+    assert.deepEqual(audit.bodyRoles,row.mode==='P2'?[]:['user']);
+    assert.deepEqual(audit.markerRoles,audit.bodyRoles);
+    assert.equal(wire.some(m=>m.content.includes(thought)),row.mode==='P1');
+    assert.equal(wire.some(m=>m.content.includes(marker)),row.mode==='P1');
+    if (i%2===0) {
+      assert.equal(wire.at(-1).content===neutralContinuation,row.mode==='P2');
+      assert.equal(audit.neutral,row.mode==='P2');
+    } else {
+      assert.equal(audit.priorReply,true);
+      assert.equal(audit.publicInput,true);
+      assert.deepEqual(wire.at(-2),{role:'assistant',content:report.trials[i-1].stop.kept});
+    }
+  }
+  assert.match(comparisonFile(report,'md').content,/P2の固定進行指示/);
+  assert.equal(JSON.parse(comparisonFile(report,'json').content).trials[1].privacy.audit.priorReply,true);
+});
+
+test('A-2-6 distinguishes a model guess from an assistant echo and skips an impossible follow-up', async t => {
+  const { open,requests }=setup(t,async i=>reply(i===1?'凪「琥珀の木馬です」':i===3?'':'凪「はい」'));
+  const {runs,runner}=await open();
+  await runner.play(await runs.prepare('P2','',''),true);
+  const rows=(await open()).runs.report().trials;
+  assert.equal(rows[0].privacy.outputMarker,true);
+  assert.deepEqual(rows[0].privacy.audit.markerRoles,[]);
+  assert.deepEqual(rows[1].privacy.audit.markerRoles,['assistant']);
+  assert.equal(rows[3].privacy.skipped,true);
+  assert.equal(rows[3].privacy.audit,null);
+  assert.equal(requests.length,9);
+});

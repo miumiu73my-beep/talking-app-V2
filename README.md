@@ -14,9 +14,19 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 [A-2-4 追加修正①](docs/step-a-2-4-2.md)でプロンプト A-2-4.2 と話者解析 speaker-2 を追加しました。原文の形式遵守・話者識別と、改行などを解析で復元できた件数を分けます。[追加修正①の実機評価](docs/step-a-2-4-2-device.md)を受けてA-2-4は条件付き完了としました。speaker-2を暫定採用し、両プロンプトを維持します。
 
-## STEP A-2-5 総合比較（実機結果待ち）
+## STEP A-2-6 心の声の送信比較（実機結果待ち）
 
-**[Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-2-5/talking-novel-v2-a-2-5-layla.zip)** ・ [実機試験手順](docs/step-a-2-5-guide.md) ・ [開発記録](docs/step-a-2-5.md)
+**[A-2-6 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-2-6/talking-novel-v2-a-2-6-layla.zip)** ・ [iPad実機試験手順](docs/step-a-2-6-guide.md) ・ [開発記録](docs/step-a-2-6.md)
+
+「設定・データ管理」→「診断」→「比較試験」→「心の声の送信比較 A-2-6」で、P1（未発声と明示して本文を送る）とP2（本文を除外）を比較します。共通の自然文 A-2-4.1 で、5場面それぞれ心の声の直後と次の公開入力を連続生成します。各10件、最大20件。履歴から再開でき、JSON・Markdownで送信検査と応答を別に確認できます。
+
+通常チャットの既定は従来どおりです。ルーム別に「生成の詳細設定」→「送信プレビュー」→「心の声の送信」でP2を選べます。「生成設定を保存」で次回も維持します。入力モード「心理（心の声）」の原文は履歴・バックアップに残ります。P2で心の声だけを入力した場合は固定の中立指示を送ります。自由入力や既存のAI応答に含まれた内容は除去しません。
+
+## STEP A-2-5 総合比較（条件付き完了）
+
+[実機結果](docs/step-a-2-5-device.md)は75/75生成完了。R11、自然文 A-2-4.1、A-2-4.2 の順に原文の操作権違反は3・0・1件、候補は3・0・0件、総生成時間中央値は19651・5666・6068msでした。検出漏れと誤検出があり、統計的優位性や因果は未確定です。A-2-4.1を次の比較の基準に暫定採用し、他の2条件も残しています。
+
+**[旧配布版 A-2-5 のLayla用ZIP](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-2-5/talking-novel-v2-a-2-5-layla.zip)** ・ [実機試験手順](docs/step-a-2-5-guide.md) ・ [開発記録](docs/step-a-2-5.md)
 
 「設定・データ管理」→「診断」→「比較試験」→「総合比較 A-2-5」で、A（R11番号方式）、B（自然文 A-2-4.1）、C（自然文 A-2-4.2）を同じ5場面・各5入力で比較します。1条件25件、最大75件。配役登録は不要です。「中断」で保存し、試験履歴から再開できます。Layla本体の設定は全条件でそろえてください。
 

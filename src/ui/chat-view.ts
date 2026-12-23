@@ -45,7 +45,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       }
       const messageNode = (message: Message) => {
         const row = renderMessage(message, speakers, asset);
-        row.append(messageTools(message, speakers, service));
+        row.append(messageTools(message, speakers, service, (text, actor) => composer.editThought(text, actor)));
         return row;
       };
       const header = element('header', undefined, 'chat-header');
@@ -227,6 +227,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
           }
         },
       }, generation);
+      generation.settings.addEventListener('change', composer.refresh);
       let scrollTimer: ReturnType<typeof setTimeout> | undefined;
       const capturePosition = () => {
         if (composer.busy() || composer.pending()) return;

@@ -1,3 +1,4 @@
+import { inspectThoughtRequest, isThoughtTrial } from './comparison-thought.ts';
 import { measure, version } from './comparison-record.ts';
 import type { Host } from './comparison-record.ts';
 import { Chat } from './chat.ts';
@@ -64,12 +65,23 @@ export class ComparisonRunner {
         }
       }
       await this.runs.execute(id, async (saves, scope, input, messageId) => {
+        const { attempts } = saves.roleplayContext(scope);
         let metrics: TrialResult['metrics'] = null;
         let trace: TrialResult['stop'];
-        const engine = new Generate(this.llm, saves, { traceR11: batch.mode === 'suiteA',
+        let audit: Attempt['audit'];
+        const port: LlmPort = isThoughtTrial(batch.mode) ? {
+          connection: () => this.llm.connection(),
+          stream: (messages, receive, signal) => {
+            const previous = input.mode === 'dialogue' ? attempts.find(a => a.state === 'completed')?.stop?.kept ?? null : null;
+            audit = inspectThoughtRequest(input.id, messages, previous);
+            return this.llm.stream(messages, receive, signal);
+          },
+        } : this.llm;
+        const engine = new Generate(port, saves, { traceR11: batch.mode === 'suiteA',
           report: event => { metrics = measure(event); trace = event.r11Trace; } });
         const chat = new ChatGeneration(engine, saves, {
           ...(expected.promptVersion === 'R11' ? {} : { promptVersion: expected.promptVersion }),
+          thoughtPolicy: batch.mode === 'P2' ? 'P2' : 'P1',
           inputVersion: expected.inputVersion, stopVersion: expected.stopVersion,
         });
         const { settings } = batch;
@@ -79,8 +91,7 @@ export class ComparisonRunner {
 
         // A crash can leave a saved response without a committed progress update.
         // Never re-dispatch a request that may already have reached the host.
-        const { attempts } = saves.roleplayContext(scope);
-        const previous = attempts[attempts.length - 1];
+        const previous = [...attempts].reverse().find(row => row.turn?.inputs.some(link => link.messageId === messageId));
         if (previous && !(previous.state === 'pending' && previous.turn?.dispatch === 'prepared')) {
           return result(chat, scope, previous);
         }
@@ -95,7 +106,7 @@ export class ComparisonRunner {
         this.active = engine;
         const candidate = await chat.run(scope, confirmed, messageId);
         this.active = undefined;
-        return { ...result(chat, scope, candidate, metrics), ...(trace ? { stop: trace } : {}) };
+        return { ...result(chat, scope, candidate, metrics), ...(trace ? { stop: trace } : {}), ...(audit ? { audit } : {}) };
       }, () => this.halt, changed);
     } finally {
       this.active = undefined;

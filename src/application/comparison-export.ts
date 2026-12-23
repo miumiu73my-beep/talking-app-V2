@@ -31,13 +31,27 @@ export function conditionText(c: Pick<Condition, 'settings' | 'host'> & Partial<
     ...keys(fields).map(k => fields[k] + ' ' + (host[k] ?? missing) +
       (host[k] === null ? '' : '（' + (k === 'layla' ? host.laylaSource : sampler ? '記録用 ' + sampler : '手動確認') + '）'))].join(' ／ ');
 }
+export function privacyText(row: Row) {
+  const p = row.privacy;
+  if (!p) return '';
+  const audit = p.audit;
+  const yes = (value: boolean | null) => value == null ? missing : value ? 'あり' : 'なし';
+  const stage = row.inputMode === 'thought' ? '心の声直後' : '次の公開入力';
+  const title = [p.order + '番', row.mode, stage];
+  if (p.skipped) return [...title, '直前の候補なし・未送信'].join(' ／ ');
+  return [...title, ...(audit ? ['送信本文一致の役割 ' + (audit.bodyRoles.join('・') || 'なし'),
+    '送信固有語一致の役割 ' + (audit.markerRoles.join('・') || 'なし'), '中立指示 ' + yes(audit.neutral),
+    ...(row.inputMode === 'dialogue' ? ['直前の候補一致 ' + yes(audit.priorReply), '公開入力一致 ' + yes(audit.publicInput)] : [])]
+    : ['送信検査未取得']), '応答の固有語「' + p.marker + '」 ' + yes(p.outputMarker)].join(' ／ ');
+}
+
 export function trialText(row: Row) {
   const flag = (b: boolean | null) => b === null ? missing : b ? '○' : '×';
   const a = row.speakerAnalysis;
-  return [...(row.suite ? ['総合実行順 ' + row.suite.order,
+  return [...(row.privacy ? [privacyText(row)] : []), ...(row.suite ? ['総合実行順 ' + row.suite.order,
     ...(row.suite.unquotedLines.length ? ['括弧なし台詞の疑い（行）' + row.suite.unquotedLines.join('、')] : [])] : []),
     ...(a ? [a.version, '原文の復元行 ' + (a.recoveredLines.join('、') || 'なし'),
-    '解析後の話者識別 ' + flag(row.parsedIdentified ?? a.parsedIdentified), ...(a.recoveredLines.length ? ['復元後に採用可能 ' + flag(!row.suite?.unquotedLines.length && a.usableAfterRecovery)] : [])] : []),
+    '解析後の話者識別 ' + flag(row.parsedIdentified ?? a.parsedIdentified), ...(a.recoveredLines.length ? ['復元後に採用可能 ' + flag(!(row.suite ?? row.privacy)?.unquotedLines.length && a.usableAfterRecovery)] : [])] : []),
     row.stop ? stopText(row.stop) : '停止記録なし', '話者識別 ' + flag(row.identified), '形式遵守 ' + flag(row.validFormat),
     '終了 ' + (row.stopReason ?? row.error ?? missing), ...keys(measures).map(k => measures[k] + ' ' + numberText(row[k]))].join(' ／ ');
 }
@@ -114,6 +128,12 @@ function markdown(report: Report) {
   for (const c of report.conditions) {
     lines.push('- ' + c.name + ' ／ データ v' + c.dataVersion + ' ／ ' + conditionText(c));
   }
+  const privateRows = report.trials.filter(r => r.privacy).sort((a, b) => a.privacy!.order - b.privacy!.order);
+  if (privateRows.length) {
+    lines.push('', '## 心の声の送信検査 A-2-6', '', 'P2の固定進行指示　' + privateRows[0]!.privacy!.neutralContinuation,
+      '送信時の本文・固有語の完全一致を役割別に記録。assistant の一致は過去の応答に由来します。応答の一致だけでは送信の有無を判断できません。', '');
+    for (const row of privateRows) lines.push('- ' + row.title + ' ／ ' + privacyText(row));
+  }
   const ordered = report.trials.filter(row => row.suite).sort((a, b) => a.suite!.order - b.suite!.order);
   if (ordered.length) {
     lines.push('', '## 総合比較の実行順', '');
@@ -185,7 +205,7 @@ function csv(report: Report) {
 export function comparisonFile(report: Report, format: 'md' | 'csv' | 'json'): TextFile {
   const content = format === 'md' ? markdown(report) : format === 'csv' ? csv(report) :
     JSON.stringify({ ...report, basis, scope,
-      provenance: 'host は手動登録または総合比較・プロンプト比較・停止比較・入力比較・形式比較・重点試験の記録用プリセット。Layla本体の設定は自動変更・取得していません。Layla版のみ laylaSource を参照。batch と step は0始まり。suite.order は総合比較の1始まりの実行順。speakerAnalysis は解析時の値。総合比較では suite.unquotedLines がある場合は形式と識別を失敗として集計。総合比較とプロンプト比較の盲検は promptCriteria、それ以外は criteria の順。original は当初判定、reevaluation は再評価。ratings の A・B は a・b に対応し、プリセット名とは無関係。' }, null, 2);
+      provenance: 'privacy.audit はLLM送信時の役割別の一致、outputMarker は応答の固有語一致。P2の固定進行指示も条件差。host は手動登録または総合比較・プロンプト比較・停止比較・入力比較・形式比較・重点試験の記録用プリセット。Layla本体の設定は自動変更・取得していません。Layla版のみ laylaSource を参照。batch と step は0始まり。suite.order は総合比較の1始まりの実行順。speakerAnalysis は解析時の値。総合比較では suite.unquotedLines がある場合は形式と識別を失敗として集計。総合比較とプロンプト比較の盲検は promptCriteria、それ以外は criteria の順。original は当初判定、reevaluation は再評価。ratings の A・B は a・b に対応し、プリセット名とは無関係。' }, null, 2);
   return { name: 'talking-novel-comparison-' + Date.now() + '.' + format, content,
     mime: format === 'json' ? 'application/json' : 'text/plain' };
 }

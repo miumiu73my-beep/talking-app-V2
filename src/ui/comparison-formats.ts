@@ -1,3 +1,4 @@
+import { thoughtTrials } from '../application/comparison-thought.ts';
 import { suiteTrials, conditions } from '../application/comparison-plan.ts';
 import type { SuiteTrial } from '../application/comparison-plan.ts';
 import { formats, inputTrials, stopTrials, promptTrials, revisionTrials } from '../application/comparison-runner.ts';
@@ -6,6 +7,12 @@ import { samplerHost } from '../application/comparison-sampler.ts';
 import { fields } from '../application/comparison-record.ts';
 import { keys } from '../application/comparison-export.ts';
 import { action, element } from './character-dom.ts';
+
+export function thoughtPanel(start: (mode: keyof typeof thoughtTrials) => void) {
+  return pairedPanel(thoughtTrials, 10, '心の声の送信比較 A-2-6',
+    '全5場面で心の声の直後と次の公開入力を各1回。自然文 A-2-4.1 共通。P2は心の声の代わりに固定の進行指示を送ります。',
+    (b, key) => b.mode === key && b.settings.commit === conditions.commit, start, true);
+}
 
 export function suitePanel(start: (mode: SuiteTrial) => void) {
   return pairedPanel(suiteTrials, 25, '総合比較 A-2-5　全5場面 × 5入力',

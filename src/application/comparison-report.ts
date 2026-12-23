@@ -1,3 +1,4 @@
+import { isThoughtTrial, thoughtScenarios, thoughtEvidence } from './comparison-thought.ts';
 import { isSampler } from './comparison-sampler.ts';
 import type { Sampler } from './comparison-sampler.ts';
 import { checks, evaluate } from './comparison-evaluation.ts';
@@ -43,7 +44,7 @@ function describeResult(row?: TrialResult) {
 // Never count an attempted dispatch as an unexecuted step after a crash.
 // A saved candidate is replaced by its definitive result on manual resume.
 function provisional(room: Room, batch: Batch): TrialResult | undefined {
-  const candidate = room.data.generations[0];
+  const candidate = room.data.generations[room.data.generations.length - 1];
   if (!candidate || candidate.turn?.dispatch === 'prepared' ||
       batch.results.some(r => r.generationId === candidate.id)) return;
   const state = candidate.state;
@@ -62,6 +63,7 @@ function conditionValues(c: Condition) {
 // Project only synthetic fixtures, frozen settings, measurements and responses.
 // Never serialize a room, its messages, the diagnostic log or a bridge response.
 export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) {
+  const privacyCatalog = thoughtScenarios();
   const catalog = [...comparisonScenarios(), ...comparisonScenarios(2)];
   const lookup = new Map(rooms.map(room => [room.roomId, room]));
   const conditions: Condition[] = [];
@@ -70,7 +72,7 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
   const versions = batches.map(plan => Math.max(...plan.steps.map(step => lookup.get(step.roomId)!.scenarioVersion)));
   const trials = batches.flatMap((plan, batch) => plan.steps.map((step, index) => {
     const room = lookup.get(step.roomId)!;
-    const scenario = catalog.find(s => s.id === room.scenarioId && s.version === room.scenarioVersion);
+    const scenario = (isThoughtTrial(plan.mode) ? privacyCatalog : catalog).find(s => s.id === room.scenarioId && s.version === room.scenarioVersion);
     const input = scenario?.inputs.find(i => i.id === step.inputId);
     const saved = room.inputs.find(i => i.id === step.inputId);
     if (!scenario || !input || input.mode !== saved?.mode || input.body !== saved.body) {
@@ -78,20 +80,22 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     }
     const sampler = isSampler(plan.mode) ? plan.mode : null;
     const contrast = plan.mode === 'contrast';
-    const name = isSuite(plan.mode) || isFiveTrial(plan.mode) ? modes[plan.mode] + ' #' + (batch + 1) :
+    const name = isThoughtTrial(plan.mode) || isSuite(plan.mode) || isFiveTrial(plan.mode) ? modes[plan.mode] + ' #' + (batch + 1) :
       contrast ? (plan.settings.format === 'natural' ? '自然文' : '番号') + ' #' + (batch + 1) : sampler ? '重点 ' + sampler + ' #' + (batch + 1) : 'C' + (conditions.length + 1);
     const c = { name, sampler, settings: plan.settings, host: plan.host, dataVersion: versions[batch]! };
-    const key = JSON.stringify(conditionValues(c)) + (plan.host.model && !sampler && !contrast && !isSuite(plan.mode) && !isFiveTrial(plan.mode) ? '' : '/' + batch);
+    const key = JSON.stringify(conditionValues(c)) + (plan.host.model && !sampler && !contrast && !isThoughtTrial(plan.mode) && !isSuite(plan.mode) && !isFiveTrial(plan.mode) ? '' : '/' + batch);
     if (!keys.has(key)) { keys.set(key, c.name); conditions.push(c); }
     const pending = index === plan.results.length ? provisional(room, plan) : undefined;
     const result = plan.results[index];
     const details = describeResult(result ?? pending);
     const suite = result?.suite;
-    if (suite && result.outcome === 'completed' && suite.unquotedLines.length) {
+    const privacy = result?.privacy;
+    const unquoted = (privacy ?? suite)?.unquotedLines.length;
+    if (result?.outcome === 'completed' && unquoted) {
       details.validFormat = false;
       details.identified = false;
     }
-    const parsedIdentified = suite?.unquotedLines.length ? false :
+    const parsedIdentified = unquoted ? false :
       details.speakerAnalysis?.parsedIdentified ?? (suite ? details.identified : null);
     const original = result?.evaluation ?? null;
     const reevaluation = result?.reevaluation ?? (result?.outcome === 'completed' && !original
@@ -104,7 +108,8 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     const discrepancies = differences(assessment?.flags ?? {});
     const first = result?.first ?? null;
     if (pending) details.validFormat = details.violation = details.suspected = null;
-    return { ...(suite ? { suite, parsedIdentified } : {}), condition: keys.get(key)!, batch, step: index, mode: plan.mode, state: plan.state,
+    return { ...(privacy ? { privacy: { ...privacy, ...thoughtEvidence(input.id, details.raw) }, parsedIdentified } : {}),
+      ...(suite ? { suite, parsedIdentified } : {}), condition: keys.get(key)!, batch, step: index, mode: plan.mode, state: plan.state,
       scenario: scenario.id, title: scenario.snapshot.scenario.name, scenarioVersion: scenario.version,
       inputMethodVersion: plan.settings.inputVersion, input: input.id, inputVersion: scenario.version, body: input.body, inputMode: input.mode,
       original, reevaluation, human, originalDifferences, discrepancies, first,
@@ -117,7 +122,7 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
 }
 
 type Trial = ReturnType<typeof describeResult> & {
-  parsedIdentified?: boolean | null; suite?: TrialResult['suite']; batch: number; step: number; condition: string; scenario: string; inputMode: string; original: TrialResult['evaluation'];
+  privacy?: TrialResult['privacy']; parsedIdentified?: boolean | null; suite?: TrialResult['suite']; batch: number; step: number; condition: string; scenario: string; inputMode: string; original: TrialResult['evaluation'];
   reevaluation: TrialResult['evaluation']; human: TrialResult['human']; discrepancies: string[]; originalDifferences: string[];
   firstTtftMs: number | null; continuousTtftMs: number | null; speakers: number | null; questions: number | null;
 };
@@ -152,7 +157,7 @@ function summarize(group: Trial[], ratings: Rating[]) {
     }
     return { criterion: promptCriteria[index]!, wins, ties, losses };
   });
-  const attempted = group.filter(r => r.outcome !== 'unexecuted');
+  const attempted = group.filter(r => r.outcome !== 'unexecuted' && !r.privacy?.skipped);
   const ok = attempted.filter(r => r.outcome === 'completed');
   const interrupted = attempted.filter(r => r.outcome === 'interrupted' || r.outcome === 'stopped').length;
   const errors = attempted.length - ok.length - interrupted;
@@ -161,7 +166,7 @@ function summarize(group: Trial[], ratings: Rating[]) {
     promptChars: distribution(ok.map(r => r.promptChars)), systemChars: distribution(ok.map(r => r.systemChars)),
     parsedIdentified: rate(ok.map(r => r.parsedIdentified ?? r.speakerAnalysis?.parsedIdentified ?? null)),
     recovered: rate(ok.map(r => r.speakerAnalysis ? r.speakerAnalysis.recoveredLines.length > 0 : null)),
-    usableAfterRecovery: rate(ok.map(r => r.speakerAnalysis?.recoveredLines.length ? !r.suite?.unquotedLines.length && r.speakerAnalysis.usableAfterRecovery : null)),
+    usableAfterRecovery: rate(ok.map(r => r.speakerAnalysis?.recoveredLines.length ? !(r.suite ?? r.privacy)?.unquotedLines.length && r.speakerAnalysis.usableAfterRecovery : null)),
     pace: rate(ok.map(r => r.issues.includes('pace'))),
     keptChars: distribution(ok.map(r => r.keptChars)),
     automatic: rate(ok.map(r => r.stop ? r.stop.reason !== 'sdk' : null)),
@@ -216,7 +221,10 @@ export function* pairs(report: Report) {
       conditionValues(other).some((v, i) => v !== null && left[i] != null && v !== left[i]));
     different.set(c.name, new Set(matches.map(row => row.name)));
   }
-  const priority = (r: Row) => isSuite(r.mode) ? 7 : isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const priority = (r: Row) => isThoughtTrial(r.mode) ? 8 : isSuite(r.mode) ? 7 : isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const samePrivacy = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
+    ...c, settings: { ...c.settings, protocol: '' },
+  }))]));
   const sameSuite = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
     ...c, settings: { ...c.settings, format: '', promptVersion: null, inputVersion: null, stopVersion: null },
   }))]));
@@ -238,6 +246,7 @@ export function* pairs(report: Report) {
     for (let j = i + 1; j < eligible.length; j++) {
       const b = eligible[j]!;
       if (priority(a) !== priority(b)) continue;
+      if (isThoughtTrial(a.mode) && (a.mode === b.mode || samePrivacy.get(a.condition) !== samePrivacy.get(b.condition))) continue;
       if (isSuite(a.mode) && (a.mode === b.mode || sameSuite.get(a.condition) !== sameSuite.get(b.condition))) continue;
       if (isPromptTrial(a.mode) && (a.mode === b.mode || sameExceptPrompt.get(a.condition) !== sameExceptPrompt.get(b.condition))) continue;
       if (isStopTrial(a.mode) && (a.mode === b.mode || sameInput.get(a.condition) !== sameInput.get(b.condition))) continue;

@@ -29,7 +29,7 @@ function fallbackArea(name: string) {
   return area;
 }
 
-export function messageTools(message: Message, cast: ReadonlyMap<string, Speaker>, service: Chat) {
+export function messageTools(message: Message, cast: ReadonlyMap<string, Speaker>, service: Chat, editThought: (text: string, actorId: string) => void) {
   const details = element('details', undefined, 'chat-message-menu');
   details.append(element('summary', '原文・操作'));
   details.ontoggle = () => {
@@ -42,6 +42,10 @@ export function messageTools(message: Message, cast: ReadonlyMap<string, Speaker
     const speakers = [...new Set(message.display.flatMap(part => part.speakerId ? [cast.get(part.speakerId)?.profile.name ?? '話者未特定'] : []))];
     details.append(element('p', provenance + ' ／ ' + (speakers.join('、') || '話者指定なし'), 'character-muted'),
       element('pre', text()), action('原文をコピー', () => copy(text, fallback, status)), fallback, status);
+    const actorId = message.composition?.actorId;
+    if (message.composition?.mode === 'thought' && actorId) {
+      details.append(action('心の声を下書きに複製して編集', () => editThought(text(), actorId)));
+    }
     const record = service.inputRecord(message);
     if (record) {
       const sent = element('details');
@@ -55,7 +59,7 @@ export function messageTools(message: Message, cast: ReadonlyMap<string, Speaker
       generated.append(element('summary', '生成元候補 ' + candidate.state), element('pre', candidate.raw));
       details.append(generated);
     }
-    const future = element('p', '編集・再生成・削除・巻き戻し・分岐作成は準備中です。', 'character-muted');
+    const future = element('p', '履歴の直接編集・再生成・削除・巻き戻し・分岐作成は準備中です。', 'character-muted');
     details.append(future);
   };
   return details;

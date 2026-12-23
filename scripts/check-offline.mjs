@@ -889,6 +889,36 @@ const send=button("送信",chat); send.click(); send.click();`);
       assert.deepEqual(full.trials.slice(0,-75), updated.trials);
       assert.ok(full.trials.slice(-75).every((r,i) => r.suite.order === i+1 && r.reevaluation.version === 'A-2-5.1' && r.stop.sdkEndAt));
       console.log('A-2-5: 75 requests, R11 parity with standard, matched natural inputs, SDK ends, order and old records verified.');
+      const privacyStart = generationRequests.length;
+      for (const label of ['P1 心の声を送信', 'P2 本文を除外']) {
+        await evaluate(setup + 'button("' + label + 'で10回",panel).click();');
+        await until(setup + 'return panel.innerText.includes("' + label + '・自然文方式　10 / 10 件保存済み") && !button("診断に戻る",panel).disabled;',
+          'thought trial ' + label, 2400);
+      }
+      const privateRequests = generationRequests.slice(privacyStart).map(r => JSON.parse(r.data).messages);
+      assert.equal(privateRequests.length,20);
+      await evaluate(setup + 'button("JSONを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'thought JSON export', 300);
+      const thoughtReport = JSON.parse([...files].filter(([name]) => name.endsWith('.json')).at(-1)[1].toString('utf8'));
+      assert.deepEqual(thoughtReport.trials.slice(0,-20), full.trials);
+      assert.deepEqual(thoughtReport.ratings, full.ratings);
+      const privacyRows = thoughtReport.trials.slice(-20);
+      for (const [i,row] of privacyRows.entries()) {
+        const {audit,thought,neutralContinuation} = row.privacy;
+        const wire = privateRequests[i];
+        assert.deepEqual(audit.roles,wire.map(m=>m.role));
+        assert.equal(wire.some(m=>m.content.includes(thought)),i<10);
+        assert.equal(wire.at(-1).content === neutralContinuation, i>=10 && i%2===0);
+        assert.deepEqual(wire[0],privateRequests[i%10][0]);
+        if (i%2) {
+          assert.deepEqual(wire.at(-2),{role:'assistant',content:privacyRows[i-1].stop.kept});
+          assert.ok(audit.priorReply && audit.publicInput);
+        }
+      }
+      await evaluate(setup + 'button("Markdownを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'thought Markdown export', 300);
+      assert.match([...files].filter(([name]) => name.endsWith('.md')).at(-1)[1].toString('utf8'), /心の声の送信検査 A-2-6/);
+      console.log('A-2-6: all 20 bridge messages, prior responses, both exports and previous 75 trials checked.');
       console.log('Prompt revision: 10 matched requests, strict failures, recovered speakers and previous trials verified.');
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');
@@ -910,6 +940,13 @@ const send=button("送信",chat); send.click(); send.click();`);
       assert.equal(await evaluate('return screen("chat").querySelector(".chat-message:last-child .chat-side-ai .chat-text").textContent;'), '足元に注意しましょう');
       assert.equal(await evaluate('return screen("chat").querySelector(".chat-message:last-child .chat-speaker").textContent;'), '冬🌙');
       assert.match(JSON.parse(generationRequests.at(-1).data).messages.at(-1).content, /【.+】.*\n.*地図を見よう。/u);
+      await evaluate('const c=screen("chat"); choose("心の声の送信","P2",c); choose("入力モード","心理",c); input("メッセージ入力","秘密の銀河鉄道",c); button("送信",c).click();');
+      await until('return !!screen("chat").querySelector(".chat-generation .candidate-review .chat-side-ai");', 'private candidate');
+      assert.ok(!generationRequests.at(-1).data.includes('秘密の銀河鉄道'));
+      assert.match(JSON.parse(generationRequests.at(-1).data).messages.at(-1).content, /現在の場面から自然に/);
+      await evaluate('const c=screen("chat"); c.querySelector(".chat-message:last-child .chat-message-menu").open=true;');
+      await until('return !!button("心の声を下書きに複製して編集",screen("chat"));', 'thought editing');
+      assert.ok(await evaluate('const c=screen("chat"); button("心の声を下書きに複製して編集",c).click(); return field("メッセージ入力",c).value==="秘密の銀河鉄道" && field("入力モード",c).value==="thought";'));
       console.log('Natural chat after legacy history: separate narration, actor bubble and adoption verified.');
       console.log('Comparison: mode counts, consent, automatic input, pause, reload, manual resume, history, multiple conditions, blind ratings, skip, local files, privacy, reset and responsive widths verified.');
     }

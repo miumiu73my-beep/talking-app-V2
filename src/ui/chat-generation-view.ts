@@ -100,7 +100,8 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     try {
       if (!service.authorized) throw new Error('ローカル推論の確認が必要です。入力は保存済みです。');
       const offer = service.offer(scope);
-      if (offer.count > 1 && !window.confirm('保存済み未送信入力 ' + offer.count + '件を古い順にまとめて送信しますか？')) {
+      if (offer.count > 1 && !window.confirm('保存済み入力 ' + offer.count + '件から生成しますか？' +
+        (service.thoughtPolicy(scope) === 'P2' ? ' 心の声の本文は除外します。' : ' 心の声の本文も送信します。'))) {
         warning.textContent = '入力を保存しました。未送信です。';
         return;
       }
@@ -284,5 +285,5 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     timeout = setTimeout(() => { timeout = undefined; refresh(); }, 65);
   });
   refresh();
-  return { node, refresh, settings, ready: () => !pending && ready(), send, connected: service.connected, dispose: () => { disposed = true; unsubscribe(); clearTimeout(timeout); } };
+  return { node, refresh, settings, thoughtPolicy: () => service.thoughtPolicy(scope), ready: () => !pending && ready(), send, connected: service.connected, dispose: () => { disposed = true; unsubscribe(); clearTimeout(timeout); } };
 }

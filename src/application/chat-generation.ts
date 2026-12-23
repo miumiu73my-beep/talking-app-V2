@@ -21,9 +21,20 @@ import type { ConversationScope } from './chat.ts';
 import type { Generate } from './generate.ts';
 import type { Saves } from './saves.ts';
 
-type GenerationOptions = { promptVersion?: DialoguePrompt; defaultMode?: PromptMode; inputVersion?: InputVersion; stopVersion?: StopVersion };
+import type { ThoughtPolicy } from '../core/domain/thought-policy.ts';
+
+type GenerationOptions = { thoughtPolicy?: ThoughtPolicy; promptVersion?: DialoguePrompt; defaultMode?: PromptMode; inputVersion?: InputVersion; stopVersion?: StopVersion };
 
 export class ChatGeneration {
+  private readonly thoughtPolicies = new Map<string, ThoughtPolicy>();
+  thoughtPolicy(scope: ConversationScope): ThoughtPolicy {
+    this.syncEpoch();
+    return this.thoughtPolicies.get(scope.roomId) ?? this.options.thoughtPolicy ?? 'P1';
+  }
+  setThoughtPolicy(scope: ConversationScope, policy: ThoughtPolicy) {
+    this.syncEpoch();
+    this.thoughtPolicies.set(scope.roomId, policy);
+  }
   private readonly modes = new Map<string, PromptMode>();
   mode(scope: ConversationScope): PromptMode { this.syncEpoch(); return this.modes.get(scope.roomId) ?? this.options.defaultMode ?? 'number'; }
   setMode(scope: ConversationScope, mode: PromptMode) {
@@ -42,7 +53,8 @@ export class ChatGeneration {
   hasPolicy(scope: ConversationScope) { this.syncEpoch(); return this.auto.has(scope.roomId); }
 
   async saveOptions(scope: ConversationScope) {
-    const options = { roomId: scope.roomId, format: this.mode(scope), quality: this.quality(scope) };
+    const options = { roomId: scope.roomId, format: this.mode(scope), quality: this.quality(scope),
+      ...(this.thoughtPolicy(scope) === 'P2' ? { thoughtPolicy: 'P2' as const } : {}) };
     const now = new Date().toISOString();
     this.saves.edit(data => {
       const prior = data.preferences.find(row => !row.deletedAt);
@@ -84,7 +96,7 @@ export class ChatGeneration {
   private turnPlan(scope: ConversationScope, retryId?: string) {
     const { messages, attempts } = this.saves.roleplayContext(scope);
     const tail = messages[messages.length - 1];
-    return planTurn(messages, attempts, scope.branchId, tail?.id ?? '', retryId);
+    return planTurn(messages, attempts, scope.branchId, tail?.id ?? '', retryId, this.thoughtPolicy(scope));
   }
 
   offer(scope: ConversationScope, retryId?: string) {
@@ -123,12 +135,14 @@ export class ChatGeneration {
       this.epoch = this.saves.restoreVersion;
       this.fixed.clear();
       this.modes.clear();
+      this.thoughtPolicies.clear();
       this.auto.clear();
       this.qualities.clear();
       this.local = false;
       const options = this.saves.generationOptions();
       this.limit = options?.context ?? defaultContext;
       for (const row of options?.rooms ?? []) {
+        if (row.thoughtPolicy) this.thoughtPolicies.set(row.roomId, row.thoughtPolicy);
         this.modes.set(row.roomId, row.format);
         this.qualities.set(row.roomId, row.quality);
       }
@@ -168,7 +182,7 @@ export class ChatGeneration {
     if (plan.budget.reason) throw new Error(budgetMessage(plan.budget.reason));
     const automatic = this.autoAccept(scope);
     const candidate = await this.engine.start({ ...scope, id: crypto.randomUUID(), timeoutMs: timeout, localConfirmed,
-      comparison: { variant: this.mode(scope), preset: this.quality(scope).preset },
+      thoughtPolicy: this.thoughtPolicy(scope), comparison: { variant: this.mode(scope), preset: this.quality(scope).preset },
       ...(plan.stop ? { stop: plan.stop } : {}), format: outputFormat(this.mode(scope)), links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
     if (candidate.nativeEnd === 'unknown' || candidate.state === 'failed') this.local = false;
     if (automatic && this.autoAccept(scope) && candidate.state === 'completed') {

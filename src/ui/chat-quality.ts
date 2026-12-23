@@ -14,6 +14,11 @@ export function renderChatQuality(service: ChatGeneration, scope: ConversationSc
   format.add(new Option('旧固定指示（比較用）', 'baseline'));
   format.value = service.mode(scope);
   format.onchange = () => service.setMode(scope, format.value === 'natural' ? 'natural' : format.value === 'name' ? 'name' : format.value === 'baseline' ? 'baseline' : 'number');
+  const thought = element('select');
+  thought.add(new Option('P1　本文を送る（従来）', 'P1'));
+  thought.add(new Option('P2　本文を送らない', 'P2'));
+  thought.value = service.thoughtPolicy(scope);
+  thought.onchange = () => service.setThoughtPolicy(scope, thought.value === 'P2' ? 'P2' : 'P1');
   const mode = element('select');
   for (const [key, title] of Object.entries(presets)) mode.add(new Option(title, key));
   mode.value = values.preset;
@@ -34,6 +39,8 @@ export function renderChatQuality(service: ChatGeneration, scope: ConversationSc
   };
   form.hidden = values.preset !== 'custom';
   group.append(element('legend', 'ロールプレイ設定'), label('出力形式', format), label('生成プリセット', mode),
+    label('心の声の送信', thought),
+    element('small', 'P2は「心の声」入力を表示・保存し、単独時は固定の進行指示を送ります。自由入力や過去のAI応答に含まれる内容は除外しません。再起動後も使うには生成設定を保存してください。'),
     element('small', '返信量は目安です。Layla本体の推論パラメーターはそのまま使用します。'), form);
   return group;
 }

@@ -13,7 +13,7 @@ const system = (content: string): LlmMessage => ({ role: 'system', content });
 const user = (content: string): LlmMessage => ({ role: 'user', content });
 export type PromptSection = 'rules' | 'world' | 'cast' | 'opening';
 export type FixedSections = Record<PromptSection, string>;
-export type PromptInput = { message: Message; prior?: LlmMessage | undefined };
+export type PromptInput = { message: Message; omit?: boolean; prior?: LlmMessage | undefined };
 export type PromptStyle = 'headings' | 'compact';
 
 function textFields(entries: Record<string, string>): string {
@@ -116,12 +116,17 @@ export function fixedRoleplay(snapshot: RoomSnapshot, style: PromptStyle = 'head
 export function buildRoleplay(snapshot: RoomSnapshot, history: readonly LlmMessage[], inputs: readonly PromptInput[],
   variable: readonly LlmMessage[] = [], fixed = fixedRoleplay(snapshot), version: InputVersion = 'R11'):
   { parts: PromptParts; links: RoleplayTurn['inputs'] } {
-  const out = inputs.map(({ message, prior }) => prior ? { ...prior } : user(roleplayInput(snapshot, message, version)));
+  const out = inputs.filter(row => !row.omit).map(({ message, prior }) => prior ? { ...prior } : user(roleplayInput(snapshot, message, version)));
   const input = out.pop();
   if (!input) throw new Error('生成する保存済み入力がありません。');
   const parts = { fixed: [system(Object.values(fixed).filter(Boolean).join('\n\n'))], confirmed: [...history, ...out], variable, input };
   const start = parts.fixed.length + history.length;
-  return { parts, links: inputs.map(({ message }, index) => ({
-    messageId: message.id, requestIndex: start + index + (index === inputs.length - 1 ? variable.length : 0),
-  })) };
+  let index = 0;
+  const links = inputs.map(({ message, omit }) => {
+    if (omit) return { messageId: message.id, requestIndex: null };
+    const requestIndex = start + index + (index === out.length ? variable.length : 0);
+    index++;
+    return { messageId: message.id, requestIndex };
+  });
+  return { parts, links };
 }

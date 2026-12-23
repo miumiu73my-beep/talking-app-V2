@@ -1,3 +1,4 @@
+import { visibleToModel } from './thought-policy.ts';
 import { aiCanControl } from './cast-rules.ts';
 import { index } from './schema.ts';
 import type { Generation, Message } from './conversation.ts';
@@ -106,7 +107,7 @@ export function validateTurnLinks(generation: Generation, messages: ReadonlyMap<
   const { turn } = generation;
   if (!turn) return { target: '', sequence: -1 };
   const last = turn.inputs[turn.inputs.length - 1];
-  check(last && last.requestIndex === generation.request.length - 1, 'Missing current input in generation request');
+  check(last, 'Missing current input in generation request');
   const basis = new Set(turn.basis);
   check(turn.basis[turn.basis.length - 1] === last?.messageId && basis.size === turn.basis.length &&
     turn.basis.every(id => messages.get(id)?.roomId === generation.roomId), 'Invalid stored generation context');
@@ -116,11 +117,13 @@ export function validateTurnLinks(generation: Generation, messages: ReadonlyMap<
     const message = messages.get(input.messageId);
     check(message?.roomId === generation.roomId && message.branchId === generation.branchId &&
       message.origin === 'user' && message.sent === null && message.sequence > sequence &&
-      basis.has(input.messageId) && input.requestIndex > requestIndex && generation.request[input.requestIndex]?.role === 'user',
+      basis.has(input.messageId) && (input.requestIndex === null ? !visibleToModel(message, 'P2') :
+        input.requestIndex > requestIndex && generation.request[input.requestIndex]?.role === 'user'),
       'Invalid generation input link');
     sequence = message?.sequence ?? sequence;
-    requestIndex = input.requestIndex;
+    if (input.requestIndex !== null) requestIndex = input.requestIndex;
   }
+  check(requestIndex >= 0 && requestIndex === generation.request.length - 1, 'Missing current input in generation request');
   check(turn.dispatch !== 'prepared' || (generation.nativeEnd === 'not-started' && turn.resolution !== 'accepted'),
     'Prepared generation could not have reached native inference');
   check(turn.dispatch !== 'responded' || ['confirmed', 'host-restarted'].includes(generation.nativeEnd),

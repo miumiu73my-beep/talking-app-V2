@@ -1,3 +1,4 @@
+import { auditRule, isThoughtTrial, thoughtSteps, thoughtTrials } from './comparison-thought.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import { concisePrompt, legacyPrompt, revisedPrompt } from '../llm/natural-dialogue.ts';
 import { speakerAnalysisRule } from '../core/domain/conversation.ts';
@@ -45,9 +46,9 @@ export type SuiteTrial = keyof typeof suiteTrials;
 export function isSuite(mode: string): mode is SuiteTrial {
   return Object.prototype.hasOwnProperty.call(suiteTrials, mode);
 }
-export const modes = { ...suiteTrials, ...inputTrials, ...stopTrials, ...promptTrials, ...revisionTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
+export const modes = { ...thoughtTrials, ...suiteTrials, ...inputTrials, ...stopTrials, ...promptTrials, ...revisionTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
 export type Mode = keyof typeof modes;
-export const counts = { suiteA: 25, suiteB: 25, suiteC: 25, revisionLegacy: 5, revisionCurrent: 5, promptLegacy: 5, promptCurrent: 5, stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
+export const counts = { P1: 10, P2: 10, suiteA: 25, suiteB: 25, suiteC: 25, revisionLegacy: 5, revisionCurrent: 5, promptLegacy: 5, promptCurrent: 5, stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
 export const conditions = Object.freeze({
   protocol: 'A-2-2.1', promptVersion: 'R11', inputVersion: 'R11', stopVersion: 'R11',
   commit: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null, app: buildInfo.version, sdk: buildInfo.sdkVersion,
@@ -56,14 +57,15 @@ export const conditions = Object.freeze({
 export const formats = { number: '番号方式', natural: '自然文方式' } as const;
 export type TrialFormat = keyof typeof formats;
 export function trialSettings(format: TrialFormat, mode: Mode) {
+  if (isThoughtTrial(mode)) format = 'natural';
   if (isSuite(mode)) format = mode === 'suiteA' ? 'number' : 'natural';
   const inputVersion: InputVersion = format === 'natural' && mode !== 'contrast' && mode !== 'inputLegacy' ? currentInput : 'R11';
   const stopVersion = format === 'natural' && mode !== 'contrast' && mode !== 'stopLegacy' && !isInputTrial(mode)
     ? currentStop : 'R11';
   const preserve = mode === 'contrast' || isInputTrial(mode) || isStopTrial(mode) || mode === 'promptLegacy' || isSampler(mode);
   const promptVersion = format !== 'natural' ? 'R11' : preserve ? legacyPrompt :
-    mode === 'suiteB' || mode === 'promptCurrent' || mode === 'revisionLegacy' ? concisePrompt : revisedPrompt;
-  return { ...conditions, protocol: isSuite(mode) ? suiteVersion : isRevision(mode) ? revisedPrompt : isPromptTrial(mode) ? concisePrompt : isStopTrial(mode) ? currentStop : conditions.protocol,
+    isThoughtTrial(mode) || mode === 'suiteB' || mode === 'promptCurrent' || mode === 'revisionLegacy' ? concisePrompt : revisedPrompt;
+  return { ...conditions, protocol: isThoughtTrial(mode) ? 'A-2-6.1/' + mode : isSuite(mode) ? suiteVersion : isRevision(mode) ? revisedPrompt : isPromptTrial(mode) ? concisePrompt : isStopTrial(mode) ? currentStop : conditions.protocol,
     format, inputVersion, stopVersion, promptVersion } as const;
 }
 const step = object({ roomId: id, inputId: id, repetition: integer });
@@ -85,8 +87,13 @@ const legacyResult: Rule<Shape<typeof priorResult> & { speakerAnalysis?: Speaker
       && matchesStop(value.raw, value.stop));
 const recoveredReview = object({ ...fields, reevaluation: evaluationRule });
 const suiteData = object({ order: integer, unquotedLines: array(integer) });
-const result: Rule<Shape<typeof legacyResult> & { suite?: Shape<typeof suiteData> }> =
+const privacyData = object({ order: integer, unquotedLines: array(integer), audit: nullable(auditRule), skipped: boolean });
+const result: Rule<Shape<typeof legacyResult> & { privacy?: Shape<typeof privacyData>; suite?: Shape<typeof suiteData> }> =
   (value): value is Shape<typeof result> => {
+    if (value && typeof value === 'object' && 'privacy' in value) {
+      const { privacy, ...base } = value;
+      return privacyData(privacy) && legacyResult(base);
+    }
     if (!value || typeof value !== 'object' || !('suite' in value)) return legacyResult(value);
     const { suite, ...rest } = value;
     return suiteData(suite) && (legacyResult(rest) || (recoveredReview(rest) && rest.reevaluation.version === suiteVersion));
@@ -103,11 +110,12 @@ const current = { ...common, settings: object({ ...settings, commit: nullable(te
     promptVersion: nullable(text), inputVersion: nullable(text), stopVersion: nullable(text) }),
   results: array(result) };
 export const v4Batch = object({ ...current, host: v4Host });
-export const batchRule = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'promptLegacy', 'promptCurrent', 'revisionLegacy', 'revisionCurrent', 'suiteA', 'suiteB', 'suiteC', 'A', 'B', 'C'),
+export const batchRule = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'promptLegacy', 'promptCurrent', 'revisionLegacy', 'revisionCurrent', 'suiteA', 'suiteB', 'suiteC', 'P1', 'P2', 'A', 'B', 'C'),
   host: hostRule });
 export type Batch = Shape<typeof batchRule>;
 export type TrialResult = Shape<typeof result>;
-export type Attempt = Omit<TrialResult, 'human' | 'evaluation' | 'reevaluation' | 'first'>;
+export type Attempt = Omit<TrialResult, 'human' | 'evaluation' | 'reevaluation' | 'first' | 'privacy'> &
+  { audit?: Shape<typeof auditRule> };
 type Room = { roomId: string; scenarioId: string; scenarioVersion: number; inputs: ComparisonScenario['inputs'] };
 
 export function makeBatch(mode: Mode, rooms: Room[], inputId: string, host: Host = emptyHost(), format: TrialFormat = 'number'): Batch {
@@ -117,6 +125,12 @@ export function makeBatch(mode: Mode, rooms: Room[], inputId: string, host: Host
   const repetitions = isSampler(mode) ? 2 : mode === 'detailed' ? 5 : quick ? 3 : 1;
   for (let repetition = 1; repetition <= repetitions; repetition++) {
     for (const room of rooms) {
+      if (isThoughtTrial(mode)) {
+        for (const { scene, input } of thoughtSteps) {
+          if (scene.id === room.scenarioId) steps.push({ roomId: room.roomId, inputId: input.id, repetition });
+        }
+        continue;
+      }
       if (isFiveTrial(mode)) {
         for (const kind of inputOrder) steps.push({ roomId: room.roomId, inputId: 'harbor-' + kind, repetition });
         continue;
@@ -136,6 +150,7 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
   const lookup = new Map(rooms.map(room => [room.roomId, room]));
   const owners = new Map<string, string>();
   if (new Set(plans.map(row => row.id)).size !== plans.length) throw new Error('Duplicate comparison plan');
+  const privacyOrders = new Set<number>();
   const orders = new Set<number>();
   const suite = plans.filter(p => isSuite(p.mode));
   const fixtures = suite.length ? comparisonScenarios(2).flatMap(scene => scene.inputs.map(input => ({ scene, input }))) : [];
@@ -158,7 +173,21 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
         orders.add(row.suite.order);
       }
     } else if (plan.results.some(row => row.suite)) throw new Error('総合比較以外の実行順です。');
-    if (isSuite(plan.mode) || isSampler(plan.mode) || plan.mode === 'contrast' || isFiveTrial(plan.mode)) {
+    if (isThoughtTrial(plan.mode)) {
+      const fixed = trialSettings('natural', plan.mode);
+      const peers = plans.filter(p => isThoughtTrial(p.mode) && p.settings.commit === plan.settings.commit);
+      if (peers.some(p => (p !== plan && p.mode === plan.mode) || p.host.layla !== plan.host.layla ||
+          p.host.laylaSource !== plan.host.laylaSource) || plan.settings.format !== fixed.format ||
+          plan.settings.inputVersion !== fixed.inputVersion || plan.settings.stopVersion !== fixed.stopVersion ||
+          plan.settings.promptVersion !== fixed.promptVersion || plan.settings.protocol !== fixed.protocol ||
+          plan.settings.preset !== fixed.preset) throw new Error('心の声比較は同じビルド・Layla版で各条件1回です。');
+      for (const row of plan.results) {
+        if (!row.privacy?.order || privacyOrders.has(row.privacy.order) ||
+            (row.evaluation && row.reevaluation?.version !== suiteVersion)) throw new Error('心の声比較の記録が不正です。');
+        privacyOrders.add(row.privacy.order);
+      }
+    } else if (plan.results.some(row => row.privacy)) throw new Error('心の声比較以外の送信検査です。');
+    if (isThoughtTrial(plan.mode) || isSuite(plan.mode) || isSampler(plan.mode) || plan.mode === 'contrast' || isFiveTrial(plan.mode)) {
       const expected = samplerHost(isSampler(plan.mode) ? plan.mode : 'B');
       if (plan.host.laylaSource === 'SDK' && plan.host.layla) {
         expected.layla = plan.host.layla;
@@ -169,6 +198,14 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
       }
       plan.steps.forEach((step, i) => {
         const room = lookup.get(step.roomId);
+        if (isThoughtTrial(plan.mode)) {
+          const { scene, input } = thoughtSteps[i]!;
+          const saved = room?.inputs.find(row => row.id === step.inputId);
+          if (room?.scenarioId !== scene.id || room.scenarioVersion !== scene.version || step.repetition !== 1 ||
+              step.inputId !== input.id || saved?.body !== input.body || saved.mode !== input.mode ||
+              (i % 2 && step.roomId !== plan.steps[i - 1]?.roomId)) throw new Error('心の声比較の入力が一致しません。');
+          return;
+        }
         if (isSuite(plan.mode)) {
           const { scene, input } = fixtures[i]!;
           const saved = room?.inputs.find(r => r.id === step.inputId);

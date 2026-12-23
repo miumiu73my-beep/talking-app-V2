@@ -1,13 +1,20 @@
 import type { Generation, LlmMessage, Message } from '../core/domain/conversation.ts';
 
-type Input = { message: Message; prior?: LlmMessage | undefined };
+import { neutralContinuation, visibleToModel } from '../core/domain/thought-policy.ts';
+import type { ThoughtPolicy } from '../core/domain/thought-policy.ts';
+
+type Input = { message: Message; omit?: boolean; prior?: LlmMessage | undefined };
 export type TurnPlan = { history: LlmMessage[]; inputs: Input[]; targetId: string };
 
 export function sentInputRecords(attempts: readonly Generation[]) {
-  const records = new Map<string, LlmMessage>();
+  const records = new Map<string, LlmMessage | null>();
   for (const candidate of attempts) {
     if (!candidate.turn || candidate.turn.dispatch === 'prepared' || candidate.nativeEnd === 'not-started' || candidate.deletedAt) continue;
     for (const link of candidate.turn.inputs) {
+      if (link.requestIndex === null) {
+        if (!records.has(link.messageId)) records.set(link.messageId, null);
+        continue;
+      }
       const wire = candidate.request[link.requestIndex];
       if (wire && !records.has(link.messageId)) records.set(link.messageId, wire);
     }
@@ -20,7 +27,7 @@ export function sameTurnBasis(messages: readonly Message[], ids: readonly string
 }
 
 export function planTurn(messages: readonly Message[], attempts: readonly Generation[], branchId: string, targetId: string,
-  retryId?: string): TurnPlan {
+  retryId?: string, policy: ThoughtPolicy = 'P1'): TurnPlan {
   const target = messages[messages.length - 1];
   if (!target || target.id !== targetId || target.branchId !== branchId || target.origin !== 'user' || target.sent !== null) {
     throw new Error('現在の分岐の末尾にある保存済み入力を選んでください。');
@@ -46,19 +53,28 @@ export function planTurn(messages: readonly Message[], attempts: readonly Genera
     throw new Error('この入力は生成要求に登録済みです。候補の再試行を選んでください。');
   }
   const replay = new Map(previous?.turn?.inputs.map(link => [link.messageId,
-    previous?.turn?.dispatch === 'prepared' ? undefined : previous?.request[link.requestIndex]]));
+    link.requestIndex === null || previous?.turn?.dispatch === 'prepared' ? undefined : previous?.request[link.requestIndex]]));
   const history: LlmMessage[] = [];
   const inputs: Input[] = [];
   for (const message of messages) {
     const sent = attempted.get(message.id);
     if (replay.has(message.id) || message.id === targetId) {
-      inputs.push({ message, prior: replay.get(message.id) ?? sent });
-    } else if (message.sent || sent) {
+      inputs.push({ message, prior: replay.get(message.id) ?? sent ?? undefined });
+    } else if (message.sent || attempted.has(message.id)) {
       const wire = message.sent ?? sent;
       // A dispatched direction belongs to its original turn only. Retries
       // above still replay its exact wire record, including on a mixed turn.
-      if (wire && message.composition?.mode !== 'direction') history.push({ ...wire });
+      if (wire && visibleToModel(message, policy) && message.composition?.mode !== 'direction') history.push({ ...wire });
     } else if (message.origin === 'user' && message.branchId === branchId) inputs.push({ message });
+  }
+  // Override cached wire text before serialization. A P1 retry may contain the full thought.
+  if (policy === 'P2') {
+    const onlyThoughts = inputs.every(row => !visibleToModel(row.message, policy));
+    for (const row of inputs) {
+      if (visibleToModel(row.message, policy)) continue;
+      row.omit = !onlyThoughts || row.message.id !== targetId;
+      row.prior = row.omit ? undefined : { role: 'user', content: neutralContinuation };
+    }
   }
   return { history, inputs, targetId };
 }

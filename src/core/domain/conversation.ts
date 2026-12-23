@@ -37,7 +37,7 @@ const generationFields = {
 };
 export const generationV4 = object(generationFields);
 const turnFields = {
-  inputs: array(object({ messageId: id, requestIndex: integer })),
+  inputs: array(object({ messageId: id, requestIndex: nullable(integer) })),
   basis: array(id),
   dispatch: oneOf('prepared', 'attempted', 'responded'),
   resolution: oneOf('open', 'accepted', 'discarded'),
@@ -47,7 +47,8 @@ const plainTurn = object({ ...turnFields, format: oneOf(1, 2, 3) });
 const acceptedTurn = object({ ...turnFields, format: oneOf(3), resolution: oneOf('accepted'), acceptedChars: integer });
 const turn: Rule<Shape<typeof plainTurn> & { acceptedChars?: number }> =
   (value): value is Shape<typeof turn> => plainTurn(value) || acceptedTurn(value);
-const oldTurn = object({ ...generationFields, turn: object({ ...turnFields, format: oneOf(1) }) });
+const oldTurn = object({ ...generationFields, turn: object({ ...turnFields,
+  inputs: array(object({ messageId: id, requestIndex: integer })), format: oneOf(1) }) });
 export const generationV5: Rule<Shape<typeof oldTurn> | Shape<typeof generationV4>> =
   (value): value is Shape<typeof generationV5> => generationV4(value) || oldTurn(value);
 const roleplayGeneration = object({ ...generationFields, turn });

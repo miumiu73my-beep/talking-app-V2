@@ -1,3 +1,4 @@
+import { isThoughtTrial, thoughtScenarios } from './comparison-thought.ts';
 import { reevaluateHarbor, suiteReview, unquotedLines } from './comparison-reevaluation.ts';
 import { evaluate, evaluateStop, humanRule } from './comparison-evaluation.ts';
 import type { Human } from './comparison-evaluation.ts';
@@ -15,7 +16,7 @@ import { decodeDataset } from '../core/domain/validate.ts';
 import { comparisonInput } from '../diagnostics/comparison-schema.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import { focusInputs, isSampler, samplerHost } from './comparison-sampler.ts';
-import { touch } from './catalog-record.ts';
+import { recordMeta, touch } from './catalog-record.ts';
 import { comparisonRoom } from './comparison-room.ts';
 import type { ComparisonHead, ComparisonPort } from './ports/comparisons.ts';
 import { StorageConflict } from './ports/storage.ts';
@@ -262,18 +263,18 @@ export class ComparisonRuns {
         harborVersion = 2;
         host ??= samplerHost('B');
       }
-      if (isSuite(mode)) {
+      if (isSuite(mode) || isThoughtTrial(mode)) {
         harborVersion = 2;
         format = mode === 'suiteA' ? 'number' : 'natural';
         host ??= samplerHost('B');
       }
-      const all = isSuite(mode) || mode === 'standard' || mode === 'detailed';
+      const all = isThoughtTrial(mode) || isSuite(mode) || mode === 'standard' || mode === 'detailed';
       const focus = isSampler(mode);
-      const rooms = comparisonScenarios(focus ? 2 : harborVersion)
+      const rooms = (isThoughtTrial(mode) ? thoughtScenarios() : comparisonScenarios(focus ? 2 : harborVersion))
         .filter(row => focus ? focusInputs.some(f => f.scenario === row.id) : all || row.id === scenarioId);
       const prepared = rooms.map(fixture => {
         const item = comparisonRoom(fixture, format);
-        const first = focus ? focusInputs.find(f => f.scenario === fixture.id)!.input : all ? item.inputs[0]!.id : inputId;
+        const first = isThoughtTrial(mode) ? item.inputs.find(i => i.mode === 'thought')!.id : focus ? focusInputs.find(f => f.scenario === fixture.id)!.input : all ? item.inputs[0]!.id : inputId;
         const progress: Progress = { inputId: first, repetition: 1, state: 'ready' };
         return { ...item, progress };
       });
@@ -300,19 +301,20 @@ export class ComparisonRuns {
       if (initial.state === 'completed' || initial.state === 'ended') throw new Error('終了済みです。');
       // A saved response may still be waiting for its progress write after a crash.
       // Finalize that step first so a later condition cannot take its sequence number.
-      if (isSuite(initial.mode)) {
+      if (isSuite(initial.mode) || isThoughtTrial(initial.mode)) {
         for (const other of this.batches) {
-          if (other.id === id || !isSuite(other.mode) || other.state !== 'paused') continue;
+          const sameGroup = isSuite(initial.mode) ? isSuite(other.mode) : isThoughtTrial(other.mode);
+          if (other.id === id || !sameGroup || other.state !== 'paused' || other.settings.commit !== initial.settings.commit) continue;
           const next = other.steps[other.results.length];
           if (next && this.read(next.roomId).data.generations.some(g =>
             g.turn?.dispatch !== 'prepared' && !other.results.some(r => r.generationId === g.id))) {
-            throw new Error('試験履歴から進捗未確定の総合比較を先に再開してください。');
+            throw new Error('試験履歴から進捗未確定の比較を先に再開してください。');
           }
         }
       }
       // Persist a resumable state before dispatch. Running is deliberately volatile.
       if (initial.state === 'ready') await this.savePlan({ ...initial, state: 'paused' });
-      const fixtures = [...comparisonScenarios(), ...comparisonScenarios(2)];
+      const fixtures = isThoughtTrial(initial.mode) ? thoughtScenarios() : [...comparisonScenarios(), ...comparisonScenarios(2)];
       let lastRoom: string | undefined;
       while (!interrupted() && !this.blocked) {
         const plan = this.plan(id);
@@ -323,12 +325,27 @@ export class ComparisonRuns {
         const input = room.inputs.find(row => row.id === step.inputId);
         if (!input) throw new Error('固定入力が見つかりません。');
         const writes: number[] = [];
-        const result = await this.useRoom(room.roomId, (saves, scope) =>
-          action(saves, scope, input, plan.id + '-' + index), writes);
-        if (!result) break;
+        const privacy = isThoughtTrial(plan.mode);
+        const followup = privacy && input.mode === 'dialogue';
+        const previous = plan.results[index - 1];
+        const skipped = followup && (previous?.outcome !== 'completed' || !previous.stop?.kept.trim());
+        const attempt: Attempt | null = skipped
+          ? { outcome: 'failed', generationId: null, raw: '', issues: ['missingReply'], metrics: null, saves: [] }
+          : await this.useRoom(room.roomId, (saves, scope) =>
+            action(saves, scope, input, plan.id + '-' + index), writes);
+        if (!attempt) break;
+        const { audit, ...result } = attempt;
         const item = this.read(room.roomId);
         // Keep the durable gate even when a stopped/error result has been counted.
-        if (!item.data.generations.some(row => row.nativeEnd === 'unknown')) clearAttempt(item);
+        if (privacy && !followup && result.outcome === 'completed' && result.stop?.kept.trim()) {
+          // Synthetic context only. Even malformed replies are studied without adopting them
+          // as user-approved chat messages or bypassing the ordinary candidate gate.
+          const content = result.stop.kept;
+          item.data.messages.push({ ...recordMeta(crypto.randomUUID(), new Date().toISOString()),
+            roomId: item.roomId, branchId: item.branchId, sequence: item.data.messages.length,
+            origin: 'ai', state: 'confirmed', generationId: null, editedFromId: null,
+            display: [{ kind: 'narration', speakerId: null, text: content }], sent: { role: 'assistant', content } });
+        } else if (!item.data.generations.some(row => row.nativeEnd === 'unknown')) clearAttempt(item);
         const fixture = fixtures.find(f => f.id === room.scenarioId && f.version === room.scenarioVersion);
         const noPrefix = result.stop?.decision === 'user-line' && !result.stop.kept && result.stop.sdkEndAt;
         const evaluation = fixture && (result.outcome === 'completed' || noPrefix)
@@ -349,9 +366,15 @@ export class ComparisonRuns {
           ...(evaluation ? { reevaluation: suiteReview(fixture, input, result.raw, plan.settings.format,
             result.stop?.kept ?? result.raw) } : {}),
         } : {};
+        const evidence = privacy && fixture ? {
+          privacy: { order: 1 + this.batches.reduce((n, p) => n + (isThoughtTrial(p.mode) ? p.results.length : 0), 0),
+            unquotedLines: unquotedLines(fixture, result.raw), audit: audit ?? null, skipped },
+          ...(evaluation && result.stop ? { reevaluation: suiteReview(fixture, input, result.raw, plan.settings.format,
+            result.stop.kept) } : {}),
+        } : {};
         const revision = isPromptTrial(plan.mode) && fixture && result.stop && evaluation
           ? { reevaluation: reevaluateHarbor(fixture, input, result.raw, result.stop, isRevision(plan.mode)) } : {};
-        const results = [...plan.results, { ...result, issues, saves: writes, human: null, evaluation, first, ...revision, ...suite }];
+        const results = [...plan.results, { ...result, issues, saves: writes, human: null, evaluation, first, ...revision, ...suite, ...evidence }];
         const state = results.length === plan.steps.length ? 'completed' : 'paused';
         item.progress = { inputId: step.inputId, repetition: step.repetition, state };
         await this.savePlan({ ...plan, results, state }, this.current().map(row => row.roomId === item.roomId ? item : row));

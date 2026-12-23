@@ -7,14 +7,14 @@ import { charCount } from '../core/domain/profile-preview.ts';
 import { action, element, label } from './character-dom.ts';
 
 const modeLabels: Record<InputMode, string> = {
-  dialogue: '台詞', action: '行動', thought: '心理', free: '自由入力', direction: '進行指示',
+  dialogue: '台詞', action: '行動', thought: '心理（心の声）', free: '自由入力', direction: '進行指示',
 };
 export type ComposerValue = { input: string; mode: InputMode; actorId: string | null };
 export type ComposerEvents = { confirmed: () => void; changed: (value: ComposerValue) => void; current: () => DraftValue };
 
 export function renderComposer(service: Chat, session: DiagnosticSession, scope: ConversationScope, drafts: ChatDrafts, actors: Speaker[],
   initial: ComposerValue, events: ComposerEvents, generation: {
-    connected: boolean; ready: () => boolean; send: (id: string) => void;
+    thoughtPolicy: () => 'P1' | 'P2'; connected: boolean; ready: () => boolean; send: (id: string) => void;
   }) {
   const node = element('form', undefined, 'chat-composer');
   const speaker = element('select');
@@ -29,6 +29,7 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
   editor.placeholder = '物語への入力';
   editor.value = initial.input;
   editor.rows = 1;
+  const visibility = element('small', undefined, 'character-muted');
   const count = element('small', undefined, 'character-muted');
   const state = element('p', undefined, 'chat-save-state character-muted');
   state.setAttribute('role', 'status');
@@ -43,6 +44,8 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
     actorId: speaker.value || null });
   const refresh = () => {
     const data = read();
+    visibility.hidden = data.mode !== 'thought';
+    visibility.textContent = generation.thoughtPolicy() === 'P2' ? 'P2　心の声の本文は送信しません' : 'P1　心の声の本文も送信します';
     const named = data.mode !== 'direction' && (data.mode !== 'free' || actors.length > 0);
     editor.readOnly = busy || pending !== undefined;
     speaker.disabled = busy || pending !== undefined || !named || actors.length < 2;
@@ -128,10 +131,23 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
   const row = element('div', undefined, 'chat-input-row');
   row.append(label('メッセージ入力', editor), confirm);
   if (actors.length > 1) node.append(label('ユーザー担当', speaker));
-  node.append(tools, row, retry, draftRetry, state, message);
+  node.append(tools, visibility, row, retry, draftRetry, state, message);
   if (!generation.connected) node.append(element('small', 'Layla未接続。入力は保存のみです。'));
   node.onsubmit = event => { event.preventDefault(); };
   const unsubscribe = drafts.subscribe(refresh);
   refresh();
-  return { node, read, busy: () => busy, pending: () => pending !== undefined, dispose: unsubscribe };
+  function editThought(text: string, actorId: string) {
+    if (busy || pending || composing || editor.value) {
+      message.textContent = '下書きを保存・退避して入力欄を空にしてください。';
+      return;
+    }
+    if (!actors.some(actor => actor.characterId === actorId)) return;
+    mode.value = 'thought';
+    speaker.value = actorId;
+    editor.value = text;
+    changed();
+    message.textContent = '心の声を下書きに複製しました。確定すると別の入力として保存されます。';
+    editor.focus();
+  }
+  return { node, read, editThought, refresh, busy: () => busy, pending: () => pending !== undefined, dispose: unsubscribe };
 }

@@ -7,6 +7,7 @@ import type { LlmPort, StreamResult } from './ports/llm.ts';
 import type { Saves } from './saves.ts';
 import { assembleRequest } from '../llm/request.ts';
 import type { PromptParts } from '../llm/request.ts';
+import type { ThoughtPolicy } from '../core/domain/thought-policy.ts';
 import { planTurn } from '../chat/turns.ts';
 import type { Generation, RoleplayTurn } from '../core/domain/conversation.ts';
 
@@ -34,7 +35,7 @@ export type LiveGeneration = { id: string; roomId: string; branchId: string; raw
   preview?: ReturnType<OutputParser['preview']>;
   structured?: number; phase: 'preparing' | 'waiting' | 'streaming' | 'draining' | 'stopping' | 'saving' };
 type Active = LiveGeneration & { parser: OutputParser | undefined; parserMs: number; renderUpdates: number; cancel: (reason: 'stopped' | 'timeout') => void; stopReason: 'stopped' | 'timeout' | null };
-type Start = { id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number;
+type Start = { thoughtPolicy?: ThoughtPolicy; id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number;
   comparison?: Pick<Comparison, 'variant' | 'preset'>;
   stop?: StopOptions; format?: RoleplayTurn['format']; links?: RoleplayTurn['inputs']; retryId?: string; promptBuildMs?: number };
 type Events = { traceR11?: boolean; clock?: () => number; date?: () => string; report?: (report: GenerationReport) => void };
@@ -120,11 +121,12 @@ export class Generate {
     if (input.links) {
       const { messages, attempts } = this.saves.roleplayContext(input);
       const last = input.links[input.links.length - 1];
-      const plan = planTurn(messages, attempts, input.branchId, last?.messageId ?? '', input.retryId);
+      const plan = planTurn(messages, attempts, input.branchId, last?.messageId ?? '', input.retryId, input.thoughtPolicy);
       basis = messages.map(message => message.id);
-      if (plan.inputs.length !== input.links.length || plan.inputs.some(({ message, prior }, index) => {
+      if (plan.inputs.length !== input.links.length || plan.inputs.some(({ message, prior, omit }, index) => {
         const link = input.links?.[index];
-        return link?.messageId !== message.id || (prior && request[link.requestIndex]?.content !== prior.content);
+        return link?.messageId !== message.id || (link.requestIndex === null ? !omit :
+          omit || (prior && request[link.requestIndex]?.content !== prior.content));
       })) throw new Error('入力一覧が変わりました。送信内容を確認してください。');
     }
     const time = this.date();

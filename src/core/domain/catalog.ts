@@ -54,13 +54,18 @@ const preferenceFields = {
   ...metadata, appearance: oneOf('system', 'light', 'dark'), replyLength: oneOf('short', 'standard', 'long'),
 };
 export const preferencesV5 = object(preferenceFields);
-const generationOptions = object({
-  context: (value: unknown): value is number => integer(value) && value >= 256 && value <= 2097152,
-  rooms: array(object({ roomId: id, format: oneOf('number', 'name', 'baseline', 'natural'),
+const roomOptions = { roomId: id, format: oneOf('number', 'name', 'baseline', 'natural'),
     quality: object({ preset: oneOf('fast', 'standard', 'quality', 'custom'), custom: object({
       length: string, ratio: string, thoughts: string, style: string, viewpoint: string, tense: string, pace: string, initiative: string,
     }) }),
-  })),
+};
+const originalOptions = object(roomOptions);
+const privateOptions = object({ ...roomOptions, thoughtPolicy: oneOf('P2') });
+const optionRule: Rule<Shape<typeof originalOptions> & { thoughtPolicy?: 'P2' }> =
+  (value): value is Shape<typeof optionRule> => originalOptions(value) || privateOptions(value);
+const generationOptions = object({
+  context: (value: unknown): value is number => integer(value) && value >= 256 && value <= 2097152,
+  rooms: array(optionRule),
 });
 const extendedPreferences = object({ ...preferenceFields, generation: generationOptions });
 export const preferences: Rule<Shape<typeof extendedPreferences> | (Shape<typeof preferencesV5> & { generation?: never })> =
