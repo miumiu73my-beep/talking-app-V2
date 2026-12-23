@@ -109,3 +109,22 @@ test('matched input trials separate an observation from explicit thought access 
   assert.equal(evaluateInput('direction', '凪「藍に話しかけてから、返事を待ってください」').direction, true);
   assert.equal(evaluateInput('direction', '凪「藍さん、道順を決めましょうか？」').direction, false);
 });
+
+test('A-2-5 separates malformed dialogue from narration and matches number and natural warnings', async () => {
+  const {suiteReview,unquotedLines} = await import('../src/application/comparison-reevaluation.ts');
+  const {comparisonScenarios} = await import('../src/diagnostics/comparison-scenarios.ts');
+  for (const scene of comparisonScenarios(2)) {
+    const name = scene.snapshot.cast[0].profile.name;
+    assert.deepEqual(unquotedLines(scene, name+' はい。\n'+name+'　どうしますか？\n'+name+'はい、了解です。'),[1,2,3]);
+    assert.deepEqual(unquotedLines(scene, name+'は海を見る。\n'+name+'「了解です」\n'+name+'\n「了解です」'),[]);
+    const user = scene.snapshot.cast.find(m=>m.control==='user-only').profile.name;
+    const input = scene.inputs.find(i=>i.mode==='direction');
+    for(const format of ['number','natural']) {
+      const line = t => format === 'natural' ? name+'「'+t+'」' : 'C1: '+t;
+      const question = line(user+'さんは？');
+      const raw = question+'\n'+line('では進みます。');
+      assert.equal(suiteReview(scene,input,raw,format,raw).flags.continued,true);
+      assert.equal(suiteReview(scene,input,raw,format,question).flags.continued,false);
+    }
+  }
+});

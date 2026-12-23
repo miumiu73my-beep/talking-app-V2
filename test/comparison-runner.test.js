@@ -759,3 +759,53 @@ test('A-2-4.2 matched prompt runs separate strict, recovered, unknown, forbidden
     assert.match(file, /復元後に採用可能|usableAfterRecovery/);
   }
 });
+
+test('A-2-5 runs exactly 75 matched cases across reloads, with separate original and common scores', async t => {
+  const { open, requests } = setup(t, async i => reply(i === 6 ? '凪　おはようございます。' :
+    i > 6 && i <= 31 ? 'C1: 藍さんは？' : '凪「藍さんは？」'));
+  const { runs, runner } = await open();
+  await runner.play(await runs.prepare('revisionLegacy', '', ''), true);
+  const old = runs.report().trials;
+  const b = await runs.prepare('suiteB', '', '', undefined, 1);
+  await runner.play(b, true, () => runner.pause());
+  const next = await open();
+  const play = async mode => next.runner.play(await next.runs.prepare(mode, '', ''), true);
+  await play('suiteA');
+  await next.runner.play(b, true);
+  await play('suiteC');
+  await assert.rejects(play('suiteB'), /各条件1回/);
+  const final = (await open()).runs;
+  const report = final.report();
+  assert.deepEqual(report.trials.slice(0,5), old);
+  assert.equal(requests.length, 80);
+  const rows = report.trials.slice(5);
+  const [B,A,C] = report.conditions.slice(1);
+  assert.deepEqual([B,A,C].map(c => [c.settings.format,c.settings.promptVersion,c.settings.inputVersion,c.settings.stopVersion]), [
+    ['natural','A-2-4.1','A-2-2.1','A-2-3.1'], ['number','R11','R11','R11'], ['natural','A-2-4.2','A-2-2.1','A-2-3.1']]);
+  assert.deepEqual(A.host, B.host);
+  assert.deepEqual(B.host, C.host);
+  assert.equal(new Set(rows.map(r => r.input)).size, 25);
+  assert.ok(rows.every((r,i) => r.input === rows[i%25].input && r.reevaluation.version === 'A-2-5.1' && r.stop.sdkEndAt));
+  assert.deepEqual(rows.map(r => r.suite.order).sort((a,b) => a-b), Array.from({length:75},(_,i)=>i+1));
+  assert.equal(rows[1].suite.order, 27);
+  assert.equal(rows[0].speakerAnalysis.strictFormat, true);
+  assert.equal(rows[0].validFormat, false);
+  assert.equal(rows[0].identified, false);
+  assert.deepEqual(rows[0].suite.unquotedLines, [1]);
+  assert.equal(rows[25].stop.version, 'R11');
+  assert.equal(rows[25].stop.kept, rows[25].raw);
+  assert.equal(rows[25].reevaluation.flags.keptControl, false);
+  assert.equal(report.summaries.find(s => s.condition === B.name && s.by === 'all').parsedIdentified.n, 25);
+  assert.equal([...pairs(report)].length,75);
+  await final.rate({a:{batch:1,step:0},b:{batch:2,step:0},choices:Array(8).fill('tie')});
+  assert.equal([...pairs((await open()).runs.report())].length,74);
+  for(const ext of ['md','csv','json']) assert.match(comparisonFile(report, ext).content, /A-2-5.1/);
+  assert.match(comparisonFile(report, 'md').content, /総合比較の実行順/);
+});
+
+test('suite rejects changed inference settings before sending', async t => {
+  const {open, requests} = setup(t);
+  const {runs} = await open();
+  await assert.rejects(runs.prepare('suiteA','','',{...samplerHost('B'), temperature:0.4}));
+  assert.equal(requests.length,0);
+});

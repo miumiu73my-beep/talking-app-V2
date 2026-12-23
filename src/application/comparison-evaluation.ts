@@ -31,10 +31,11 @@ function withStopFlags<T>(old: Rule<T>, next: Rule<T & Extra>): Rule<T & Partial
 const manual = { ...flags, unnatural: nullable(integer) };
 export const humanRule = withStopFlags(object(manual), object({ ...manual, ...extra }));
 export type Human = Shape<typeof humanRule>;
+export const suiteVersion = 'A-2-5.1';
 export const reviewVersion = 'A-2-4.1';
 export const revisionReview = 'A-2-4.2';
 export const evaluationRule = object({
-  version: oneOf('A-1-7.1', 'A-2-1.1', 'A-2-2.1', 'A-2-3.1', reviewVersion, revisionReview), flags: withStopFlags(object(flags), object({ ...flags, ...extra })), speakers: integer, questions: integer,
+  version: oneOf('A-1-7.1', 'A-2-1.1', 'A-2-2.1', 'A-2-3.1', reviewVersion, revisionReview, suiteVersion), flags: withStopFlags(object(flags), object({ ...flags, ...extra })), speakers: integer, questions: integer,
   unknownSpeaker: boolean, simplifiedChars: integer,
 });
 export type Evaluation = Shape<typeof evaluationRule>;

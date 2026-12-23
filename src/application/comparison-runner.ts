@@ -65,7 +65,9 @@ export class ComparisonRunner {
       }
       await this.runs.execute(id, async (saves, scope, input, messageId) => {
         let metrics: TrialResult['metrics'] = null;
-        const engine = new Generate(this.llm, saves, { report: event => { metrics = measure(event); } });
+        let trace: TrialResult['stop'];
+        const engine = new Generate(this.llm, saves, { traceR11: batch.mode === 'suiteA',
+          report: event => { metrics = measure(event); trace = event.r11Trace; } });
         const chat = new ChatGeneration(engine, saves, {
           ...(expected.promptVersion === 'R11' ? {} : { promptVersion: expected.promptVersion }),
           inputVersion: expected.inputVersion, stopVersion: expected.stopVersion,
@@ -93,7 +95,7 @@ export class ComparisonRunner {
         this.active = engine;
         const candidate = await chat.run(scope, confirmed, messageId);
         this.active = undefined;
-        return result(chat, scope, candidate, metrics);
+        return { ...result(chat, scope, candidate, metrics), ...(trace ? { stop: trace } : {}) };
       }, () => this.halt, changed);
     } finally {
       this.active = undefined;

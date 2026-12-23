@@ -1,10 +1,10 @@
-import { reevaluateHarbor } from './comparison-reevaluation.ts';
+import { reevaluateHarbor, suiteReview, unquotedLines } from './comparison-reevaluation.ts';
 import { evaluate, evaluateStop, humanRule } from './comparison-evaluation.ts';
 import type { Human } from './comparison-evaluation.ts';
 import { emptyLegacyHost, extraDefaults, ratingRule } from './comparison-record.ts';
 import type { Host, Rating } from './comparison-record.ts';
 import { buildReport, checkRating } from './comparison-report.ts';
-import { oldBatch, v3Batch, v4Batch, batchRule, isFiveTrial, isPromptTrial, isRevision, isStopTrial, makeBatch, validatePlans } from './comparison-plan.ts';
+import { oldBatch, v3Batch, v4Batch, batchRule, isSuite, isFiveTrial, isPromptTrial, isRevision, isStopTrial, makeBatch, validatePlans } from './comparison-plan.ts';
 import type { Batch, Mode, Attempt, TrialFormat } from './comparison-plan.ts';
 import { encode, encodeJournal, JournalReplay } from '../core/domain/changes.ts';
 import { inputModes } from '../core/domain/conversation.ts';
@@ -262,7 +262,12 @@ export class ComparisonRuns {
         harborVersion = 2;
         host ??= samplerHost('B');
       }
-      const all = mode === 'standard' || mode === 'detailed';
+      if (isSuite(mode)) {
+        harborVersion = 2;
+        format = mode === 'suiteA' ? 'number' : 'natural';
+        host ??= samplerHost('B');
+      }
+      const all = isSuite(mode) || mode === 'standard' || mode === 'detailed';
       const focus = isSampler(mode);
       const rooms = comparisonScenarios(focus ? 2 : harborVersion)
         .filter(row => focus ? focusInputs.some(f => f.scenario === row.id) : all || row.id === scenarioId);
@@ -293,6 +298,18 @@ export class ComparisonRuns {
     return this.exclusive(async () => {
       const initial = this.plan(id);
       if (initial.state === 'completed' || initial.state === 'ended') throw new Error('終了済みです。');
+      // A saved response may still be waiting for its progress write after a crash.
+      // Finalize that step first so a later condition cannot take its sequence number.
+      if (isSuite(initial.mode)) {
+        for (const other of this.batches) {
+          if (other.id === id || !isSuite(other.mode) || other.state !== 'paused') continue;
+          const next = other.steps[other.results.length];
+          if (next && this.read(next.roomId).data.generations.some(g =>
+            g.turn?.dispatch !== 'prepared' && !other.results.some(r => r.generationId === g.id))) {
+            throw new Error('試験履歴から進捗未確定の総合比較を先に再開してください。');
+          }
+        }
+      }
       // Persist a resumable state before dispatch. Running is deliberately volatile.
       if (initial.state === 'ready') await this.savePlan({ ...initial, state: 'paused' });
       const fixtures = [...comparisonScenarios(), ...comparisonScenarios(2)];
@@ -324,9 +341,17 @@ export class ComparisonRuns {
         if (result.metrics) lastRoom = room.roomId;
         const issues = evaluation ? result.issues.filter(k => k !== 'suspect') : result.issues;
         if (evaluation?.flags.suspect) issues.push('suspect');
+        const suite = isSuite(plan.mode) && fixture ? {
+          suite: {
+            order: 1 + this.batches.reduce((n, p) => n + (isSuite(p.mode) ? p.results.length : 0), 0),
+            unquotedLines: plan.settings.format === 'natural' ? unquotedLines(fixture, result.raw) : [],
+          },
+          ...(evaluation ? { reevaluation: suiteReview(fixture, input, result.raw, plan.settings.format,
+            result.stop?.kept ?? result.raw) } : {}),
+        } : {};
         const revision = isPromptTrial(plan.mode) && fixture && result.stop && evaluation
           ? { reevaluation: reevaluateHarbor(fixture, input, result.raw, result.stop, isRevision(plan.mode)) } : {};
-        const results = [...plan.results, { ...result, issues, saves: writes, human: null, evaluation, first, ...revision }];
+        const results = [...plan.results, { ...result, issues, saves: writes, human: null, evaluation, first, ...revision, ...suite }];
         const state = results.length === plan.steps.length ? 'completed' : 'paused';
         item.progress = { inputId: step.inputId, repetition: step.repetition, state };
         await this.savePlan({ ...plan, results, state }, this.current().map(row => row.roomId === item.roomId ? item : row));

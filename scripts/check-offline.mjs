@@ -696,6 +696,7 @@ const send=button("送信",chat); send.click(); send.click();`);
           assert.ok(r.trials.every(row => row.stopReason === 'SDK/stop' && row.saveMs > 0 && row.ttftMs > 0));
         }
       }
+      const standardStart = generationRequests.length;
       fastTrials = true;
       for (const [mode, count] of [['標準', 25], ['詳細', 125]]) {
         const before = generationRequests.length;
@@ -870,6 +871,24 @@ const send=button("送信",chat); send.click(); send.click();`);
       assert.deepEqual(updated.conditions.slice(-2).map(c => c.settings.promptVersion), ['A-2-4.1','A-2-4.2']);
       assert.ok(updated.trials.slice(-10).every(r => r.reevaluation.version === 'A-2-4.2' && r.speakerAnalysis.version === 'speaker-2' &&
         r.speakerAnalysis.usableAfterRecovery && !r.validFormat && !r.identified && r.raw.includes('凪\r\n　「')));
+      const suiteStart = generationRequests.length;
+      for (const [label, format] of [['総合 A R11', '番号方式'], ['総合 B A-2-4.1', '自然文方式'], ['総合 C A-2-4.2', '自然文方式']]) {
+        naturalActor = format === '番号方式' ? '' : '凪';
+        await evaluate(setup + 'button("' + label + 'で25回",panel).click();');
+        await until(setup + 'return panel.innerText.includes("' + label + '・' + format + '　25 / 25 件保存済み") && !button("診断に戻る",panel).disabled;',
+          'suite ' + label, 3600);
+        assert.ok(await evaluate(setup + 'return button("' + label + 'で25回",panel).disabled;'));
+      }
+      const suite = generationRequests.slice(suiteStart).map(r => JSON.parse(r.data).messages);
+      assert.equal(suite.length, 75);
+      assert.deepEqual(suite.slice(0,25), generationRequests.slice(standardStart, standardStart + 25).map(r => JSON.parse(r.data).messages));
+      assert.deepEqual(suite.slice(25,50).map(m => m.slice(1)), suite.slice(50).map(m => m.slice(1)));
+      await evaluate(setup + 'button("JSONを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'suite export', 300);
+      const full = JSON.parse([...files].filter(([name]) => name.endsWith('.json')).at(-1)[1].toString('utf8'));
+      assert.deepEqual(full.trials.slice(0,-75), updated.trials);
+      assert.ok(full.trials.slice(-75).every((r,i) => r.suite.order === i+1 && r.reevaluation.version === 'A-2-5.1' && r.stop.sdkEndAt));
+      console.log('A-2-5: 75 requests, R11 parity with standard, matched natural inputs, SDK ends, order and old records verified.');
       console.log('Prompt revision: 10 matched requests, strict failures, recovered speakers and previous trials verified.');
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');

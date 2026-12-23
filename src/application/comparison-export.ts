@@ -16,7 +16,7 @@ export const measures = { promptChars: 'プロンプト文字数（送信全文�
   totalMs: '総生成 ms', ttftMs: 'TTFT ms',
   firstTtftMs: '初回TTFT ms', continuousTtftMs: '連続TTFT ms', speakers: '台詞の話者数', questions: '質問数（疑問符）', outputChars: '出力文字数', keptChars: '採用候補文字数',
   charsPerSecond: '文字/秒', tokensPerSecond: 'トークン/秒', saveMs: '保存 ms' };
-export const basis = 'プロンプト比較・停止比較・入力比較は各5件、形式比較は各3件、旧重点試験は各8件の暫定比較です。因果関係は判断できません。盲検の集計はスキップを除いた対比較の組数です。' +
+export const basis = '総合比較は各25件。A-2-5.1の括弧なし台詞は形式と話者識別の失敗に含めます。評価版の変更を生成品質の差とみなしません。プロンプト比較・停止比較・入力比較は各5件、形式比較は各3件、旧重点試験は各8件の暫定比較です。因果関係は判断できません。盲検の集計はスキップを除いた対比較の組数です。' +
   '初回は開始・再開・場面切替直後。旧記録の初回区分は未取得。再評価がある試行の追加評価は再評価を集計。原文の進行警告は採用候補の質問後の継続とは別の指標。違反確定は操作権の規則判定のみ。' +
   '話者解析版のある試行では形式遵守・話者識別は受信原文を厳密に判定。復元は生成品質に加算せず、採用可能には警告の要確認分も含みます。' +
   '成功率は実行済み全件が母数。失敗に時間切れ・予算超過、中断に手動停止を含む。品質・生成性能は成功分、保存は実行分のうち取得できた件数 n で集計。';
@@ -34,8 +34,10 @@ export function conditionText(c: Pick<Condition, 'settings' | 'host'> & Partial<
 export function trialText(row: Row) {
   const flag = (b: boolean | null) => b === null ? missing : b ? '○' : '×';
   const a = row.speakerAnalysis;
-  return [...(a ? [a.version, '原文の復元行 ' + (a.recoveredLines.join('、') || 'なし'),
-    '解析後の話者識別 ' + flag(a.parsedIdentified), ...(a.recoveredLines.length ? ['復元後に採用可能 ' + flag(a.usableAfterRecovery)] : [])] : []),
+  return [...(row.suite ? ['総合実行順 ' + row.suite.order,
+    ...(row.suite.unquotedLines.length ? ['括弧なし台詞の疑い（行）' + row.suite.unquotedLines.join('、')] : [])] : []),
+    ...(a ? [a.version, '原文の復元行 ' + (a.recoveredLines.join('、') || 'なし'),
+    '解析後の話者識別 ' + flag(row.parsedIdentified ?? a.parsedIdentified), ...(a.recoveredLines.length ? ['復元後に採用可能 ' + flag(!row.suite?.unquotedLines.length && a.usableAfterRecovery)] : [])] : []),
     row.stop ? stopText(row.stop) : '停止記録なし', '話者識別 ' + flag(row.identified), '形式遵守 ' + flag(row.validFormat),
     '終了 ' + (row.stopReason ?? row.error ?? missing), ...keys(measures).map(k => measures[k] + ' ' + numberText(row[k]))].join(' ／ ');
 }
@@ -112,6 +114,11 @@ function markdown(report: Report) {
   for (const c of report.conditions) {
     lines.push('- ' + c.name + ' ／ データ v' + c.dataVersion + ' ／ ' + conditionText(c));
   }
+  const ordered = report.trials.filter(row => row.suite).sort((a, b) => a.suite!.order - b.suite!.order);
+  if (ordered.length) {
+    lines.push('', '## 総合比較の実行順', '');
+    for (const row of ordered) lines.push('- ' + row.suite!.order + '　' + row.condition + ' ／ ' + row.input + ' ／ ' + row.outcome);
+  }
   lines.push('', '## 集計', '', basis, '', scope, '', '割合は件数/母数、数値は平均 / 中央値 (n)。', '');
   for (const table of tables(report)) {
     lines.push('### ' + table.title, '');
@@ -178,7 +185,7 @@ function csv(report: Report) {
 export function comparisonFile(report: Report, format: 'md' | 'csv' | 'json'): TextFile {
   const content = format === 'md' ? markdown(report) : format === 'csv' ? csv(report) :
     JSON.stringify({ ...report, basis, scope,
-      provenance: 'host は手動登録またはプロンプト比較・停止比較・入力比較・形式比較・重点試験の記録用プリセット。Layla本体の設定は自動変更・取得していません。Layla版のみ laylaSource を参照。batch と step は0始まり。プロンプト比較の盲検は promptCriteria、それ以外は criteria の順。original は当初判定、reevaluation は再評価。ratings の A・B は a・b に対応し、プリセット名とは無関係。' }, null, 2);
+      provenance: 'host は手動登録または総合比較・プロンプト比較・停止比較・入力比較・形式比較・重点試験の記録用プリセット。Layla本体の設定は自動変更・取得していません。Layla版のみ laylaSource を参照。batch と step は0始まり。suite.order は総合比較の1始まりの実行順。speakerAnalysis は解析時の値。総合比較では suite.unquotedLines がある場合は形式と識別を失敗として集計。総合比較とプロンプト比較の盲検は promptCriteria、それ以外は criteria の順。original は当初判定、reevaluation は再評価。ratings の A・B は a・b に対応し、プリセット名とは無関係。' }, null, 2);
   return { name: 'talking-novel-comparison-' + Date.now() + '.' + format, content,
     mime: format === 'json' ? 'application/json' : 'text/plain' };
 }

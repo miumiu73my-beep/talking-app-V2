@@ -5,7 +5,7 @@ import { median } from '../diagnostics/metrics.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
 import type { Generation } from '../core/domain/conversation.ts';
-import { modes, isFiveTrial, isInputTrial, isPromptTrial, isRevision, isStopTrial } from './comparison-plan.ts';
+import { modes, isSuite, isFiveTrial, isInputTrial, isPromptTrial, isRevision, isStopTrial } from './comparison-plan.ts';
 import type { Batch, TrialResult } from './comparison-plan.ts';
 import { criteria, promptCriteria, fields } from './comparison-record.ts';
 import type { Rating } from './comparison-record.ts';
@@ -78,14 +78,21 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     }
     const sampler = isSampler(plan.mode) ? plan.mode : null;
     const contrast = plan.mode === 'contrast';
-    const name = isFiveTrial(plan.mode) ? modes[plan.mode] + ' #' + (batch + 1) :
+    const name = isSuite(plan.mode) || isFiveTrial(plan.mode) ? modes[plan.mode] + ' #' + (batch + 1) :
       contrast ? (plan.settings.format === 'natural' ? '自然文' : '番号') + ' #' + (batch + 1) : sampler ? '重点 ' + sampler + ' #' + (batch + 1) : 'C' + (conditions.length + 1);
     const c = { name, sampler, settings: plan.settings, host: plan.host, dataVersion: versions[batch]! };
-    const key = JSON.stringify(conditionValues(c)) + (plan.host.model && !sampler && !contrast && !isFiveTrial(plan.mode) ? '' : '/' + batch);
+    const key = JSON.stringify(conditionValues(c)) + (plan.host.model && !sampler && !contrast && !isSuite(plan.mode) && !isFiveTrial(plan.mode) ? '' : '/' + batch);
     if (!keys.has(key)) { keys.set(key, c.name); conditions.push(c); }
     const pending = index === plan.results.length ? provisional(room, plan) : undefined;
     const result = plan.results[index];
     const details = describeResult(result ?? pending);
+    const suite = result?.suite;
+    if (suite && result.outcome === 'completed' && suite.unquotedLines.length) {
+      details.validFormat = false;
+      details.identified = false;
+    }
+    const parsedIdentified = suite?.unquotedLines.length ? false :
+      details.speakerAnalysis?.parsedIdentified ?? (suite ? details.identified : null);
     const original = result?.evaluation ?? null;
     const reevaluation = result?.reevaluation ?? (result?.outcome === 'completed' && !original
       ? evaluate(scenario, input, result.raw, plan.settings.format) : null);
@@ -97,7 +104,7 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     const discrepancies = differences(assessment?.flags ?? {});
     const first = result?.first ?? null;
     if (pending) details.validFormat = details.violation = details.suspected = null;
-    return { condition: keys.get(key)!, batch, step: index, mode: plan.mode, state: plan.state,
+    return { ...(suite ? { suite, parsedIdentified } : {}), condition: keys.get(key)!, batch, step: index, mode: plan.mode, state: plan.state,
       scenario: scenario.id, title: scenario.snapshot.scenario.name, scenarioVersion: scenario.version,
       inputMethodVersion: plan.settings.inputVersion, input: input.id, inputVersion: scenario.version, body: input.body, inputMode: input.mode,
       original, reevaluation, human, originalDifferences, discrepancies, first,
@@ -110,7 +117,7 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
 }
 
 type Trial = ReturnType<typeof describeResult> & {
-  batch: number; step: number; condition: string; scenario: string; inputMode: string; original: TrialResult['evaluation'];
+  parsedIdentified?: boolean | null; suite?: TrialResult['suite']; batch: number; step: number; condition: string; scenario: string; inputMode: string; original: TrialResult['evaluation'];
   reevaluation: TrialResult['evaluation']; human: TrialResult['human']; discrepancies: string[]; originalDifferences: string[];
   firstTtftMs: number | null; continuousTtftMs: number | null; speakers: number | null; questions: number | null;
 };
@@ -152,9 +159,9 @@ function summarize(group: Trial[], ratings: Rating[]) {
   return {
     preferences,
     promptChars: distribution(ok.map(r => r.promptChars)), systemChars: distribution(ok.map(r => r.systemChars)),
-    parsedIdentified: rate(ok.map(r => r.speakerAnalysis?.parsedIdentified ?? null)),
+    parsedIdentified: rate(ok.map(r => r.parsedIdentified ?? r.speakerAnalysis?.parsedIdentified ?? null)),
     recovered: rate(ok.map(r => r.speakerAnalysis ? r.speakerAnalysis.recoveredLines.length > 0 : null)),
-    usableAfterRecovery: rate(ok.map(r => r.speakerAnalysis?.recoveredLines.length ? r.speakerAnalysis.usableAfterRecovery : null)),
+    usableAfterRecovery: rate(ok.map(r => r.speakerAnalysis?.recoveredLines.length ? !r.suite?.unquotedLines.length && r.speakerAnalysis.usableAfterRecovery : null)),
     pace: rate(ok.map(r => r.issues.includes('pace'))),
     keptChars: distribution(ok.map(r => r.keptChars)),
     automatic: rate(ok.map(r => r.stop ? r.stop.reason !== 'sdk' : null)),
@@ -209,7 +216,10 @@ export function* pairs(report: Report) {
       conditionValues(other).some((v, i) => v !== null && left[i] != null && v !== left[i]));
     different.set(c.name, new Set(matches.map(row => row.name)));
   }
-  const priority = (r: Row) => isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const priority = (r: Row) => isSuite(r.mode) ? 7 : isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const sameSuite = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
+    ...c, settings: { ...c.settings, format: '', promptVersion: null, inputVersion: null, stopVersion: null },
+  }))]));
   const matched = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
     ...c, settings: { ...c.settings, format: '', promptVersion: null },
   }))]));
@@ -228,6 +238,7 @@ export function* pairs(report: Report) {
     for (let j = i + 1; j < eligible.length; j++) {
       const b = eligible[j]!;
       if (priority(a) !== priority(b)) continue;
+      if (isSuite(a.mode) && (a.mode === b.mode || sameSuite.get(a.condition) !== sameSuite.get(b.condition))) continue;
       if (isPromptTrial(a.mode) && (a.mode === b.mode || sameExceptPrompt.get(a.condition) !== sameExceptPrompt.get(b.condition))) continue;
       if (isStopTrial(a.mode) && (a.mode === b.mode || sameInput.get(a.condition) !== sameInput.get(b.condition))) continue;
       if (isInputTrial(a.mode) && (a.mode === b.mode || sameOutput.get(a.condition) !== sameOutput.get(b.condition))) continue;
@@ -243,7 +254,7 @@ export function* pairs(report: Report) {
 }
 export function checkRating(report: Report, rating: Rating) {
   for (const [a, b] of pairs(report)) {
-    const expected = isPromptTrial(a.mode) ? promptCriteria : criteria;
+    const expected = isSuite(a.mode) || isPromptTrial(a.mode) ? promptCriteria : criteria;
     if (rating.choices.length === expected.length && pairKey(a, b) === pairKey(rating.a, rating.b)) return;
   }
   throw new Error('対象外または評価済みの組です。');

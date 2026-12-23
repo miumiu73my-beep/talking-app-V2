@@ -1,9 +1,17 @@
+import { suiteTrials, conditions } from '../application/comparison-plan.ts';
+import type { SuiteTrial } from '../application/comparison-plan.ts';
 import { formats, inputTrials, stopTrials, promptTrials, revisionTrials } from '../application/comparison-runner.ts';
 import type { Batch, InputTrial, PromptTrial, StopTrial, TrialFormat } from '../application/comparison-runner.ts';
 import { samplerHost } from '../application/comparison-sampler.ts';
 import { fields } from '../application/comparison-record.ts';
 import { keys } from '../application/comparison-export.ts';
 import { action, element } from './character-dom.ts';
+
+export function suitePanel(start: (mode: SuiteTrial) => void) {
+  return pairedPanel(suiteTrials, 25, '総合比較 A-2-5　全5場面 × 5入力',
+    '各条件25件、最大75件。Aは番号方式、B・Cは自然文、入力 A-2-2.1、停止 A-2-3.1。開始順は自由です。実行順を保存します。',
+    (b, key) => b.mode === key && b.settings.commit === conditions.commit, start, true);
+}
 
 export function formatPanel(start: (format: TrialFormat) => void) {
   return pairedPanel(formats, 3, '生成形式を比較　港の朝 v2・台詞', '同じ入力から各3回、計6生成。',
@@ -35,7 +43,7 @@ export function inputPanel(start: (mode: InputTrial) => void) {
 }
 
 function pairedPanel<K extends string>(choices: Record<K, string>, count: number, title: string, description: string,
-  matches: (batch: Batch, key: K) => boolean, start: (key: K) => void) {
+  matches: (batch: Batch, key: K) => boolean, start: (key: K) => void, once = false) {
   const node = element('section', undefined, 'character-editor');
   const grid = element('div', undefined, 'sampler-grid');
   const host = samplerHost('B');
@@ -54,13 +62,13 @@ function pairedPanel<K extends string>(choices: Record<K, string>, count: number
     return { format, button, progress };
   });
   node.append(element('h3', title),
-    element('p', description + 'Layla本体でDRY multiplierを0、動的温度幅を0.5にし、両方式で設定を変えずに試してください。アプリは本体の設定を変更しません。'),
+    element('p', description + 'Layla本体でDRY multiplierを0、動的温度幅を0.5にし、各条件で設定を変えずに試してください。アプリは本体の設定を変更しません。'),
     detail, grid, element('p', '中断した試験は履歴から再開できます。言語混入や代筆の疑いは原文も確認してください。', 'character-muted'));
   function refresh(batches: Batch[], disabled: boolean, active: string) {
     for (const { format, button, progress } of cards) {
       const last = batches.filter(b => matches(b, format)).pop();
       const pending = last && (last.state === 'ready' || last.state === 'paused');
-      button.disabled = disabled || !!pending;
+      button.disabled = disabled || !!pending || (once && !!last);
       progress.textContent = last ? last.results.length + ' / ' + count + ' 件保存済み' +
         (pending ? last.id === active ? '（実行中）' : '（履歴から再開）' : last.state === 'ended' ? '（終了）' : '') : '未実行';
     }

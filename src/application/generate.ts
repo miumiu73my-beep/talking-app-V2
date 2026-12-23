@@ -19,6 +19,7 @@ export class GenerationSaveError extends Error {
 
 type Outcome = 'completed' | 'stopped' | 'timeout' | 'error';
 export type GenerationReport = {
+  r11Trace?: Generation['stop'];
   outcome: Outcome; generation: Generation; comparison?: Comparison;
   timing: { sentAt: number | null; firstEventAt: number | null; firstTextAt: number | null; endedAt: number };
   prior: readonly Generation['request'][number][] | undefined;
@@ -36,7 +37,7 @@ type Active = LiveGeneration & { parser: OutputParser | undefined; parserMs: num
 type Start = { id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number;
   comparison?: Pick<Comparison, 'variant' | 'preset'>;
   stop?: StopOptions; format?: RoleplayTurn['format']; links?: RoleplayTurn['inputs']; retryId?: string; promptBuildMs?: number };
-type Events = { clock?: () => number; date?: () => string; report?: (report: GenerationReport) => void };
+type Events = { traceR11?: boolean; clock?: () => number; date?: () => string; report?: (report: GenerationReport) => void };
 
 export class Generate {
   private active: Active | null = null;
@@ -45,6 +46,7 @@ export class Generate {
   private readonly saves: Saves;
   private readonly clock: () => number;
   private readonly date: () => string;
+  private readonly traceR11: boolean;
   private readonly report: Events['report'];
 
   constructor(port: LlmPort, saves: Saves, events: Events = {}) {
@@ -53,6 +55,7 @@ export class Generate {
     this.clock = events.clock ?? (() => performance.now());
     this.date = events.date ?? (() => new Date().toISOString());
     this.report = events.report;
+    this.traceR11 = !!events.traceR11;
   }
 
   get running() { return this.active !== null; }
@@ -135,6 +138,9 @@ export class Generate {
     };
     const snapshot = input.links ? this.saves.roomRecord(input.roomId)?.snapshot : undefined;
     const monitor = snapshot && input.stop ? new StopMonitor(snapshot, input.stop, this.date) : null;
+    // Passive comparison telemetry only. Never use this monitor to process the R11 stream.
+    const trace = monitor ?? (snapshot && this.traceR11
+      ? new StopMonitor(snapshot, { version: 'R11', wait: false, target: null }, this.date) : null);
     let sdkEndAt: string | null = null;
     let shown = '';
     const controller = new AbortController();
@@ -145,7 +151,7 @@ export class Generate {
       parser: snapshot ? new OutputParser(snapshot, input.format) : undefined, parserMs: 0, renderUpdates: 0,
       cancel: reason => {
         if (active.stopReason !== null) return;
-        if (monitor && active.phase !== 'preparing') monitor.abortAt = this.date();
+        if (trace && active.phase !== 'preparing') trace.abortAt = this.date();
         active.stopReason = reason;
         active.phase = 'stopping';
         this.publish();
@@ -205,7 +211,7 @@ export class Generate {
           const completion = this.port.stream(request, event => {
             if (this.active !== active || active.stopReason !== null) return;
             if (event.type === 'sdk-error') {
-              if (monitor) monitor.sdkErrorAt = this.date();
+              if (trace) trace.sdkErrorAt = this.date();
               return;
             }
             firstEventAt ??= this.clock();
@@ -223,7 +229,7 @@ export class Generate {
           else {
             result = response;
             if (response.content && firstTextAt === null) firstTextAt = this.clock();
-            if (monitor && response.terminal === 'confirmed') sdkEndAt = this.date();
+            if (trace && response.terminal === 'confirmed') sdkEndAt = this.date();
             // A final snapshot is not a new delta. Never lose streamed text to a shorter
             // cancellation snapshot or invent a suffix from a conflicting snapshot.
             const conflict = monitor && !response.content.startsWith(active.raw) && !active.raw.startsWith(response.content);
@@ -272,6 +278,7 @@ export class Generate {
             suspected: kinds.has('suspect'), clean: !result.blocked && !result.warning };
         }
         this.report?.({ outcome, prior, ...(comparison ? { comparison } : {}), generation: structuredClone(generation),
+          ...(!monitor && trace ? { r11Trace: trace.finish(active.raw, outcome, result, sdkEndAt) } : {}),
           timing: { sentAt, firstEventAt, firstTextAt, endedAt }, exactTokens: result?.exactTokens, sdkFinish: result?.sdkFinish,
           ...(input.promptBuildMs !== undefined ? { promptBuildMs: input.promptBuildMs } : {}),
           ...(active.parser ? { parserMs: active.parserMs, renderUpdates: active.renderUpdates } : {}) });

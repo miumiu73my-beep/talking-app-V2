@@ -1,6 +1,8 @@
 import { isSampler, samplerHost } from '../application/comparison-sampler.ts';
 import { samplerPanel } from './comparison-sampler.ts';
-import { formatPanel, inputPanel, promptPanel, revisionPanel, stopPanel } from './comparison-formats.ts';
+import { isSuite } from '../application/comparison-plan.ts';
+import type { SuiteTrial } from '../application/comparison-plan.ts';
+import { suitePanel, formatPanel, inputPanel, promptPanel, revisionPanel, stopPanel } from './comparison-formats.ts';
 import { counts, modes, formats, isFiveTrial } from '../application/comparison-runner.ts';
 import type { Batch, ComparisonRunner, Mode, FiveTrial, TrialFormat, TrialResult } from '../application/comparison-runner.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
@@ -21,7 +23,7 @@ function trialName(row: Batch) {
 }
 
 function verdict(result: TrialResult) {
-  return [outcomes[result.outcome], ...(result.speakerAnalysis?.recoveredLines.length ? ['原文の書式ずれ・話者復元'] : []), ...result.issues.map(issue => issues[issue] ?? issue)].join(' ／ ');
+  return [outcomes[result.outcome], ...(result.suite?.unquotedLines.length ? ['括弧なし台詞の疑い'] : []), ...(result.speakerAnalysis?.recoveredLines.length ? ['原文の書式ずれ・話者復元'] : []), ...result.issues.map(issue => issues[issue] ?? issue)].join(' ／ ');
 }
 
 export function renderComparison(session: DiagnosticSession, runner: ComparisonRunner | undefined, back: () => void) {
@@ -135,17 +137,18 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     selected = await runs.prepare('contrast', 'harbor', 'harbor-dialogue', host, 2, key);
     await runConfirmed(runner);
   }));
-  const five = (key: FiveTrial) => void perform(async () => {
+  const fixedTrial = (key: FiveTrial | SuiteTrial) => void perform(async () => {
     if (!runs || !runner) return;
     consent.checked = false;
     const host = await runner.register(samplerHost('B'));
     selected = await runs.prepare(key, 'harbor', '', host);
     await runConfirmed(runner);
   });
-  const revisions = revisionPanel(five);
-  const prompts = promptPanel(five);
-  const methods = inputPanel(five);
-  const stops = stopPanel(five);
+  const suite = suitePanel(fixedTrial);
+  const revisions = revisionPanel(fixedTrial);
+  const prompts = promptPanel(fixedTrial);
+  const methods = inputPanel(fixedTrial);
+  const stops = stopPanel(fixedTrial);
   const priorPrompts = element('details');
   priorPrompts.append(element('summary', '過去のプロンプト比較（A-2-1.1・A-2-4.1）'), prompts.node);
   const priorMethods = element('details');
@@ -154,7 +157,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   previousFormats.append(element('summary', '旧生成形式比較（番号・自然文）'), contrast.node);
   const report = element('div');
   node.append(header, element('p', '合成シナリオ専用。各入力は同じ開始履歴から生成し、失敗もそのまま残します。', 'character-muted'),
-    revisions.node, priorPrompts, priorMethods, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
+    suite.node, revisions.node, priorPrompts, priorMethods, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
   let selected = '';
@@ -204,6 +207,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const next = batch?.steps[done];
     current.textContent = batch ? (running && next ? '実行中' : states[batch.state]) +
       (next && !finished ? '　' + (done + 1) + '件目　' + stepName(next) : '') : '';
+    suite.refresh(batches, disabled, running ? selected : '');
     revisions.refresh(batches, disabled, running ? selected : '');
     prompts.refresh(batches, disabled, running ? selected : '');
     stops.refresh(batches, disabled, running ? selected : '');
@@ -212,11 +216,11 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     focus.refresh(batches, disabled, running ? selected : '');
     if (live) return;
     if (!restored && batch) {
-      const regular = [...batches].reverse().find(b => !isSampler(b.mode) && !isFiveTrial(b.mode) && b.mode !== 'contrast');
+      const regular = [...batches].reverse().find(b => !isSuite(b.mode) && !isSampler(b.mode) && !isFiveTrial(b.mode) && b.mode !== 'contrast');
       if (regular) form.restore(regular.host);
       restored = true;
     }
-    if (batch && !isSampler(batch.mode) && !isFiveTrial(batch.mode) && batch.mode !== 'contrast' && runs && shown !== selected) {
+    if (batch && !isSuite(batch.mode) && !isSampler(batch.mode) && !isFiveTrial(batch.mode) && batch.mode !== 'contrast' && runs && shown !== selected) {
       mode.value = batch.mode;
       format.value = batch.settings.format;
       const first = batch.steps[0];
@@ -265,7 +269,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
         ' ／ 動的温度範囲 ' + batch.host.dynamicRange + '。' + (finished ? '次の条件と復元手順は画面上部にあります。' : info.textContent);
     }
     frozen.hidden = !batch;
-    reuse.hidden = !!batch && (isSampler(batch.mode) || isFiveTrial(batch.mode));
+    reuse.hidden = !!batch && (isSuite(batch.mode) || isSampler(batch.mode) || isFiveTrial(batch.mode));
     reuse.disabled = busy;
     const harbor = batch && runs?.list().find(r => r.scenarioId === 'harbor' &&
       batch.steps.some(step => step.roomId === r.roomId));

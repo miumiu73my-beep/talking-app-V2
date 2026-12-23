@@ -12,9 +12,19 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 [A-2-3の実機評価](docs/step-a-2-3-device.md)で停止A-2-3.1を暫定採用し、[A-2-4 プロンプトの簡素化](docs/step-a-2-4.md)を実装しました。[実機評価は条件付き合格](docs/step-a-2-4-device.md)です。
 
-[A-2-4 追加修正①](docs/step-a-2-4-2.md)でプロンプト A-2-4.2 と話者解析 speaker-2 を追加しました。原文の形式遵守・話者識別と、改行などを解析で復元できた件数を分けます。修正版は実機結果待ちです。
+[A-2-4 追加修正①](docs/step-a-2-4-2.md)でプロンプト A-2-4.2 と話者解析 speaker-2 を追加しました。原文の形式遵守・話者識別と、改行などを解析で復元できた件数を分けます。[追加修正①の実機評価](docs/step-a-2-4-2-device.md)を受けてA-2-4は条件付き完了としました。speaker-2を暫定採用し、両プロンプトを維持します。
 
-**[A-2-4.2 Layla用ZIP](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-2-4-2/talking-novel-v2-a-2-4-2-layla.zip)** ・ [10生成の実機操作手順](docs/step-a-2-4-2-guide.md)
+## STEP A-2-5 総合比較（実機結果待ち）
+
+**[Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-2-5/talking-novel-v2-a-2-5-layla.zip)** ・ [実機試験手順](docs/step-a-2-5-guide.md) ・ [開発記録](docs/step-a-2-5.md)
+
+「設定・データ管理」→「診断」→「比較試験」→「総合比較 A-2-5」で、A（R11番号方式）、B（自然文 A-2-4.1）、C（自然文 A-2-4.2）を同じ5場面・各5入力で比較します。1条件25件、最大75件。配役登録は不要です。「中断」で保存し、試験履歴から再開できます。Layla本体の設定は全条件でそろえてください。
+
+共通評価器 A-2-5.1 は括弧なし台詞の検出を追加しました。過去の判定を保持し、評価器の変更と生成品質を区別します。実行順と原文を含むJSON、集計と例を含むMarkdown、集計CSVを保存できます。
+
+## 旧版
+
+[旧配布版のLayla用ZIP（A-2-4.2）](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-2-4-2/talking-novel-v2-a-2-4-2-layla.zip) ・ [10生成の実機操作手順](docs/step-a-2-4-2-guide.md)
 
 「診断」→「比較試験」→「プロンプトの修正を比較」で「前版 A-2-4.1で5回」「修正版 A-2-4.2で5回」の順に実行します。「港の朝」v2、自然文、入力A-2-2.1、停止A-2-3.1、アプリ文脈長8192は共通です。Layla本体のDRY multiplier 0、動的温度幅0.5を維持します。
 

@@ -1,4 +1,4 @@
-import { isPromptTrial } from '../application/comparison-plan.ts';
+import { isPromptTrial, isSuite } from '../application/comparison-plan.ts';
 import { checks, labels, stopLabels } from '../application/comparison-evaluation.ts';
 import type { Human } from '../application/comparison-evaluation.ts';
 import type { Host } from '../application/comparison-record.ts';
@@ -140,7 +140,7 @@ function blind(pair: readonly [Row, Row], save: (rating: Rating) => void) {
   }
   dialog.append(element('h2', a.title), element('p', '固定入力　' + a.body), texts,
     element('p', '左右のA・Bはプリセット名と無関係です。項目ごとにより良い方を選んでください。未選択の項目はスキップします。'));
-  const controls = (isPromptTrial(a.mode) ? promptCriteria : criteria).map(name => {
+  const controls = (isSuite(a.mode) || isPromptTrial(a.mode) ? promptCriteria : criteria).map(name => {
     const select = element('select');
     for (const [key, text] of [['skip', 'スキップ'], ['A', 'A'], ['B', 'B'], ['tie', '同等']] as const) {
       select.add(new Option(text, key));
