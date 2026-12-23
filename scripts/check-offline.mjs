@@ -919,6 +919,36 @@ const send=button("送信",chat); send.click(); send.click();`);
       await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'thought Markdown export', 300);
       assert.match([...files].filter(([name]) => name.endsWith('.md')).at(-1)[1].toString('utf8'), /心の声の送信検査 A-2-6/);
       console.log('A-2-6: all 20 bridge messages, prior responses, both exports and previous 75 trials checked.');
+      const rangeStart = generationRequests.length;
+      for (const label of ['S0 動的温度幅 0.5', 'S1 動的温度幅 0']) {
+        await evaluate(setup + 'button("' + label + 'で20回",panel).click();');
+        await until(setup + 'return panel.innerText.includes("' + label + '・自然文方式　20 / 20 件保存済み") && !button("診断に戻る",panel).disabled;',
+          'dynamic range ' + label, 3600);
+        assert.ok(await evaluate(setup + 'return button("' + label + 'で20回",panel).disabled;'));
+      }
+      const rangeRequests = generationRequests.slice(rangeStart).map(r => JSON.parse(r.data));
+      assert.equal(rangeRequests.length, 40);
+      for (const [i, wire] of rangeRequests.entries()) {
+        assert.deepEqual(Object.keys(wire).sort(), ['messages','model','stream']);
+        assert.deepEqual(wire, rangeRequests[i%10]);
+      }
+      await evaluate(setup + 'button("JSONを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'range JSON export', 300);
+      const ranges = JSON.parse([...files].filter(([name]) => name.endsWith('.json')).at(-1)[1].toString('utf8'));
+      assert.deepEqual(ranges.trials.slice(0,-40), thoughtReport.trials);
+      assert.deepEqual(ranges.ratings, thoughtReport.ratings);
+      const [s0,s1] = ranges.conditions.slice(-2);
+      assert.equal(s0.host.dynamicRange,0.5);
+      assert.deepEqual(s1.host,{...s0.host,dynamicRange:0});
+      assert.deepEqual(s0.settings,s1.settings);
+      assert.ok(ranges.trials.slice(-40).every((r,i) => r.dynamic.order === i+1 && r.thoughtPolicy === 'P2' &&
+        r.effectiveSampler === null && r.reevaluation.version === 'A-2-5.1' && r.speakerAnalysis.version === 'speaker-2'));
+      await evaluate(setup + 'button("Markdownを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'range Markdown export', 300);
+      const md = [...files].filter(([name]) => name.endsWith('.md')).at(-1)[1].toString('utf8');
+      assert.match(md, /動的温度幅比較 A-3-1/);
+      assert.equal(md.match(/動的温度幅比較の実行順 /g).length >= 40, true);
+      console.log('A-3-1: 40 wire requests, two identical passes per condition, parameters, order, earlier trials and exports verified.');
       console.log('Prompt revision: 10 matched requests, strict failures, recovered speakers and previous trials verified.');
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');

@@ -46,7 +46,7 @@ export function registration(change: () => void) {
   return { node, controls, read, restore, clear: () => { for (const { input } of inputs) input.value = ''; } };
 }
 
-export function reviewForm(row: Row, save: (human: Human) => void) {
+export function reviewForm(row: Row, save: (human: Human, repeated?: boolean | null) => void) {
   const box = element('fieldset', undefined, 'comparison-review');
   box.append(element('legend', '人手判定（任意）'));
   const assessment = row.reevaluation ?? row.original;
@@ -64,6 +64,14 @@ export function reviewForm(row: Row, save: (human: Human) => void) {
       (flag ? 'あり' : 'なし') + '）', select));
     return { key, select };
   });
+  const repeat = element('select');
+  if (row.dynamic) {
+    repeat.add(new Option('未評価', ''));
+    repeat.add(new Option('あり', 'yes'));
+    repeat.add(new Option('なし', 'no'));
+    repeat.value = row.dynamic.repeated === null ? '' : row.dynamic.repeated ? 'yes' : 'no';
+    box.append(label('原文内の不要な反復（人手）', repeat));
+  }
   const count = element('input');
   count.type = 'number';
   count.min = '0';
@@ -72,7 +80,7 @@ export function reviewForm(row: Row, save: (human: Human) => void) {
     if (!count.reportValidity()) return;
     const flags = Object.fromEntries(entries.map(({ key, select }) =>
       [key, select.value ? select.value === 'yes' : null]));
-    save({ ...flags, unnatural: count.value ? count.valueAsNumber : null } as Human);
+    save({ ...flags, unnatural: count.value ? count.valueAsNumber : null } as Human, repeat.value ? repeat.value === 'yes' : null);
   }));
   return box;
 }
@@ -123,7 +131,7 @@ function exportsPanel(session: DiagnosticSession, report: Report) {
     buttons.append(group);
   }
   panel.append(element('h3', '全試験を書き出す'),
-    element('p', 'Markdownは生成例、JSONは全原文と評価、CSVは集計値を含みます。登録した条件も含むため、共有前に確認してください。外部への自動送信はありません。', 'character-muted'),
+    element('p', 'Markdownは生成例とA-3-1の全確定試行、JSONは全原文と評価、CSVは集計値を含みます。登録した条件も含むため、共有前に確認してください。外部への自動送信はありません。', 'character-muted'),
     buttons, status, output);
   return panel;
 }
@@ -138,7 +146,7 @@ function blind(pair: readonly [Row, Row], save: (rating: Rating) => void) {
     item.append(element('h3', title), element('pre', row.stop?.kept ?? row.raw ?? ''));
     texts.append(item);
   }
-  dialog.append(element('h2', a.title), element('p', '固定入力　' + a.body), texts,
+  dialog.append(element('h2', a.title), element('p', '固定入力　' + a.body + (a.dynamic ? ' ／ ' + a.repetition + '回目' : '')), texts,
     element('p', '左右のA・Bはプリセット名と無関係です。項目ごとにより良い方を選んでください。未選択の項目はスキップします。'));
   const controls = (isSuite(a.mode) || isPromptTrial(a.mode) ? promptCriteria : criteria).map(name => {
     const select = element('select');

@@ -1,6 +1,6 @@
 # STEP A-2-6　心の声の送信除外
 
-基点は `codex/step-a-preparation` の `2dff145a5ae589dd196c500284bbf10f138345a0`。[A-2-5実機結果](step-a-2-5-device.md)で条件付き完了とし、今回の基準を自然文 A-2-4.1 とした。A-2-4.2、R11、通常チャットの既定を維持する。配布先は `distribution/step-a-2-6`。[実機手順](step-a-2-6-guide.md)の結果を待ち、A-3以降には進まない。
+基点は `codex/step-a-preparation` の `2dff145a5ae589dd196c500284bbf10f138345a0`。[A-2-5実機結果](step-a-2-5-device.md)で条件付き完了とし、今回の基準を自然文 A-2-4.1 とした。A-2-4.2、R11、通常チャットの既定を維持する。配布先は `distribution/step-a-2-6`。[実機手順](step-a-2-6-guide.md)で配布後に停止した。[実機報告](step-a-2-6-device.md)で送信除外を合格とし、A-2は暫定完了。以降の比較基準はP2とする。
 
 ## 送信の境界
 

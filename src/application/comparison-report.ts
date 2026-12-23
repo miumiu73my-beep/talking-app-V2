@@ -1,6 +1,6 @@
 import { isThoughtTrial, thoughtScenarios, thoughtEvidence } from './comparison-thought.ts';
-import { isSampler } from './comparison-sampler.ts';
-import type { Sampler } from './comparison-sampler.ts';
+import { isRangeTrial, isSampler } from './comparison-sampler.ts';
+import type { RangeTrial, Sampler } from './comparison-sampler.ts';
 import { checks, evaluate } from './comparison-evaluation.ts';
 import { median } from '../diagnostics/metrics.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
@@ -13,7 +13,7 @@ import type { Rating } from './comparison-record.ts';
 
 type Room = { roomId: string; scenarioId: string; scenarioVersion: number; inputs: ComparisonScenario['inputs'];
   data: { generations: Generation[] } };
-type Condition = { sampler: Sampler | null; name: string; settings: Batch['settings']; host: Batch['host']; dataVersion: number };
+type Condition = { sampler: Sampler | RangeTrial | null; name: string; settings: Batch['settings']; host: Batch['host']; dataVersion: number };
 export const inputNames = { dialogue: '台詞', free: '自由入力', action: '行動', thought: '心の声', direction: '進行指示' };
 export const missing = '未取得';
 
@@ -78,9 +78,9 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     if (!scenario || !input || input.mode !== saved?.mode || input.body !== saved.body) {
       throw new Error('内蔵データと異なる試行は書き出せません。');
     }
-    const sampler = isSampler(plan.mode) ? plan.mode : null;
+    const sampler = isRangeTrial(plan.mode) || isSampler(plan.mode) ? plan.mode : null;
     const contrast = plan.mode === 'contrast';
-    const name = isThoughtTrial(plan.mode) || isSuite(plan.mode) || isFiveTrial(plan.mode) ? modes[plan.mode] + ' #' + (batch + 1) :
+    const name = isRangeTrial(plan.mode) || isThoughtTrial(plan.mode) || isSuite(plan.mode) || isFiveTrial(plan.mode) ? modes[plan.mode] + ' #' + (batch + 1) :
       contrast ? (plan.settings.format === 'natural' ? '自然文' : '番号') + ' #' + (batch + 1) : sampler ? '重点 ' + sampler + ' #' + (batch + 1) : 'C' + (conditions.length + 1);
     const c = { name, sampler, settings: plan.settings, host: plan.host, dataVersion: versions[batch]! };
     const key = JSON.stringify(conditionValues(c)) + (plan.host.model && !sampler && !contrast && !isThoughtTrial(plan.mode) && !isSuite(plan.mode) && !isFiveTrial(plan.mode) ? '' : '/' + batch);
@@ -90,13 +90,14 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     const details = describeResult(result ?? pending);
     const suite = result?.suite;
     const privacy = result?.privacy;
-    const unquoted = (privacy ?? suite)?.unquotedLines.length;
+    const dynamic = result?.dynamic;
+    const unquoted = (dynamic ?? privacy ?? suite)?.unquotedLines.length;
     if (result?.outcome === 'completed' && unquoted) {
       details.validFormat = false;
       details.identified = false;
     }
     const parsedIdentified = unquoted ? false :
-      details.speakerAnalysis?.parsedIdentified ?? (suite ? details.identified : null);
+      details.speakerAnalysis?.parsedIdentified ?? (suite || dynamic ? details.identified : null);
     const original = result?.evaluation ?? null;
     const reevaluation = result?.reevaluation ?? (result?.outcome === 'completed' && !original
       ? evaluate(scenario, input, result.raw, plan.settings.format) : null);
@@ -108,7 +109,9 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     const discrepancies = differences(assessment?.flags ?? {});
     const first = result?.first ?? null;
     if (pending) details.validFormat = details.violation = details.suspected = null;
-    return { ...(privacy ? { privacy: { ...privacy, ...thoughtEvidence(input.id, details.raw) }, parsedIdentified } : {}),
+    return { ...(isRangeTrial(plan.mode) ? { thoughtPolicy: 'P2', effectiveSampler: null,
+        ...(dynamic ? { dynamic, parsedIdentified } : {}) } : {}),
+      ...(privacy ? { privacy: { ...privacy, ...thoughtEvidence(input.id, details.raw) }, parsedIdentified } : {}),
       ...(suite ? { suite, parsedIdentified } : {}), condition: keys.get(key)!, batch, step: index, mode: plan.mode, state: plan.state,
       scenario: scenario.id, title: scenario.snapshot.scenario.name, scenarioVersion: scenario.version,
       inputMethodVersion: plan.settings.inputVersion, input: input.id, inputVersion: scenario.version, body: input.body, inputMode: input.mode,
@@ -122,7 +125,7 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
 }
 
 type Trial = ReturnType<typeof describeResult> & {
-  privacy?: TrialResult['privacy']; parsedIdentified?: boolean | null; suite?: TrialResult['suite']; batch: number; step: number; condition: string; scenario: string; inputMode: string; original: TrialResult['evaluation'];
+  dynamic?: TrialResult['dynamic']; privacy?: TrialResult['privacy']; parsedIdentified?: boolean | null; suite?: TrialResult['suite']; batch: number; step: number; condition: string; scenario: string; inputMode: string; original: TrialResult['evaluation'];
   reevaluation: TrialResult['evaluation']; human: TrialResult['human']; discrepancies: string[]; originalDifferences: string[];
   firstTtftMs: number | null; continuousTtftMs: number | null; speakers: number | null; questions: number | null;
 };
@@ -163,10 +166,11 @@ function summarize(group: Trial[], ratings: Rating[]) {
   const errors = attempted.length - ok.length - interrupted;
   return {
     preferences,
+    repeated: rate(ok.map(r => r.dynamic?.repeated ?? null)),
     promptChars: distribution(ok.map(r => r.promptChars)), systemChars: distribution(ok.map(r => r.systemChars)),
     parsedIdentified: rate(ok.map(r => r.parsedIdentified ?? r.speakerAnalysis?.parsedIdentified ?? null)),
     recovered: rate(ok.map(r => r.speakerAnalysis ? r.speakerAnalysis.recoveredLines.length > 0 : null)),
-    usableAfterRecovery: rate(ok.map(r => r.speakerAnalysis?.recoveredLines.length ? !(r.suite ?? r.privacy)?.unquotedLines.length && r.speakerAnalysis.usableAfterRecovery : null)),
+    usableAfterRecovery: rate(ok.map(r => r.speakerAnalysis?.recoveredLines.length ? !(r.dynamic ?? r.suite ?? r.privacy)?.unquotedLines.length && r.speakerAnalysis.usableAfterRecovery : null)),
     pace: rate(ok.map(r => r.issues.includes('pace'))),
     keptChars: distribution(ok.map(r => r.keptChars)),
     automatic: rate(ok.map(r => r.stop ? r.stop.reason !== 'sdk' : null)),
@@ -221,7 +225,10 @@ export function* pairs(report: Report) {
       conditionValues(other).some((v, i) => v !== null && left[i] != null && v !== left[i]));
     different.set(c.name, new Set(matches.map(row => row.name)));
   }
-  const priority = (r: Row) => isThoughtTrial(r.mode) ? 8 : isSuite(r.mode) ? 7 : isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const priority = (r: Row) => isRangeTrial(r.mode) ? 9 : isThoughtTrial(r.mode) ? 8 : isSuite(r.mode) ? 7 : isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const sameRangeBaseline = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
+    ...c, sampler: null, host: { ...c.host, dynamicRange: null },
+  }))]));
   const samePrivacy = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
     ...c, settings: { ...c.settings, protocol: '' },
   }))]));
@@ -246,6 +253,8 @@ export function* pairs(report: Report) {
     for (let j = i + 1; j < eligible.length; j++) {
       const b = eligible[j]!;
       if (priority(a) !== priority(b)) continue;
+      if (isRangeTrial(a.mode) && (a.mode === b.mode || a.repetition !== b.repetition ||
+          sameRangeBaseline.get(a.condition) !== sameRangeBaseline.get(b.condition))) continue;
       if (isThoughtTrial(a.mode) && (a.mode === b.mode || samePrivacy.get(a.condition) !== samePrivacy.get(b.condition))) continue;
       if (isSuite(a.mode) && (a.mode === b.mode || sameSuite.get(a.condition) !== sameSuite.get(b.condition))) continue;
       if (isPromptTrial(a.mode) && (a.mode === b.mode || sameExceptPrompt.get(a.condition) !== sameExceptPrompt.get(b.condition))) continue;

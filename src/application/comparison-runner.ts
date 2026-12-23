@@ -1,3 +1,4 @@
+import { isRangeTrial } from './comparison-sampler.ts';
 import { inspectThoughtRequest, isThoughtTrial } from './comparison-thought.ts';
 import { measure, version } from './comparison-record.ts';
 import type { Host } from './comparison-record.ts';
@@ -81,7 +82,7 @@ export class ComparisonRunner {
           report: event => { metrics = measure(event); trace = event.r11Trace; } });
         const chat = new ChatGeneration(engine, saves, {
           ...(expected.promptVersion === 'R11' ? {} : { promptVersion: expected.promptVersion }),
-          thoughtPolicy: batch.mode === 'P2' ? 'P2' : 'P1',
+          thoughtPolicy: isRangeTrial(batch.mode) || batch.mode === 'P2' ? 'P2' : 'P1',
           inputVersion: expected.inputVersion, stopVersion: expected.stopVersion,
         });
         const { settings } = batch;

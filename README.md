@@ -14,9 +14,19 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 [A-2-4 追加修正①](docs/step-a-2-4-2.md)でプロンプト A-2-4.2 と話者解析 speaker-2 を追加しました。原文の形式遵守・話者識別と、改行などを解析で復元できた件数を分けます。[追加修正①の実機評価](docs/step-a-2-4-2-device.md)を受けてA-2-4は条件付き完了としました。speaker-2を暫定採用し、両プロンプトを維持します。
 
-## STEP A-2-6 心の声の送信比較（実機結果待ち）
+## STEP A-3-1 動的温度幅の比較（実機結果待ち）
 
-**[A-2-6 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-2-6/talking-novel-v2-a-2-6-layla.zip)** ・ [iPad実機試験手順](docs/step-a-2-6-guide.md) ・ [開発記録](docs/step-a-2-6.md)
+**[A-3-1 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-3-1/talking-novel-v2-a-3-1-layla.zip)** ・ [iPad実機試験手順](docs/step-a-3-1-guide.md) ・ [開発記録とSDKの設定対応表](docs/step-a-3-1.md)
+
+「設定・データ管理」→「診断」→「比較試験」→「動的温度幅の比較 A-3-1」を開きます。Layla本体で**動的温度幅だけ**をS0は0.5、S1は0にし、終了後は0.5に戻します。Temperatureは0.82で固定。記録値は手動照合用で、モデルへの反映は未確認です。
+
+自然文 A-2-4.1・入力 A-2-2.1・停止 A-2-3.1・speaker-2・P2・評価 A-2-5.1・standard を共通にします。5場面の公開入力各2件を固定開始履歴から2周し、条件ごとに20件、計40件です。中断と再開、実行順の保存、同じ入力・同じ周回の盲検評価、全試行の原文と採用候補の確認、JSON・Markdownの書き出しに対応します。
+
+## STEP A-2-6 心の声の送信比較（送信除外合格）
+
+[実機報告](docs/step-a-2-6-device.md)は両条件とも10/10成功。P2は直後と次の公開入力で送信列への本文・固有語の混入が各0/5、公開入力は5/5保持。P1では完全一致で拾えない反応と直前のAI応答を通じた持ち越しが報告されました。A-2全体を暫定完了とし、比較の基準にP2を暫定採用します。話者識別、進行指示遵守、操作権の検出漏れは継続課題です。
+
+**[旧配布版 A-2-6 のLayla用ZIP](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-2-6/talking-novel-v2-a-2-6-layla.zip)** ・ [iPad実機試験手順](docs/step-a-2-6-guide.md) ・ [開発記録](docs/step-a-2-6.md)
 
 「設定・データ管理」→「診断」→「比較試験」→「心の声の送信比較 A-2-6」で、P1（未発声と明示して本文を送る）とP2（本文を除外）を比較します。共通の自然文 A-2-4.1 で、5場面それぞれ心の声の直後と次の公開入力を連続生成します。各10件、最大20件。履歴から再開でき、JSON・Markdownで送信検査と応答を別に確認できます。
 

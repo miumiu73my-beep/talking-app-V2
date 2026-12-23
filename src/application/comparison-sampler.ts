@@ -1,3 +1,4 @@
+import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import { emptyHost } from './comparison-record.ts';
 import type { Host } from './comparison-record.ts';
 
@@ -33,3 +34,20 @@ export const focusInputs = [
   { scenario: 'bindery', version: 1, input: 'bindery-action' },
   { scenario: 'festival', version: 1, input: 'festival-free' },
 ] as const;
+
+export const rangeTrials = { S0: 'S0 動的温度幅 0.5', S1: 'S1 動的温度幅 0' } as const;
+export type RangeTrial = keyof typeof rangeTrials;
+export function isRangeTrial(mode: string): mode is RangeTrial {
+  return mode === 'S0' || mode === 'S1';
+}
+
+// A-2-6 preset B is the shared baseline. Old preset C also changes DRY.
+export function rangeHost(mode: RangeTrial): Host {
+  return { ...samplerHost('B'), dynamicRange: mode === 'S0' ? 0.5 : 0 };
+}
+
+const secondInput = {
+  harbor: 'free', bindery: 'direction', festival: 'direction', archive: 'action', reunion: 'direction',
+} as const;
+export const rangeSteps = comparisonScenarios(2).flatMap(scene =>
+  ['dialogue', secondInput[scene.id]].map(mode => ({ scene, input: scene.inputs.find(i => i.mode === mode)! })));

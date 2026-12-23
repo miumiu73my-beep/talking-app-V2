@@ -3,10 +3,16 @@ import { suiteTrials, conditions } from '../application/comparison-plan.ts';
 import type { SuiteTrial } from '../application/comparison-plan.ts';
 import { formats, inputTrials, stopTrials, promptTrials, revisionTrials } from '../application/comparison-runner.ts';
 import type { Batch, InputTrial, PromptTrial, StopTrial, TrialFormat } from '../application/comparison-runner.ts';
-import { samplerHost } from '../application/comparison-sampler.ts';
+import { isRangeTrial, rangeTrials, samplerHost } from '../application/comparison-sampler.ts';
 import { fields } from '../application/comparison-record.ts';
 import { keys } from '../application/comparison-export.ts';
 import { action, element } from './character-dom.ts';
+
+export function rangePanel(start: (mode: keyof typeof rangeTrials) => void) {
+  return pairedPanel(rangeTrials, 20, '動的温度幅の比較 A-3-1',
+    '全5場面 × 公開入力2種類 × 2周。毎回同じ開始履歴で、自然文 A-2-4.1・入力 A-2-2.1・停止 A-2-3.1・P2・speaker-2・評価 A-2-5.1・standard を使用します。',
+    (b, key) => b.mode === key && b.settings.commit === conditions.commit, start, true, true);
+}
 
 export function thoughtPanel(start: (mode: keyof typeof thoughtTrials) => void) {
   return pairedPanel(thoughtTrials, 10, '心の声の送信比較 A-2-6',
@@ -50,26 +56,31 @@ export function inputPanel(start: (mode: InputTrial) => void) {
 }
 
 function pairedPanel<K extends string>(choices: Record<K, string>, count: number, title: string, description: string,
-  matches: (batch: Batch, key: K) => boolean, start: (key: K) => void, once = false) {
+  matches: (batch: Batch, key: K) => boolean, start: (key: K) => void, once = false, range = false) {
   const node = element('section', undefined, 'character-editor');
   const grid = element('div', undefined, 'sampler-grid');
   const host = samplerHost('B');
   const detail = element('details');
   detail.append(element('summary', '共通の記録条件を確認'),
-    element('p', ['アプリ文脈長 8192', ...keys(fields).filter(k => host[k] !== null)
+    element('p', ['アプリ文脈長 8192', ...keys(fields).filter(k => host[k] !== null && !(range && k === 'dynamicRange'))
       .map(k => fields[k] + ' ' + host[k])].join(' ／ ')));
   const cards = keys(choices).map(format => {
     const item = element('div');
     const progress = element('p', undefined, 'character-muted');
     const button = action(choices[format] + 'で' + count + '回', () => {
-      if (window.confirm(choices[format] + 'で' + count + '回生成します。Layla本体でローカルモデルと共通条件（DRY multiplier 0、動的温度幅 0.5）を確認しましたか？')) start(format);
+      const confirmation = isRangeTrial(format)
+        ? 'Layla本体で「' + choices[format] + '」の値とローカルモデル・共通条件を照合しましたか？ 実効値は取得できません。'
+        : 'Layla本体でローカルモデルと共通条件（DRY multiplier 0、動的温度幅 0.5）を確認しましたか？';
+      if (window.confirm(choices[format] + 'で' + count + '回生成します。' + confirmation)) start(format);
     }, 'character-primary');
     item.append(button, progress);
     grid.append(item);
     return { format, button, progress };
   });
   node.append(element('h3', title),
-    element('p', description + 'Layla本体でDRY multiplierを0、動的温度幅を0.5にし、各条件で設定を変えずに試してください。アプリは本体の設定を変更しません。'),
+    element('p', description + (range
+      ? 'Layla本体で動的温度幅だけを切り替えます。S0 → 0.5、S1 → 0。再開時も値を照合し、終了後は0.5に戻してください。アプリは自動変更できず、実効値は未確認です。'
+      : 'Layla本体でDRY multiplierを0、動的温度幅を0.5にし、各条件で設定を変えずに試してください。アプリは本体の設定を変更しません。')),
     detail, grid, element('p', '中断した試験は履歴から再開できます。言語混入や代筆の疑いは原文も確認してください。', 'character-muted'));
   function refresh(batches: Batch[], disabled: boolean, active: string) {
     for (const { format, button, progress } of cards) {

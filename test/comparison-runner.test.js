@@ -866,3 +866,98 @@ test('A-2-6 distinguishes a model guess from an assistant echo and skips an impo
   assert.equal(rows[3].privacy.audit,null);
   assert.equal(requests.length,9);
 });
+
+test('A-3-1 replays ten public inputs twice, preserving order across switches, restarts and manual ratings', async t => {
+  const { open, requests } = setup(t, async n => reply(n === 1 ? '凪: おはようございます。' : '凪「試行固有' + n + '」'));
+  const { runs, runner, normal } = await open();
+  const before = normal.snapshot();
+  const s1 = await runs.prepare('S1', '', '');
+  await assert.rejects(runner.play(s1, false));
+  assert.equal(requests.length, 0);
+  await runner.play(s1, true, () => runner.pause());
+  assert.equal(runs.trials()[0].results.length, 1);
+  assert.deepEqual(normal.snapshot(), before);
+  const fresh = await open();
+  const s0 = await fresh.runs.prepare('S0', '', '');
+  await fresh.runner.play(s0, true);
+  await fresh.runner.play(s1, true);
+  await assert.rejects(fresh.runs.prepare('S0', '', ''), /各条件1回/);
+  assert.deepEqual(fresh.normal.snapshot(), before);
+  const report = fresh.runs.report();
+  const [off, baseline] = report.conditions;
+  assert.deepEqual(baseline.host, samplerHost('B'));
+  assert.deepEqual(off.host, { ...baseline.host, dynamicRange: 0 });
+  assert.deepEqual(off.settings, baseline.settings);
+  const { format, preset, context, promptVersion, stopVersion, inputVersion } = off.settings;
+  assert.deepEqual([format, preset, context, promptVersion, stopVersion, inputVersion],
+    ['natural', 'standard', 8192, 'A-2-4.1', 'A-2-3.1', 'A-2-2.1']);
+  const inputs = ['harbor-dialogue','harbor-free','bindery-dialogue','bindery-direction','festival-dialogue',
+    'festival-direction','archive-dialogue','archive-action','reunion-dialogue','reunion-direction'];
+  assert.equal(requests.length, 40);
+  assert.equal(report.trials.length, 40);
+  assert.equal(report.trials[1].dynamic.order, 22);
+  assert.equal(report.trials[0].validFormat, false);
+  assert.equal(report.trials[0].parsedIdentified, false);
+  for (const [i, row] of report.trials.entries()) {
+    assert.equal(row.input, inputs[i%10]);
+    assert.equal(row.repetition, i%20 < 10 ? 1 : 2);
+    assert.equal(row.thoughtPolicy, 'P2');
+    assert.equal(row.effectiveSampler, null);
+    assert.equal(row.reevaluation.version, 'A-2-5.1');
+    assert.equal(row.speakerAnalysis.version, 'speaker-2');
+    assert.equal(row.dynamic.repeated, null);
+    const wire = requests[row.dynamic.order - 1];
+    assert.deepEqual(wire, requests[report.trials[i%10].dynamic.order - 1]);
+    assert.ok(wire.at(-1).content.includes(row.body));
+    assert.ok(wire.every(m => !m.content.includes('試行固有')));
+  }
+  const matches = [...pairs(report)];
+  assert.equal(matches.length, 20);
+  for (const [a,b] of matches) {
+    assert.equal(a.input,b.input);
+    assert.equal(a.repetition,b.repetition);
+    assert.notEqual(a.mode,b.mode);
+  }
+  await assert.rejects(fresh.runs.rate({a:{batch:0,step:0},b:{batch:1,step:10},choices:Array(6).fill('tie')}));
+  await fresh.runs.rate({a:{batch:0,step:0},b:{batch:1,step:0},choices:Array(6).fill('tie')});
+  await fresh.runs.review(s1,0,{...report.trials[0].reevaluation.flags,unnatural:1},true);
+  const saved = (await open()).runs.report();
+  assert.equal([...pairs(saved)].length,19);
+  assert.deepEqual(saved.trials[0].original,report.trials[0].original);
+  assert.deepEqual(saved.trials[0].reevaluation,report.trials[0].reevaluation);
+  assert.equal(saved.summaries[0].repeated.count,1);
+  assert.equal(saved.summaries[0].repeated.n,1);
+  assert.equal(saved.summaries[0].directionCompliance.n,6);
+  const json = JSON.parse(comparisonFile(saved,'json').content);
+  assert.deepEqual(json.trials,saved.trials);
+  const md = comparisonFile(saved,'md').content;
+  assert.match(md,/反復（人手）あり/);
+  for (const row of saved.trials) {
+    assert.ok(md.includes(row.raw));
+    assert.ok(md.includes(row.stop.kept));
+  }
+});
+
+test('A-3-1 rejects drift in the recorded range, shared settings, fixed input, repetition or order', async t => {
+  const { open, requests, store } = setup(t, async () => reply('凪「はい」'));
+  const { runs, runner } = await open();
+  await assert.rejects(runs.prepare('S1','','',samplerHost('B')));
+  await assert.rejects(runs.prepare('S1','','',samplerHost('C')));
+  await assert.rejects(runs.prepare('S0','','',{...samplerHost('B'), temperature:0.9}));
+  const id = await runs.prepare('S0','','');
+  await runner.play(id, true, () => runner.pause());
+  const head = await store.read();
+  for (const change of [
+    b => { b.steps[0].inputId='harbor-thought'; },
+    b => { b.steps[0].repetition=2; },
+    b => { b.results[0].dynamic.order=2; },
+    b => { b.settings.promptVersion='A-2-4.2'; },
+    b => { b.settings.context=4096; },
+  ]) {
+    const data = JSON.parse(head.payload);
+    change(data.batches[0]);
+    store.read = async () => ({...head, payload: JSON.stringify(data)});
+    await assert.rejects(open());
+  }
+  assert.equal(requests.length,1);
+});

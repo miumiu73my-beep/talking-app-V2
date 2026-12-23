@@ -15,7 +15,7 @@ import type { Shape } from '../core/domain/schema.ts';
 import { decodeDataset } from '../core/domain/validate.ts';
 import { comparisonInput } from '../diagnostics/comparison-schema.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
-import { focusInputs, isSampler, samplerHost } from './comparison-sampler.ts';
+import { isRangeTrial, rangeHost, focusInputs, isSampler, samplerHost } from './comparison-sampler.ts';
 import { recordMeta, touch } from './catalog-record.ts';
 import { comparisonRoom } from './comparison-room.ts';
 import type { ComparisonHead, ComparisonPort } from './ports/comparisons.ts';
@@ -217,11 +217,12 @@ export class ComparisonRuns {
     return buildReport(this.trials(), this.current(), structuredClone(this.ratings));
   }
 
-  review(id: string, step: number, human: Human) {
+  review(id: string, step: number, human: Human, repeated?: boolean | null) {
     return this.exclusive(async () => {
       const plan = this.plan(id);
       if (!humanRule(human) || plan.results[step]?.outcome !== 'completed') throw new Error('評価対象が不正です。');
-      const results = plan.results.map((row, i) => i === step ? { ...row, human } : row);
+      const results = plan.results.map((row, i) => i === step ? { ...row, human,
+        ...(row.dynamic && repeated !== undefined ? { dynamic: { ...row.dynamic, repeated } } : {}) } : row);
       await this.savePlan({ ...plan, results });
     });
   }
@@ -263,12 +264,12 @@ export class ComparisonRuns {
         harborVersion = 2;
         host ??= samplerHost('B');
       }
-      if (isSuite(mode) || isThoughtTrial(mode)) {
+      if (isRangeTrial(mode) || isSuite(mode) || isThoughtTrial(mode)) {
         harborVersion = 2;
         format = mode === 'suiteA' ? 'number' : 'natural';
-        host ??= samplerHost('B');
+        host ??= isRangeTrial(mode) ? rangeHost(mode) : samplerHost('B');
       }
-      const all = isThoughtTrial(mode) || isSuite(mode) || mode === 'standard' || mode === 'detailed';
+      const all = isRangeTrial(mode) || isThoughtTrial(mode) || isSuite(mode) || mode === 'standard' || mode === 'detailed';
       const focus = isSampler(mode);
       const rooms = (isThoughtTrial(mode) ? thoughtScenarios() : comparisonScenarios(focus ? 2 : harborVersion))
         .filter(row => focus ? focusInputs.some(f => f.scenario === row.id) : all || row.id === scenarioId);
@@ -301,9 +302,9 @@ export class ComparisonRuns {
       if (initial.state === 'completed' || initial.state === 'ended') throw new Error('終了済みです。');
       // A saved response may still be waiting for its progress write after a crash.
       // Finalize that step first so a later condition cannot take its sequence number.
-      if (isSuite(initial.mode) || isThoughtTrial(initial.mode)) {
+      if (isRangeTrial(initial.mode) || isSuite(initial.mode) || isThoughtTrial(initial.mode)) {
         for (const other of this.batches) {
-          const sameGroup = isSuite(initial.mode) ? isSuite(other.mode) : isThoughtTrial(other.mode);
+          const sameGroup = isRangeTrial(initial.mode) ? isRangeTrial(other.mode) : isSuite(initial.mode) ? isSuite(other.mode) : isThoughtTrial(other.mode);
           if (other.id === id || !sameGroup || other.state !== 'paused' || other.settings.commit !== initial.settings.commit) continue;
           const next = other.steps[other.results.length];
           if (next && this.read(next.roomId).data.generations.some(g =>
@@ -358,11 +359,16 @@ export class ComparisonRuns {
         if (result.metrics) lastRoom = room.roomId;
         const issues = evaluation ? result.issues.filter(k => k !== 'suspect') : result.issues;
         if (evaluation?.flags.suspect) issues.push('suspect');
-        const suite = isSuite(plan.mode) && fixture ? {
-          suite: {
+        const range = isRangeTrial(plan.mode);
+        const suite = (range || isSuite(plan.mode)) && fixture ? {
+          ...(range ? { dynamic: {
+            order: 1 + this.batches.reduce((n, p) => n + (isRangeTrial(p.mode) &&
+              p.settings.commit === plan.settings.commit ? p.results.length : 0), 0),
+            unquotedLines: unquotedLines(fixture, result.raw), repeated: null,
+          } } : { suite: {
             order: 1 + this.batches.reduce((n, p) => n + (isSuite(p.mode) ? p.results.length : 0), 0),
             unquotedLines: plan.settings.format === 'natural' ? unquotedLines(fixture, result.raw) : [],
-          },
+          } }),
           ...(evaluation ? { reevaluation: suiteReview(fixture, input, result.raw, plan.settings.format,
             result.stop?.kept ?? result.raw) } : {}),
         } : {};
