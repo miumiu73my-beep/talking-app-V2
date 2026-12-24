@@ -1,3 +1,5 @@
+import { isModelTrial, modelTrials, modelFiles, modelEvent, modelObservation } from './comparison-model.ts';
+import type { ModelEvent } from './comparison-model.ts';
 import { auditRule, isThoughtTrial, thoughtSteps, thoughtTrials } from './comparison-thought.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import { concisePrompt, legacyPrompt, revisedPrompt } from '../llm/natural-dialogue.ts';
@@ -46,9 +48,9 @@ export type SuiteTrial = keyof typeof suiteTrials;
 export function isSuite(mode: string): mode is SuiteTrial {
   return Object.prototype.hasOwnProperty.call(suiteTrials, mode);
 }
-export const modes = { ...temperatureTrials, ...rangeTrials, ...thoughtTrials, ...suiteTrials, ...inputTrials, ...stopTrials, ...promptTrials, ...revisionTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
+export const modes = { ...modelTrials, ...temperatureTrials, ...rangeTrials, ...thoughtTrials, ...suiteTrials, ...inputTrials, ...stopTrials, ...promptTrials, ...revisionTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
 export type Mode = keyof typeof modes;
-export const counts = { T0: 20, T1: 20, S0: 20, S1: 20, P1: 10, P2: 10, suiteA: 25, suiteB: 25, suiteC: 25, revisionLegacy: 5, revisionCurrent: 5, promptLegacy: 5, promptCurrent: 5, stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
+export const counts = { M0: 20, M1: 20, T0: 20, T1: 20, S0: 20, S1: 20, P1: 10, P2: 10, suiteA: 25, suiteB: 25, suiteC: 25, revisionLegacy: 5, revisionCurrent: 5, promptLegacy: 5, promptCurrent: 5, stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
 export const conditions = Object.freeze({
   protocol: 'A-2-2.1', promptVersion: 'R11', inputVersion: 'R11', stopVersion: 'R11',
   commit: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null, app: buildInfo.version, sdk: buildInfo.sdkVersion,
@@ -65,7 +67,7 @@ export function trialSettings(format: TrialFormat, mode: Mode) {
   const preserve = mode === 'contrast' || isInputTrial(mode) || isStopTrial(mode) || mode === 'promptLegacy' || isSampler(mode);
   const promptVersion = format !== 'natural' ? 'R11' : preserve ? legacyPrompt :
     isSamplerTrial(mode) || isThoughtTrial(mode) || mode === 'suiteB' || mode === 'promptCurrent' || mode === 'revisionLegacy' ? concisePrompt : revisedPrompt;
-  const protocol = isTemperatureTrial(mode) ? 'A-3-2.1/P2' : isSamplerTrial(mode) ? 'A-3-1.1/P2' :
+  const protocol = isModelTrial(mode) ? 'A-4-1.1/P2' : isTemperatureTrial(mode) ? 'A-3-2.1/P2' : isSamplerTrial(mode) ? 'A-3-1.1/P2' :
     isThoughtTrial(mode) ? 'A-2-6.1/' + mode : isSuite(mode) ? suiteVersion : isRevision(mode) ? revisedPrompt :
     isPromptTrial(mode) ? concisePrompt : isStopTrial(mode) ? currentStop : conditions.protocol;
   return { ...conditions, protocol, format, inputVersion, stopVersion, promptVersion } as const;
@@ -89,7 +91,11 @@ const legacyResult: Rule<Shape<typeof priorResult> & { speakerAnalysis?: Speaker
       && matchesStop(value.raw, value.stop));
 const recoveredReview = object({ ...fields, reevaluation: evaluationRule });
 const suiteData = object({ order: integer, unquotedLines: array(integer) });
-const dynamicData = object({ order: integer, unquotedLines: array(integer), repeated: nullable(boolean) });
+const dynamicFields = { order: integer, unquotedLines: array(integer), repeated: nullable(boolean) };
+const samplerData = object(dynamicFields);
+const modelData = object({ ...dynamicFields, observation: modelObservation });
+const dynamicData: Rule<Shape<typeof samplerData> & { observation?: Shape<typeof modelObservation> }> =
+  (v): v is Shape<typeof dynamicData> => samplerData(v) || modelData(v);
 const privacyData = object({ order: integer, unquotedLines: array(integer), audit: nullable(auditRule), skipped: boolean });
 const result: Rule<Shape<typeof legacyResult> & { dynamic?: Shape<typeof dynamicData>; privacy?: Shape<typeof privacyData>; suite?: Shape<typeof suiteData> }> =
   (value): value is Shape<typeof result> => {
@@ -117,9 +123,15 @@ const current = { ...common, settings: object({ ...settings, commit: nullable(te
     promptVersion: nullable(text), inputVersion: nullable(text), stopVersion: nullable(text) }),
   results: array(result) };
 export const v4Batch = object({ ...current, host: v4Host });
-export const batchRule = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'promptLegacy', 'promptCurrent', 'revisionLegacy', 'revisionCurrent', 'suiteA', 'suiteB', 'suiteC', 'T0', 'T1', 'S0', 'S1', 'P1', 'P2', 'A', 'B', 'C'),
+const plainBatch = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'promptLegacy', 'promptCurrent', 'revisionLegacy', 'revisionCurrent', 'suiteA', 'suiteB', 'suiteC', 'M0', 'M1', 'T0', 'T1', 'S0', 'S1', 'P1', 'P2', 'A', 'B', 'C'),
   host: hostRule });
-export type Batch = Shape<typeof batchRule>;
+const events = array(modelEvent);
+export type Batch = Shape<typeof plainBatch> & { modelLog?: ModelEvent[] };
+export const batchRule: Rule<Batch> = (v): v is Batch => {
+  if (!v || typeof v !== 'object' || !('modelLog' in v)) return plainBatch(v) && !isModelTrial(v.mode);
+  const { modelLog, ...base } = v;
+  return plainBatch(base) && isModelTrial(base.mode) && events(modelLog);
+};
 // S1 and T0 have equal host settings but distinct protocols, progress and order.
 export function sameSamplerStudy(a: Batch, b: Batch) {
   return isSamplerTrial(a.mode) && isSamplerTrial(b.mode) &&
@@ -127,7 +139,7 @@ export function sameSamplerStudy(a: Batch, b: Batch) {
 }
 export type TrialResult = Shape<typeof result>;
 export type Attempt = Omit<TrialResult, 'human' | 'evaluation' | 'reevaluation' | 'first' | 'privacy' | 'dynamic'> &
-  { audit?: Shape<typeof auditRule> };
+  { audit?: Shape<typeof auditRule>; reasoningDelta?: boolean | null };
 type Room = { roomId: string; scenarioId: string; scenarioVersion: number; inputs: ComparisonScenario['inputs'] };
 
 export function makeBatch(mode: Mode, rooms: Room[], inputId: string, host: Host = emptyHost(), format: TrialFormat = 'number'): Batch {
@@ -155,7 +167,7 @@ export function makeBatch(mode: Mode, rooms: Room[], inputId: string, host: Host
   }
   if (steps.length !== counts[mode]) throw new Error('試験条件が不正です。');
   return { id: crypto.randomUUID(), createdAt: new Date().toISOString(), mode, host, settings: trialSettings(format, mode),
-    steps, results: [], state: 'ready' };
+    ...(isModelTrial(mode) ? { modelLog: [] } : {}), steps, results: [], state: 'ready' };
 }
 
 export function validatePlans(plans: Batch[], rooms: Room[]) {
@@ -195,13 +207,22 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
           plan.settings.stopVersion !== fixed.stopVersion || plan.settings.promptVersion !== fixed.promptVersion ||
           plan.settings.protocol !== fixed.protocol || plan.settings.preset !== fixed.preset)
         throw new Error('サンプラー比較は同じビルド・Layla版で各条件1回です。');
+      if (isModelTrial(plan.mode)) {
+        let lastStep = 0;
+        for (const entry of plan.modelLog ?? []) {
+          if (entry.after < lastStep || entry.after > plan.results.length ||
+              (entry.kind === 'confirmed') !== !!entry.check || (entry.check && entry.check.file !== modelFiles[plan.mode]))
+            throw new Error('モデル確認記録が不正です。');
+          lastStep = entry.after;
+        }
+      }
       const study = JSON.stringify([plan.settings.protocol, plan.settings.commit]);
       const seen = studyOrders.get(study) ?? new Set<number>();
       studyOrders.set(study, seen);
       let last = 0;
       for (const row of plan.results) {
         const order = row.dynamic?.order;
-        if (!order || order <= last || seen.has(order) || (row.evaluation && row.reevaluation?.version !== suiteVersion))
+        if (isModelTrial(plan.mode) !== !!row.dynamic?.observation || !order || order <= last || seen.has(order) || (row.evaluation && row.reevaluation?.version !== suiteVersion))
           throw new Error('サンプラー比較の実行順または評価版が不正です。');
         seen.add(order);
         last = order;

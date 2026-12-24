@@ -1,3 +1,5 @@
+import { isModelTrial, modelCheck } from './comparison-model.ts';
+import type { ModelEvent, ModelReview } from './comparison-model.ts';
 import { isThoughtTrial, thoughtScenarios } from './comparison-thought.ts';
 import { reevaluateHarbor, suiteReview, unquotedLines } from './comparison-reevaluation.ts';
 import { evaluate, evaluateStop, humanRule } from './comparison-evaluation.ts';
@@ -217,12 +219,23 @@ export class ComparisonRuns {
     return buildReport(this.trials(), this.current(), structuredClone(this.ratings));
   }
 
-  review(id: string, step: number, human: Human, repeated?: boolean | null) {
+  recordModel(id: string, kind: ModelEvent['kind'], check: ModelEvent['check'] = null) {
+    return this.exclusive(async () => {
+      const plan = this.plan(id);
+      if (!isModelTrial(plan.mode) || (kind === 'confirmed' && (!modelCheck(check) || check.file !== plan.host.model)))
+        throw new Error('モデルの照合内容を確認してください。');
+      const entry = { kind, check, at: new Date().toISOString(), after: plan.results.length };
+      await this.savePlan({ ...plan, modelLog: [...(plan.modelLog ?? []), entry] });
+    });
+  }
+
+  review(id: string, step: number, human: Human, repeated?: boolean | null, model?: ModelReview) {
     return this.exclusive(async () => {
       const plan = this.plan(id);
       if (!humanRule(human) || plan.results[step]?.outcome !== 'completed') throw new Error('評価対象が不正です。');
       const results = plan.results.map((row, i) => i === step ? { ...row, human,
-        ...(row.dynamic && repeated !== undefined ? { dynamic: { ...row.dynamic, repeated } } : {}) } : row);
+        ...(row.dynamic ? { dynamic: { ...row.dynamic, ...(repeated === undefined ? {} : { repeated }),
+          ...(row.dynamic.observation && model ? { observation: { ...row.dynamic.observation, review: model } } : {}) } } : {}) } : row);
       await this.savePlan({ ...plan, results });
     });
   }
@@ -335,7 +348,7 @@ export class ComparisonRuns {
           : await this.useRoom(room.roomId, (saves, scope) =>
             action(saves, scope, input, plan.id + '-' + index), writes);
         if (!attempt) break;
-        const { audit, ...result } = attempt;
+        const { audit, reasoningDelta, ...result } = attempt;
         const item = this.read(room.roomId);
         // Keep the durable gate even when a stopped/error result has been counted.
         if (privacy && !followup && result.outcome === 'completed' && result.stop?.kept.trim()) {
@@ -364,6 +377,7 @@ export class ComparisonRuns {
           ...(sampler ? { dynamic: {
             order: 1 + this.batches.reduce((n, p) => n + (sameSamplerStudy(plan, p) ? p.results.length : 0), 0),
             unquotedLines: unquotedLines(fixture, result.raw), repeated: null,
+            ...(isModelTrial(plan.mode) ? { observation: { reasoningDelta: reasoningDelta ?? null, review: null } } : {}),
           } } : { suite: {
             order: 1 + this.batches.reduce((n, p) => n + (isSuite(p.mode) ? p.results.length : 0), 0),
             unquotedLines: plan.settings.format === 'natural' ? unquotedLines(fixture, result.raw) : [],
@@ -384,6 +398,8 @@ export class ComparisonRuns {
         item.progress = { inputId: step.inputId, repetition: step.repetition, state };
         await this.savePlan({ ...plan, results, state }, this.current().map(row => row.roomId === item.roomId ? item : row));
         changed();
+        // Do not keep submitting requests after a failed model load or inference.
+        if (isModelTrial(plan.mode) && result.outcome !== 'completed') break;
       }
     });
   }

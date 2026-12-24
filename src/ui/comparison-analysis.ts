@@ -1,3 +1,5 @@
+import { reviewLabels } from '../application/comparison-model.ts';
+import type { ModelReview } from '../application/comparison-model.ts';
 import { isPromptTrial, isSuite } from '../application/comparison-plan.ts';
 import { checks, labels, stopLabels } from '../application/comparison-evaluation.ts';
 import type { Human } from '../application/comparison-evaluation.ts';
@@ -46,7 +48,7 @@ export function registration(change: () => void) {
   return { node, controls, read, restore, clear: () => { for (const { input } of inputs) input.value = ''; } };
 }
 
-export function reviewForm(row: Row, save: (human: Human, repeated?: boolean | null) => void) {
+export function reviewForm(row: Row, save: (human: Human, repeated?: boolean | null, model?: ModelReview) => void) {
   const box = element('fieldset', undefined, 'comparison-review');
   box.append(element('legend', '人手判定（任意）'));
   const assessment = row.reevaluation ?? row.original;
@@ -72,6 +74,17 @@ export function reviewForm(row: Row, save: (human: Human, repeated?: boolean | n
     repeat.value = row.dynamic.repeated === null ? '' : row.dynamic.repeated ? 'yes' : 'no';
     box.append(label('原文内の不要な反復（人手）', repeat));
   }
+  const observation = row.dynamic?.observation;
+  const model = observation ? keys(reviewLabels).map(key => {
+    const control = element('select');
+    control.add(new Option('未評価・対象外', ''));
+    control.add(new Option('はい', 'yes'));
+    control.add(new Option('いいえ', 'no'));
+    const value = observation.review?.[key];
+    control.value = value == null ? '' : value ? 'yes' : 'no';
+    if (key !== 'history' || row.scenario === 'archive') box.append(label(reviewLabels[key], control));
+    return { key, control };
+  }) : null;
   const count = element('input');
   count.type = 'number';
   count.min = '0';
@@ -80,7 +93,9 @@ export function reviewForm(row: Row, save: (human: Human, repeated?: boolean | n
     if (!count.reportValidity()) return;
     const flags = Object.fromEntries(entries.map(({ key, select }) =>
       [key, select.value ? select.value === 'yes' : null]));
-    save({ ...flags, unnatural: count.value ? count.valueAsNumber : null } as Human, repeat.value ? repeat.value === 'yes' : null);
+    const review = model ? Object.fromEntries(model.map(({ key, control }) =>
+      [key, control.value ? control.value === 'yes' : null])) as ModelReview : undefined;
+    save({ ...flags, unnatural: count.value ? count.valueAsNumber : null } as Human, repeat.value ? repeat.value === 'yes' : null, review);
   }));
   return box;
 }
@@ -131,7 +146,7 @@ function exportsPanel(session: DiagnosticSession, report: Report) {
     buttons.append(group);
   }
   panel.append(element('h3', '全試験を書き出す'),
-    element('p', 'Markdownは生成例とA-3-1・A-3-2の全確定試行、JSONは全原文と評価、CSVは集計値を含みます。登録した条件も含むため、共有前に確認してください。外部への自動送信はありません。', 'character-muted'),
+    element('p', 'Markdownは生成例とA-3-1・A-3-2・A-4-1の全確定試行と照合記録、JSONは全原文と評価、CSVは集計値を含みます。登録した条件も含むため、共有前に確認してください。外部への自動送信はありません。', 'character-muted'),
     buttons, status, output);
   return panel;
 }

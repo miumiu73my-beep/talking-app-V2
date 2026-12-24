@@ -5,6 +5,7 @@ export type StreamEvent = { type: 'sdk-error' } | { type: 'inference' } | { type
 export type StreamResult = {
   content: string;
   terminal: 'confirmed' | 'unknown';
+  reasoningDelta?: boolean;
   sdkFinish?: 'stop' | 'tool_calls';
   incomplete?: boolean;
   exactTokens?: { input: number; output: number };

@@ -1,3 +1,5 @@
+import { isModelTrial, modelFiles } from './comparison-model.ts';
+import type { ModelTrial } from './comparison-model.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import { emptyHost } from './comparison-record.ts';
 import type { Host } from './comparison-record.ts';
@@ -43,15 +45,15 @@ export function isRangeTrial(mode: string): mode is RangeTrial {
 
 export const temperatureTrials = { T0: 'T0 Temperature 0.82', T1: 'T1 Temperature 0.65' } as const;
 export type TemperatureTrial = keyof typeof temperatureTrials;
-export type SamplerTrial = RangeTrial | TemperatureTrial;
+export type SamplerTrial = RangeTrial | TemperatureTrial | ModelTrial;
 export function isTemperatureTrial(mode: string): mode is TemperatureTrial {
   return mode === 'T0' || mode === 'T1';
 }
 export function isSamplerTrial(mode: string): mode is SamplerTrial {
-  return isRangeTrial(mode) || isTemperatureTrial(mode);
+  return isRangeTrial(mode) || isTemperatureTrial(mode) || isModelTrial(mode);
 }
 export function samplerAxis(mode: SamplerTrial) {
-  return isTemperatureTrial(mode) ? 'temperature' : 'dynamicRange';
+  return isModelTrial(mode) ? 'model' : isTemperatureTrial(mode) ? 'temperature' : 'dynamicRange';
 }
 
 // A-2-6 preset B is the shared baseline. Old preset C also changes DRY.
@@ -63,6 +65,7 @@ export function samplerTrialHost(mode: SamplerTrial): Host {
   if (isRangeTrial(mode)) return rangeHost(mode);
   // T0 inherits only S1's reference settings. Both conditions start empty.
   const baseline = rangeHost('S1');
+  if (isModelTrial(mode)) return { ...baseline, model: modelFiles[mode] };
   return mode === 'T0' ? baseline : { ...baseline, temperature: 0.65 };
 }
 

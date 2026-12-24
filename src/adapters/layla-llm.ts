@@ -47,11 +47,13 @@ export class LaylaLlm implements LlmPort {
       return true;
     }
     let observed = false;
+    let reasoningDelta = false;
     if (typeof window !== 'undefined') window.addEventListener('message', observe, true);
     try {
       for await (const chunk of stream) {
         if (signal.aborted) break;
         const delta = chunk.choices[0]?.delta;
+        if (delta?.reasoning) reasoningDelta = true;
         if (!observed && (delta?.content || delta?.reasoning || delta?.tool_calls?.length)) {
           observed = true;
           receive({ type: 'inference' });
@@ -63,7 +65,7 @@ export class LaylaLlm implements LlmPort {
     }
     const final = await stream.finalChatCompletion();
     const choice = final.choices[0];
-    return { content: choice?.message.content ?? '', terminal: signal.aborted || !choice ? 'unknown' : 'confirmed',
+    return { reasoningDelta, content: choice?.message.content ?? '', terminal: signal.aborted || !choice ? 'unknown' : 'confirmed',
       ...(choice && !signal.aborted ? { sdkFinish: choice.finish_reason } : {}),
       incomplete: choice?.finish_reason !== 'stop' };
   }

@@ -1,6 +1,6 @@
 # STEP A-3-2　Temperatureの比較
 
-基点は `codex/step-a-preparation` の `d6367399127761aa0478098e9c4a3097827bc5a5`。[A-3-1実機報告](step-a-3-1-device.md)で動的温度幅0を暫定採用した。今回の配布先は `distribution/step-a-3-2`。[実機試験手順](step-a-3-2-guide.md)の結果を待ち、他のサンプラー調整には進まない。
+基点は `codex/step-a-preparation` の `d6367399127761aa0478098e9c4a3097827bc5a5`。[A-3-1実機報告](step-a-3-1-device.md)で動的温度幅0を暫定採用した。今回の配布先は `distribution/step-a-3-2`。[実機試験手順](step-a-3-2-guide.md)に対応する[実機報告](step-a-3-2-device.md)により暫定完了。指定ファイルの原文は未照合。A-3全体は条件付き完了とし、Temperature 0.82、動的温度幅0を暫定採用する。
 
 ## 共通条件と手動照合
 

@@ -1,3 +1,5 @@
+import { isModelTrial } from './comparison-model.ts';
+import type { ModelCheck } from './comparison-model.ts';
 import { isSamplerTrial } from './comparison-sampler.ts';
 import { inspectThoughtRequest, isThoughtTrial } from './comparison-thought.ts';
 import { measure, version } from './comparison-record.ts';
@@ -47,7 +49,7 @@ export class ComparisonRunner {
   pause() { this.halt = true; }
   stop() { this.pause(); this.active?.stop(); }
 
-  async play(id: string, confirmed: boolean, changed: () => void = () => {}) {
+  async play(id: string, confirmed: boolean, changed: () => void = () => {}, check?: ModelCheck) {
     if (this.executing) throw new Error('すでに実行中です。');
     if (!confirmed || this.llm.connection() !== 'layla-bridge') throw new Error('ローカル推論の確認が必要です。');
     const batch = this.runs.trials().find(row => row.id === id);
@@ -65,17 +67,29 @@ export class ComparisonRunner {
           throw new Error('保存したLayla版との一致を確認できません。接続と試験条件を確認してください。');
         }
       }
+      if (isModelTrial(batch.mode)) {
+        if (!check || check.file !== batch.host.model) throw new Error('Layla本体で指定モデルを照合してください。');
+        await this.runs.recordModel(id, 'confirmed', check);
+      }
       await this.runs.execute(id, async (saves, scope, input, messageId) => {
         const { attempts } = saves.roleplayContext(scope);
         let metrics: TrialResult['metrics'] = null;
         let trace: TrialResult['stop'];
         let audit: Attempt['audit'];
+        let reasoningDelta: boolean | null = null;
         const port: LlmPort = isThoughtTrial(batch.mode) ? {
           connection: () => this.llm.connection(),
           stream: (messages, receive, signal) => {
             const previous = input.mode === 'dialogue' ? attempts.find(a => a.state === 'completed')?.stop?.kept ?? null : null;
             audit = inspectThoughtRequest(input.id, messages, previous);
             return this.llm.stream(messages, receive, signal);
+          },
+        } : isModelTrial(batch.mode) ? {
+          connection: () => this.llm.connection(),
+          stream: async (messages, receive, signal) => {
+            const response = await this.llm.stream(messages, receive, signal);
+            reasoningDelta = response.reasoningDelta ?? null;
+            return response;
           },
         } : this.llm;
         const engine = new Generate(port, saves, { traceR11: batch.mode === 'suiteA',
@@ -107,7 +121,7 @@ export class ComparisonRunner {
         this.active = engine;
         const candidate = await chat.run(scope, confirmed, messageId);
         this.active = undefined;
-        return { ...result(chat, scope, candidate, metrics), ...(trace ? { stop: trace } : {}), ...(audit ? { audit } : {}) };
+        return { ...result(chat, scope, candidate, metrics), reasoningDelta, ...(trace ? { stop: trace } : {}), ...(audit ? { audit } : {}) };
       }, () => this.halt, changed);
     } finally {
       this.active = undefined;

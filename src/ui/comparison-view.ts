@@ -1,3 +1,6 @@
+import { isModelTrial, modelFiles, thinkingLabels } from '../application/comparison-model.ts';
+import { conditions } from '../application/comparison-plan.ts';
+import { modelPanel } from './comparison-model.ts';
 import type { SamplerTrial } from '../application/comparison-sampler.ts';
 import { isTemperatureTrial, isSamplerTrial, samplerTrialHost, isSampler, samplerHost } from '../application/comparison-sampler.ts';
 import { samplerPanel } from './comparison-sampler.ts';
@@ -147,7 +150,21 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     selected = await runs.prepare(key, 'harbor', '', host);
     await runConfirmed(runner);
   });
+  const models = modelPanel(mode => void perform(async () => {
+    if (!runs || !runner) return;
+    consent.checked = false;
+    const prior = runs.trials().find(b => b.mode === mode && b.settings.commit === conditions.commit);
+    selected = prior?.id ?? await runs.prepare(mode, '', '', await runner.register(samplerTrialHost(mode)));
+    panel.scrollIntoView({ block: 'start' });
+  }), kind => void perform(async () => {
+    await runs?.recordModel(selected, kind);
+    consent.checked = false;
+    notice.textContent = '状態を記録しました。追加の生成はありません。';
+  }));
+  panel.insertBefore(models.box, local);
   const temperature = temperaturePanel(fixedTrial);
+  const priorTemperature = element('details');
+  priorTemperature.append(element('summary', '旧試験 A-3-2 Temperature（T0は参考用）'), temperature.node);
   const range = rangePanel(fixedTrial);
   const priorRange = element('details');
   priorRange.append(element('summary', '旧試験 A-3-1 動的温度幅（S1は参考用）'), range.node);
@@ -165,7 +182,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   previousFormats.append(element('summary', '旧生成形式比較（番号・自然文）'), contrast.node);
   const report = element('div');
   node.append(header, element('p', '合成シナリオ専用。心の声比較の2件目だけは直前の応答を引き継ぎます。失敗も記録します。', 'character-muted'),
-    temperature.node, priorRange, privacy.node, suite.node, revisions.node, priorPrompts, priorMethods, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
+    models.node, priorTemperature, priorRange, privacy.node, suite.node, revisions.node, priorPrompts, priorMethods, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
   let selected = '';
@@ -215,6 +232,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const next = batch?.steps[done];
     current.textContent = batch ? (running && next ? '実行中' : states[batch.state]) +
       (next && !finished ? '　' + (done + 1) + '件目　' + stepName(next) : '') : '';
+    models.refresh(batches, selected, disabled);
     temperature.refresh(batches, disabled, running ? selected : '');
     range.refresh(batches, disabled, running ? selected : '');
     privacy.refresh(batches, disabled, running ? selected : '');
@@ -279,7 +297,12 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
       info.textContent = '記録条件 ' + batch.mode + '　DRY multiplier ' + batch.host.dryMultiplier +
         ' ／ 動的温度範囲 ' + batch.host.dynamicRange + '。' + (finished ? '次の条件と復元手順は画面上部にあります。' : info.textContent);
     }
-    if (batch && isTemperatureTrial(batch.mode)) {
+    if (batch && isModelTrial(batch.mode)) {
+      info.textContent = batch.mode + '　' + batch.host.model + ' ／ 9B・Q4_K_M。実効テンプレート・Thinking・推論設定は未確認。' +
+        (finished ? '保存した応答と状態を確認できます。' : '本体でこのファイルと共通設定を照合後、チェックして開始・再開します。');
+      if (batch.results.length && batch.results[batch.results.length - 1]?.outcome !== 'completed')
+        info.textContent += ' 生成が完了しませんでした。状態を記録し、安全に再開できるまで中断してください。';
+    } else if (batch && isTemperatureTrial(batch.mode)) {
       info.textContent = 'Layla本体の動的温度幅 0 ／ Temperature ' + batch.host.temperature + '（手動照合・実効値未確認）。' +
         (finished ? '次の条件は画面上部から開始します。全試験後はTemperatureを0.82に戻し、動的温度幅は0のままにします。' :
           '開始・再開前に両方の値を確認してください。');
@@ -336,8 +359,8 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
         if (runs && !disabled && row.outcome === 'completed') {
           detail.ontoggle = () => {
             if (!detail.open || detail.querySelector('fieldset')) return;
-            detail.append(reviewForm(metrics, (human, repeated) => void perform(async () => {
-              await runs.review(batch.id, i, human, repeated);
+            detail.append(reviewForm(metrics, (human, repeated, model) => void perform(async () => {
+              await runs.review(batch.id, i, human, repeated, model);
               openReview = i;
               notice.textContent = '人手判定を保存しました。';
             })));
@@ -365,7 +388,13 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   async function runConfirmed(active: ComparisonRunner) {
     const key = runs?.trials().find(b => b.id === selected)?.mode;
     if (key && isSampler(key)) focus.confirmed(key);
-    const task = active.play(selected, true, () => draw(true));
+    const check = key && isModelTrial(key) ? models.read(key) : undefined;
+    if (check && key && isModelTrial(key) && !window.confirm(key + '　' + modelFiles[key] +
+        ' ／ Thinking ' + thinkingLabels[check.thinking] + '。Laylaでこのモデルの読込と共通設定を確認しましたか？ 残りの試行を実行します。')) {
+      consent.checked = false;
+      return;
+    }
+    const task = active.play(selected, true, () => draw(true), check);
     consent.checked = false;
     draw();
     panel.scrollIntoView({ block: 'start' });

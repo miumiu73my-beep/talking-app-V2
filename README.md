@@ -14,13 +14,21 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 [A-2-4 追加修正①](docs/step-a-2-4-2.md)でプロンプト A-2-4.2 と話者解析 speaker-2 を追加しました。原文の形式遵守・話者識別と、改行などを解析で復元できた件数を分けます。[追加修正①の実機評価](docs/step-a-2-4-2-device.md)を受けてA-2-4は条件付き完了としました。speaker-2を暫定採用し、両プロンプトを維持します。
 
-## STEP A-3-2 Temperatureの比較（実機結果待ち）
+## STEP A-4-1 Qwen3.5-9Bのモデル比較（実機結果待ち）
 
-**[A-3-2 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-3-2/talking-novel-v2-a-3-2-layla.zip)** ・ [iPad実機試験手順](docs/step-a-3-2-guide.md) ・ [開発記録](docs/step-a-3-2.md)
+**[A-4-1 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-4-1/talking-novel-v2-a-4-1-layla.zip)** ・ [iPad実機試験手順](docs/step-a-4-1-guide.md) ・ [開発・検証記録](docs/step-a-4-1.md)
 
-「設定・データ管理」→「診断」→「比較試験」→「Temperatureの比較 A-3-2」を開きます。Layla本体で**動的温度幅は両条件とも0に固定**し、TemperatureだけをT0は0.82、T1は0.65にします。終了後はTemperatureを0.82に戻します。SDKによる上書きはなく、本体の表示値を手動で照合します。実効値は未確認です。
+「設定・データ管理」→「診断」→「比較試験」→「9Bモデル比較 A-4-1」を開きます。M0は従来のHauhauCS版、M1は[公式モデルを元にlmstudio-communityが量子化したGGUF](https://huggingface.co/lmstudio-community/Qwen3.5-9B-GGUF)の `Qwen3.5-9B-Q4_K_M.gguf` です。どちらも9B・Q4_K_Mです。モデルはZIPに含まれません。
 
-A-3-1と同じ5場面の公開入力各2件を固定開始履歴から2周し、T0とT1で新しく各20件、計40件を生成します。S1の結果は参考用に残します。自然文 A-2-4.1・入力 A-2-2.1・停止 A-2-3.1・speaker-2・P2・評価 A-2-5.1・standard を維持します。途中保存・再開、同じ入力と周回の盲検比較、実行順・原文・採用候補・判定の確認、JSON・Markdownの書き出しに対応します。
+Layla本体で手動切替し、ファイル名と共通設定を照合してから条件ごとに開始します。Temperature 0.82、動的温度幅0を維持し、両方とも可能ならThinkingをオフにします。読込失敗、メモリ不足、著しい発熱時には中断し、「状態を記録」で理由を残します。Thinking・テンプレートの実効状態は未確認です。
+
+A-3と同じ公開10入力を固定開始履歴から2周し、M0・M1とも新規に各20件を生成します。過去のT0は参考用です。中断・保存・再開、同一入力・周回の盲検比較、原文・採用候補の確認、JSON・Markdown書き出しに対応します。通常チャットの既定方式と停止処理は変更していません。
+
+## STEP A-3-2 Temperatureの比較（暫定完了）
+
+[実機報告](docs/step-a-3-2-device.md)ではT0・T1とも20/20成功。操作権違反は原文で0件と2件、採用候補で0件と1件でした。実行順25では結の台詞を除外でき、26では名前と台詞が別行で候補に残りました。指定の試験ファイルを取得できず、原文は未照合です。**A-3全体は条件付き完了**とし、Temperature 0.82、動的温度幅0を暫定採用します。未比較の設定はモデル選定後、必要に応じて検証します。
+
+[旧配布版 A-3-2 のLayla用ZIP](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-3-2/talking-novel-v2-a-3-2-layla.zip) ・ [旧試験手順](docs/step-a-3-2-guide.md) ・ [開発記録](docs/step-a-3-2.md)
 
 ## STEP A-3-1 動的温度幅の比較（暫定完了）
 
