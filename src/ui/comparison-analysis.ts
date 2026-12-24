@@ -146,7 +146,7 @@ function exportsPanel(session: DiagnosticSession, report: Report) {
     buttons.append(group);
   }
   panel.append(element('h3', '全試験を書き出す'),
-    element('p', 'Markdownは生成例とA-3-1・A-3-2・A-4-1の全確定試行と照合記録、JSONは全原文と評価、CSVは集計値を含みます。登録した条件も含むため、共有前に確認してください。外部への自動送信はありません。', 'character-muted'),
+    element('p', 'Markdownは生成例とA-3-1・A-3-2・A-4-1・A-4-2の全確定試行と照合記録、JSONは全原文と評価、CSVは集計値を含みます。登録した条件も含むため、共有前に確認してください。外部への自動送信はありません。', 'character-muted'),
     buttons, status, output);
   return panel;
 }

@@ -1,4 +1,4 @@
-import { isModelTrial, modelTrials, modelFiles, modelEvent, modelObservation } from './comparison-model.ts';
+import { isQuantizationTrial, isModelTrial, modelTrials, modelFiles, modelEvent, modelObservation } from './comparison-model.ts';
 import type { ModelEvent } from './comparison-model.ts';
 import { auditRule, isThoughtTrial, thoughtSteps, thoughtTrials } from './comparison-thought.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
@@ -50,7 +50,7 @@ export function isSuite(mode: string): mode is SuiteTrial {
 }
 export const modes = { ...modelTrials, ...temperatureTrials, ...rangeTrials, ...thoughtTrials, ...suiteTrials, ...inputTrials, ...stopTrials, ...promptTrials, ...revisionTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
 export type Mode = keyof typeof modes;
-export const counts = { M0: 20, M1: 20, T0: 20, T1: 20, S0: 20, S1: 20, P1: 10, P2: 10, suiteA: 25, suiteB: 25, suiteC: 25, revisionLegacy: 5, revisionCurrent: 5, promptLegacy: 5, promptCurrent: 5, stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
+export const counts = { Q0: 20, Q1: 20, M0: 20, M1: 20, T0: 20, T1: 20, S0: 20, S1: 20, P1: 10, P2: 10, suiteA: 25, suiteB: 25, suiteC: 25, revisionLegacy: 5, revisionCurrent: 5, promptLegacy: 5, promptCurrent: 5, stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
 export const conditions = Object.freeze({
   protocol: 'A-2-2.1', promptVersion: 'R11', inputVersion: 'R11', stopVersion: 'R11',
   commit: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null, app: buildInfo.version, sdk: buildInfo.sdkVersion,
@@ -67,7 +67,7 @@ export function trialSettings(format: TrialFormat, mode: Mode) {
   const preserve = mode === 'contrast' || isInputTrial(mode) || isStopTrial(mode) || mode === 'promptLegacy' || isSampler(mode);
   const promptVersion = format !== 'natural' ? 'R11' : preserve ? legacyPrompt :
     isSamplerTrial(mode) || isThoughtTrial(mode) || mode === 'suiteB' || mode === 'promptCurrent' || mode === 'revisionLegacy' ? concisePrompt : revisedPrompt;
-  const protocol = isModelTrial(mode) ? 'A-4-1.1/P2' : isTemperatureTrial(mode) ? 'A-3-2.1/P2' : isSamplerTrial(mode) ? 'A-3-1.1/P2' :
+  const protocol = isQuantizationTrial(mode) ? 'A-4-2.1/P2' : isModelTrial(mode) ? 'A-4-1.1/P2' : isTemperatureTrial(mode) ? 'A-3-2.1/P2' : isSamplerTrial(mode) ? 'A-3-1.1/P2' :
     isThoughtTrial(mode) ? 'A-2-6.1/' + mode : isSuite(mode) ? suiteVersion : isRevision(mode) ? revisedPrompt :
     isPromptTrial(mode) ? concisePrompt : isStopTrial(mode) ? currentStop : conditions.protocol;
   return { ...conditions, protocol, format, inputVersion, stopVersion, promptVersion } as const;
@@ -123,7 +123,7 @@ const current = { ...common, settings: object({ ...settings, commit: nullable(te
     promptVersion: nullable(text), inputVersion: nullable(text), stopVersion: nullable(text) }),
   results: array(result) };
 export const v4Batch = object({ ...current, host: v4Host });
-const plainBatch = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'promptLegacy', 'promptCurrent', 'revisionLegacy', 'revisionCurrent', 'suiteA', 'suiteB', 'suiteC', 'M0', 'M1', 'T0', 'T1', 'S0', 'S1', 'P1', 'P2', 'A', 'B', 'C'),
+const plainBatch = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'promptLegacy', 'promptCurrent', 'revisionLegacy', 'revisionCurrent', 'suiteA', 'suiteB', 'suiteC', 'Q0', 'Q1', 'M0', 'M1', 'T0', 'T1', 'S0', 'S1', 'P1', 'P2', 'A', 'B', 'C'),
   host: hostRule });
 const events = array(modelEvent);
 export type Batch = Shape<typeof plainBatch> & { modelLog?: ModelEvent[] };

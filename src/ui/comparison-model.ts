@@ -2,21 +2,22 @@ import { action, element, label } from './character-dom.ts';
 import { conditions } from '../application/comparison-plan.ts';
 import type { Batch } from '../application/comparison-plan.ts';
 import { keys, modelEventText } from '../application/comparison-export.ts';
-import { isModelTrial, modelCheck, modelEvents, modelFiles, modelSources, modelTrials, thinkingLabels } from '../application/comparison-model.ts';
+import { isModelTrial, modelCheck, modelEvents, modelFiles, modelSources, modelTrials, quantizationTrials, thinkingLabels } from '../application/comparison-model.ts';
 import type { ModelCheck, ModelTrial, ModelEvent } from '../application/comparison-model.ts';
 
 export function modelPanel(prepare: (mode: ModelTrial) => void, note: (kind: ModelEvent['kind']) => void) {
   const node = element('section', undefined, 'character-editor');
-  node.append(element('h3', '9Bモデル比較 A-4-1'),
-    element('p', 'Q4_K_M同士。固定履歴から公開10入力を2周。旧T0は参考用です。モデルを準備しても照合するまで送信しません。'),
+  node.append(element('h3', '9B量子化比較 A-4-2'),
+    element('p', 'HauhauCS版のQ4_K_MとQ6_Kを比較します。可能なら同一リビジョンの2ファイルを使用してください。'),
+    element('p', modelSources.Q0),
+    element('p', '固定履歴から公開10入力を2周。旧M0は参考用です。準備後に照合してから各20件を新規生成します。'),
     element('p', 'Layla本体で手動切替。可能なら両方ともThinkingオフ。Temperature 0.82、動的温度幅 0、Top K 40、Top P 1、Min P 0.1、Repeat penalty 1.03、DRY multiplier 0、Layla文脈長16384、アプリ8192。'));
   const grid = element('div', undefined, 'sampler-grid');
-  const cards = keys(modelTrials).map(mode => {
+  const cards = keys(quantizationTrials).map(mode => {
     const card = element('div');
     const button = action(modelTrials[mode] + 'を準備', () => prepare(mode), 'character-primary');
     const status = element('p');
-    card.append(button, element('p', modelFiles[mode]), element('p', modelSources[mode]),
-      element('p', mode === 'M1' ? 'Qwen公式モデル由来の第三者量子化' : '従来モデルで新規生成'), status);
+    card.append(button, element('p', modelFiles[mode]), status);
     grid.append(card);
     return { mode, button, status };
   });

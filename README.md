@@ -14,15 +14,26 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 [A-2-4 追加修正①](docs/step-a-2-4-2.md)でプロンプト A-2-4.2 と話者解析 speaker-2 を追加しました。原文の形式遵守・話者識別と、改行などを解析で復元できた件数を分けます。[追加修正①の実機評価](docs/step-a-2-4-2-device.md)を受けてA-2-4は条件付き完了としました。speaker-2を暫定採用し、両プロンプトを維持します。
 
-## STEP A-4-1 Qwen3.5-9Bのモデル比較（実機結果待ち）
+## STEP A-4-2 HauhauCS 9Bの量子化比較（実機結果待ち）
 
-**[A-4-1 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-4-1/talking-novel-v2-a-4-1-layla.zip)** ・ [iPad実機試験手順](docs/step-a-4-1-guide.md) ・ [開発・検証記録](docs/step-a-4-1.md)
+**[A-4-2 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-4-2/talking-novel-v2-a-4-2-layla.zip)** ・ [iPad実機試験手順](docs/step-a-4-2-guide.md) ・ [開発・検証記録](docs/step-a-4-2.md)
 
-「設定・データ管理」→「診断」→「比較試験」→「9Bモデル比較 A-4-1」を開きます。M0は従来のHauhauCS版、M1は[公式モデルを元にlmstudio-communityが量子化したGGUF](https://huggingface.co/lmstudio-community/Qwen3.5-9B-GGUF)の `Qwen3.5-9B-Q4_K_M.gguf` です。どちらも9B・Q4_K_Mです。モデルはZIPに含まれません。
+「設定・データ管理」→「診断」→「比較試験」→「9B量子化比較 A-4-2」を開きます。[HauhauCSの配布元](https://huggingface.co/HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive)で、可能なら同一リビジョンの次の2ファイルを用意します。モデルはZIPに含まれません。
 
-Layla本体で手動切替し、ファイル名と共通設定を照合してから条件ごとに開始します。Temperature 0.82、動的温度幅0を維持し、両方とも可能ならThinkingをオフにします。読込失敗、メモリ不足、著しい発熱時には中断し、「状態を記録」で理由を残します。Thinking・テンプレートの実効状態は未確認です。
+| 条件 | ファイル |
+|---|---|
+| Q0 | `Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf` |
+| Q1 | `Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf` |
 
-A-3と同じ公開10入力を固定開始履歴から2周し、M0・M1とも新規に各20件を生成します。過去のT0は参考用です。中断・保存・再開、同一入力・周回の盲検比較、原文・採用候補の確認、JSON・Markdown書き出しに対応します。通常チャットの既定方式と停止処理は変更していません。
+Layla本体でモデルを手動で切り替え、ファイル名・量子化・共通設定を照合します。A-4-1のM0と同じ設定で、公開10入力を固定開始履歴から2周し、両条件とも新規に各20件を生成します。旧M0は参考用です。条件別の中断・保存・再開、同一入力と周回の盲検比較、JSON・Markdown書き出しに対応します。
+
+読込失敗・メモリ不足・著しい発熱時は試験を中止し、「状態を記録」で理由を残してください。生成前の0件でも記録できます。
+
+## STEP A-4-1 Qwen3.5-9Bのモデル比較（条件付き完了）
+
+[実機評価](docs/step-a-4-1-device.md)ではM0が20/20、M1が17/20成功しました。解析後の話者識別は16/20と10/17です。M1の失敗3件はユーザーの台詞の開始2字で停止し、採用候補が空になりました。SDK終了が記録され、クラッシュは報告されていません。**M0を比較の基準に暫定採用**し、M1の記録は保持します。評価器と停止処理の課題は回帰試験候補として記録しました。
+
+[旧配布版 A-4-1 のLayla用ZIP](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-4-1/talking-novel-v2-a-4-1-layla.zip) ・ [旧試験手順](docs/step-a-4-1-guide.md) ・ [開発記録](docs/step-a-4-1.md)
 
 ## STEP A-3-2 Temperatureの比較（暫定完了）
 

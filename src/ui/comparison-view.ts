@@ -1,4 +1,4 @@
-import { isModelTrial, modelFiles, thinkingLabels } from '../application/comparison-model.ts';
+import { isQuantizationTrial, isModelTrial, modelFiles, thinkingLabels } from '../application/comparison-model.ts';
 import { conditions } from '../application/comparison-plan.ts';
 import { modelPanel } from './comparison-model.ts';
 import type { SamplerTrial } from '../application/comparison-sampler.ts';
@@ -298,7 +298,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
         ' ／ 動的温度範囲 ' + batch.host.dynamicRange + '。' + (finished ? '次の条件と復元手順は画面上部にあります。' : info.textContent);
     }
     if (batch && isModelTrial(batch.mode)) {
-      info.textContent = batch.mode + '　' + batch.host.model + ' ／ 9B・Q4_K_M。実効テンプレート・Thinking・推論設定は未確認。' +
+      info.textContent = batch.mode + '　' + batch.host.model + ' ／ 9B・' + batch.host.quantization + '。実効テンプレート・Thinking・推論設定は未確認。' +
         (finished ? '保存した応答と状態を確認できます。' : '本体でこのファイルと共通設定を照合後、チェックして開始・再開します。');
       if (batch.results.length && batch.results[batch.results.length - 1]?.outcome !== 'completed')
         info.textContent += ' 生成が完了しませんでした。状態を記録し、安全に再開できるまで中断してください。';
@@ -389,8 +389,13 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const key = runs?.trials().find(b => b.id === selected)?.mode;
     if (key && isSampler(key)) focus.confirmed(key);
     const check = key && isModelTrial(key) ? models.read(key) : undefined;
+    const mismatch = key && isQuantizationTrial(key) && check?.revision && runs?.trials().some(b =>
+      b.settings.commit === conditions.commit && isQuantizationTrial(b.mode) &&
+      b.modelLog?.some(e => e.check?.revision && e.check.revision !== check.revision));
     if (check && key && isModelTrial(key) && !window.confirm(key + '　' + modelFiles[key] +
-        ' ／ Thinking ' + thinkingLabels[check.thinking] + '。Laylaでこのモデルの読込と共通設定を確認しましたか？ 残りの試行を実行します。')) {
+        ' ／ Thinking ' + thinkingLabels[check.thinking] +
+        (mismatch ? '。記録済みのリビジョンと異なります。可能ならキャンセルして同一版を選んでください' : '') +
+        '。Laylaでこのモデルの読込と共通設定を確認しましたか？ 残りの試行を実行します。')) {
       consent.checked = false;
       return;
     }

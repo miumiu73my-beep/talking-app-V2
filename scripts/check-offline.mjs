@@ -988,7 +988,7 @@ const send=button("送信",chat); send.click(); send.click();`);
       assert.ok(temperatureMarkdown.match(/Temperature比較の実行順 /g).length >= 40);
       console.log('A-3-2: 40 fresh requests identical to A-3-1, manual temperature only, separate order, previous ratings and exports verified.');
       const modelStart = generationRequests.length;
-      for (const [i, name] of ['M0 HauhauCS','M1 lmstudio-community'].entries()) {
+      for (const [i, name] of ['Q0 Q4_K_M','Q1 Q6_K'].entries()) {
         await evaluate(setup + 'button("' + name + 'を準備",panel).click();');
         await until(setup + 'return panel.innerText.includes("' + name + '・自然文方式　0 / 20 件保存済み") && !button("診断に戻る",panel).disabled;', 'prepare ' + name, 400);
         assert.equal(generationRequests.length,modelStart + 20*i);
@@ -999,9 +999,11 @@ const send=button("送信",chat); send.click(); send.click();`);
           assert.equal(generationRequests.length,modelStart);
           reasoningProbe = true;
         }
+        await evaluate(setup + 'field("リビジョン",panel).value="test-' + i + '";');
         await evaluate(setup + 'choose("本体のThinking設定","オフ表示",panel); panel.querySelector(".comparison-panel input[type=checkbox]").click(); button("試験を開始",panel).click();');
         await until(setup + 'return panel.innerText.includes("' + name + '・自然文方式　20 / 20 件保存済み") && !button("診断に戻る",panel).disabled;', 'model ' + name, 3600);
-        assert.ok(dialogs.at(-1).includes(i ? 'Qwen3.5-9B-Q4_K_M.gguf' : 'HauhauCS-Aggressive-Q4_K_M.gguf'));
+        assert.equal(dialogs.at(-1).includes('リビジョンと異なります'),i===1);
+        assert.ok(dialogs.at(-1).includes(i ? 'Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf' : 'HauhauCS-Aggressive-Q4_K_M.gguf'));
       }
       assert.deepEqual(generationRequests.slice(modelStart).map(r => JSON.parse(r.data)),temperatures);
       await evaluate(setup + 'button("JSONを保存",panel).click();');
@@ -1011,22 +1013,24 @@ const send=button("送信",chat); send.click(); send.click();`);
       const modelReport = JSON.parse(modelJson);
       assert.deepEqual(modelReport.trials.slice(0,-40),current.trials);
       assert.deepEqual(modelReport.ratings,current.ratings);
-      const [m0,m1] = modelReport.conditions.slice(-2);
-      assert.deepEqual(m0.host,t0.host);
-      assert.deepEqual(m1.host,{...m0.host,model:'Qwen3.5-9B-Q4_K_M.gguf'});
-      assert.deepEqual(m0.settings,{...t0.settings,protocol:'A-4-1.1/P2'});
-      assert.deepEqual(m0.settings,m1.settings);
-      assert.deepEqual(m0.modelStudy.log.map(e => e.kind),['load','confirmed']);
-      assert.equal(m1.modelStudy.log[0].check.thinking,'off');
+      const [q0,q1] = modelReport.conditions.slice(-2);
+      assert.deepEqual(q0.host,t0.host);
+      assert.deepEqual(q1.host,{...q0.host,quantization:'Q6_K',model:'Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf'});
+      assert.deepEqual(q0.settings,{...t0.settings,protocol:'A-4-2.1/P2'});
+      assert.deepEqual(q0.settings,q1.settings);
+      assert.deepEqual(q0.modelStudy.log.map(e => e.kind),['load','confirmed']);
+      assert.equal(q1.modelStudy.log[0].check.thinking,'off');
       assert.ok(modelReport.trials.slice(-40).every((r,i) => r.dynamic.order === i+1 &&
         r.dynamic.observation.reasoningDelta === (i===0) && r.thoughtPolicy==='P2' && r.effectiveSampler===null));
       await evaluate(setup + 'button("Markdownを保存",panel).click();');
       await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'model Markdown', 400);
       const modelMarkdown = [...files].filter(([name]) => name.endsWith('.md')).at(-1)[1].toString('utf8');
-      assert.match(modelMarkdown,/モデル比較 A-4-1/);
+      assert.match(modelMarkdown,/量子化比較 A-4-2/);
       assert.match(modelMarkdown,/モデル読込失敗/);
+      assert.match(modelMarkdown,/HauhauCS 9B・Q6_K/);
+      assert.ok(!modelMarkdown.includes('M1はQwen公式'));
       assert.ok(!modelMarkdown.includes('PRIVATE_PROBE'));
-      console.log('A-4-1: 40 fresh model requests matched, load incident, manual checks, reasoning flag, prior trials and exports verified.');
+      console.log('A-4-2: 40 fresh quantization requests matched, load incident, manual checks, reasoning flag, prior trials and exports verified.');
       console.log('Prompt revision: 10 matched requests, strict failures, recovered speakers and previous trials verified.');
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');

@@ -1143,3 +1143,77 @@ test('A-4-1 rejects wrong file and sampler settings, then pauses after an empty 
   assert.equal(report.trials[1].outcome,'unexecuted');
   assert.equal(report.conditions[0].modelStudy.log.at(-1).kind,'memory');
 });
+
+const quantizedModel = 'Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf';
+test('A-4-2 runs 40 new matched trials, preserving M0 and separating orders, pairs and exports', async t => {
+  const { open, requests } = setup(t, async n => reply('凪「応答' + n + '」'));
+  const { runs, runner } = await open();
+  const q4 = { ...modelCheck(originalModel), revision: 'same-revision' };
+  const q6 = { ...modelCheck(quantizedModel), revision: 'same-revision' };
+  const prior = await runs.prepare('M0','','');
+  await runner.play(prior,true,undefined,q4);
+  const reference = runs.report();
+  const first = await runs.prepare('Q0','','');
+  await runner.play(first,true,() => runner.pause(),q4);
+  await runs.recordModel(first,'heat');
+  const second = await runs.prepare('Q1','','');
+  await runs.recordModel(second,'load');
+  await assert.rejects(runner.play(second,true,undefined,q4));
+  await assert.rejects(runner.play(second,true,undefined,modelCheck(communityModel)));
+  assert.equal(requests.length,21);
+  const resumed = await open();
+  await resumed.runner.play(second,true,undefined,q6);
+  await resumed.runner.play(first,true,undefined,q4);
+  const stored = (await open()).runs;
+  const report = stored.report();
+  assert.equal(requests.length,60);
+  assert.deepEqual(report.trials.slice(0,20),reference.trials);
+  assert.deepEqual(report.conditions[0],reference.conditions[0]);
+  const [m0,q0,q1] = report.conditions;
+  assert.deepEqual(q0.host,m0.host);
+  assert.deepEqual(q1.host,{...q0.host,model:quantizedModel,quantization:'Q6_K'});
+  assert.deepEqual(q0.settings,{...m0.settings,protocol:'A-4-2.1/P2'});
+  assert.deepEqual(q0.settings,q1.settings);
+  assert.equal(q0.modelStudy.source,'https://huggingface.co/HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive');
+  assert.equal(q1.modelStudy.source,q0.modelStudy.source);
+  assert.deepEqual(q0.modelStudy.log.map(e=>[e.kind,e.after]),[['confirmed',0],['heat',1],['confirmed',1]]);
+  assert.equal(q1.modelStudy.log[1].check.revision,q4.revision);
+  assert.equal(q1.modelStudy.log[0].kind,'load');
+  assert.equal(report.trials[21].dynamic.order,22);
+  for (const [i,r] of report.trials.slice(20).entries()) {
+    assert.deepEqual(requests[19+r.dynamic.order],requests[i%20]);
+    assert.equal(r.thoughtPolicy,'P2');
+    assert.equal(r.reevaluation.version,'A-2-5.1');
+    assert.equal(r.stop.version,'A-2-3.1');
+    assert.equal(r.speakerAnalysis.version,'speaker-2');
+    assert.equal(r.effectiveSampler,null);
+  }
+  const comparisons = [...pairs(report)];
+  assert.equal(comparisons.length,20);
+  assert.ok(comparisons.every(([a,b])=>a.mode==='Q0' && b.mode==='Q1' && a.input===b.input && a.repetition===b.repetition));
+  const json = JSON.parse(comparisonFile(report,'json').content);
+  assert.deepEqual(json.conditions,report.conditions);
+  assert.deepEqual(json.trials,report.trials);
+  const md = comparisonFile(report,'md').content;
+  const section = md.split('## 量子化比較 A-4-2')[1].split('## モデル比較 A-4-1')[0];
+  assert.ok(report.trials.slice(20).every(r=>section.includes(r.raw)));
+  assert.ok(reference.trials.every(r=>!section.includes(r.raw)));
+  await assert.rejects(stored.prepare('Q0','',''),/各条件1回/);
+});
+
+test('A-4-2 rejects mismatched quantization or sampler, saves incidents without sending and pauses on failure', async t => {
+  const { open, requests } = setup(t,async () => reply(''));
+  const { runs, runner } = await open();
+  const host = { ...samplerHost('B'), dynamicRange:0, model:quantizedModel, quantization:'Q6_K' };
+  await assert.rejects(runs.prepare('Q0','','',host));
+  await assert.rejects(runs.prepare('Q1','','',{...host,quantization:'Q4_K_M'}));
+  await assert.rejects(runs.prepare('Q1','','',{...host,temperature:0.65}));
+  const id = await runs.prepare('Q1','','');
+  await runs.recordModel(id,'memory');
+  assert.match(comparisonFile((await open()).runs.report(),'md').content,/メモリ不足/);
+  assert.equal(requests.length,0);
+  await runner.play(id,true,undefined,modelCheck(quantizedModel));
+  assert.equal(requests.length,1);
+  assert.equal(runs.trials()[0].state,'paused');
+  assert.equal(runs.report().trials[1].outcome,'unexecuted');
+});

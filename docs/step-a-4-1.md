@@ -1,6 +1,6 @@
 # STEP A-4-1　Qwen3.5-9Bのモデル比較
 
-開発ブランチ `codex/step-a-preparation` の基点は `6dd435138a89446782571668cb2e781b0cca9b33`。[A-3-2の実機報告](step-a-3-2-device.md)を受け、Temperature 0.82、動的温度幅0を暫定採用した。A-3は条件付き完了。A-4-1は[実機試験](step-a-4-1-guide.md)の結果待ち。配布先は `distribution/step-a-4-1`。
+開発ブランチ `codex/step-a-preparation` の基点は `6dd435138a89446782571668cb2e781b0cca9b33`。[A-3-2の実機報告](step-a-3-2-device.md)を受け、Temperature 0.82、動的温度幅0を暫定採用した。A-3は条件付き完了。[実機試験](step-a-4-1-guide.md)の[40試行を照合](step-a-4-1-device.md)し、A-4-1は条件付き完了。M0を暫定採用し、M1は比較記録として保持する。配布先は `distribution/step-a-4-1`。
 
 ## 比較対象と出典
 

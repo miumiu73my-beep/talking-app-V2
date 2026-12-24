@@ -1,4 +1,4 @@
-import { isModelTrial, modelSources } from './comparison-model.ts';
+import { isQuantizationTrial, isModelTrial, modelSources } from './comparison-model.ts';
 import type { ModelEvent } from './comparison-model.ts';
 import { isThoughtTrial, thoughtScenarios, thoughtEvidence } from './comparison-thought.ts';
 import { isTemperatureTrial, samplerAxis, isSamplerTrial, isSampler } from './comparison-sampler.ts';
@@ -230,11 +230,13 @@ export function* pairs(report: Report) {
       conditionValues(other).some((v, i) => v !== null && left[i] != null && v !== left[i]));
     different.set(c.name, new Set(matches.map(row => row.name)));
   }
-  const priority = (r: Row) => isModelTrial(r.mode) ? 11 : isTemperatureTrial(r.mode) ? 10 : isSamplerTrial(r.mode) ? 9 : isThoughtTrial(r.mode) ? 8 : isSuite(r.mode) ? 7 : isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const priority = (r: Row) => isQuantizationTrial(r.mode) ? 12 : isModelTrial(r.mode) ? 11 : isTemperatureTrial(r.mode) ? 10 : isSamplerTrial(r.mode) ? 9 : isThoughtTrial(r.mode) ? 8 : isSuite(r.mode) ? 7 : isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
   const sameSamplerBaseline = new Map<string, string>();
   for (const c of report.conditions) {
     if (!c.sampler || !isSamplerTrial(c.sampler)) continue;
     const host = { ...c.host, [samplerAxis(c.sampler)]: null };
+    // In A-4-2 the fixed filename also encodes the quantization. Both are validated against the preset.
+    if (isQuantizationTrial(c.sampler)) host.model = null;
     sameSamplerBaseline.set(c.name, JSON.stringify(conditionValues({ ...c, sampler: null, host })));
   }
   const samePrivacy = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
