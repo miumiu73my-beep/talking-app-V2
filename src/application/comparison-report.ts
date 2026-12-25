@@ -102,6 +102,12 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
       details.validFormat = false;
       details.identified = false;
     }
+    if (plan.mode === 'F10' && dynamic?.final?.adjustment && result?.outcome === 'completed') {
+      const { raw } = dynamic.final.adjustment;
+      details.violation = raw.control;
+      details.suspected = raw.suspect;
+      details.validFormat = raw.format;
+    }
     const parsedIdentified = unquoted ? false :
       details.speakerAnalysis?.parsedIdentified ?? (suite || dynamic ? details.identified : null);
     const original = result?.evaluation ?? null;
@@ -263,7 +269,7 @@ export function* pairs(report: Report) {
   const sameExceptPrompt = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
     ...c, settings: { ...c.settings, promptVersion: null },
   }))]));
-  const eligible = report.trials.filter(r => r.mode !== 'C20' && !r.provisional && r.outcome === 'completed' && r.raw &&
+  const eligible = report.trials.filter(r => r.mode !== 'C20' && r.mode !== 'F10' && !r.provisional && r.outcome === 'completed' && r.raw &&
     different.get(r.condition)?.size).sort((a, b) => priority(b) - priority(a));
   for (const [i, a] of eligible.entries()) {
     for (let j = i + 1; j < eligible.length; j++) {

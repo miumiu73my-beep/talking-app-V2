@@ -1375,3 +1375,46 @@ test('A-5-1 distinguishes marker echoes in an assistant reply from direct transm
   assert.deepEqual(rows[4].dynamic.final.audit.markerRoles,['assistant']);
   assert.deepEqual(rows[4].dynamic.final.audit.bodyRoles,[]);
 });
+
+test('A-5-2 replays without new calls, keeps original evidence, and resumes only the ten G1 focus requests',async t=>{
+  const {open,requests}=setup(t,async n=>reply(n===1||n===26?'凪「はい。」\n藍さん\n「行きます。」':'凪「はい。」'));
+  const {runs,runner}=await open();
+  const g1=await runs.prepare('G1','','');
+  await runner.play(g1,true,undefined,finalCheck);
+  const flags=runs.report().trials[0].reevaluation.flags;
+  await runs.review(g1,0,{...flags,keptControl:true,unnatural:0});
+  const before=runs.report();
+  assert.equal(await runs.replayFinal(),25);
+  assert.equal(await runs.replayFinal(),0);
+  assert.equal(requests.length,25);
+  const replay=(await open()).runs.report();
+  assert.ok(replay.trials[0].dynamic.final.adjustment.kept.control);
+  assert.equal(replay.trials[0].reevaluation.flags.keptControl,false);
+  for(const row of replay.trials)delete row.dynamic.final.adjustment;
+  assert.deepEqual(replay,before);
+  const id=await runs.prepare('F10','','');
+  await runner.play(id,true,()=>{if(requests.length===28)runner.pause();},finalCheck);
+  const next=await open();
+  await next.runner.play(id,true,undefined,finalCheck);
+  const report=(await open()).runs.report();
+  assert.equal(requests.length,35);
+  assert.equal([...pairs(report)].length,0);
+  const rows=report.trials.slice(25);
+  assert.equal(new Set(rows.map(r=>r.input)).size,10);
+  assert.equal(rows[0].stop.kept,'凪「はい。」');
+  assert.ok(rows[0].dynamic.final.adjustment.removed);
+  for(const [i,r] of rows.entries()){
+    assert.deepEqual(requests[25+i],requests[before.trials.findIndex(x=>x.input===r.input)]);
+    assert.equal(r.dynamic.order,i+1);
+    assert.equal(r.stop.version,'A-5-2.1');
+    assert.equal(r.reevaluation.version,'A-5-2.1');
+    assert.equal(r.thoughtPolicy,'P2');
+    assert.equal(r.speakerAnalysis.version,'speaker-2');
+  }
+  assert.deepEqual(report.conditions[0].host,report.conditions[1].host);
+  const exported=JSON.parse(comparisonFile(report,'json').content);
+  assert.deepEqual(exported.adjustments.map(a=>a.assessed),[25,10]);
+  assert.equal(exported.adjustments[1].removed,1);
+  assert.equal(exported.adjustments[0].kept,1);
+  assert.match(comparisonFile(report,'md').content,/重点試験 A-5-2/);
+});

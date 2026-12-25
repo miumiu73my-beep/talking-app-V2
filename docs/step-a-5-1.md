@@ -2,7 +2,7 @@
 
 [実機試験手順](step-a-5-1-guide.md) ・ [Laylaの制約](step-a-5-1-layla.md) ・ [ロードマップ](roadmap.md) ・ [配布ZIP](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-5-1/talking-novel-v2-a-5-1-layla.zip)
 
-開発ブランチ `codex/step-a-preparation` の基点は `01ed2051aa906a9734635f66771c2d87548a6f7d`。配布先は `distribution/step-a-5-1`。[A-4-2実機評価](step-a-4-2-device.md)を受け、iPad Pro M5の候補をQ6_Kに固定した。今回は評価機能の実装・配布までとし、実機の結果を待つ。A-5全体の合否、独立アプリへの移行判断、STEP B以降の開発は保留する。
+開発ブランチ `codex/step-a-preparation` の基点は `01ed2051aa906a9734635f66771c2d87548a6f7d`。配布先は `distribution/step-a-5-1`。[A-4-2実機評価](step-a-4-2-device.md)を受け、iPad Pro M5の候補をQ6_Kに固定した。配布後の[実機評価報告](step-a-5-1-device.md)を受け、A-5-1の計測を完了した。Layla継続を推奨し、[A-5-2](step-a-5-2.md)の結果を待つ。ネイティブ化とSTEP B以降の開発は保留する。
 
 ## 比較範囲
 

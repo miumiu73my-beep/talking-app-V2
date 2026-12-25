@@ -1,4 +1,5 @@
-import { conversation, followingLines, isFinalTrial, r11Trial } from './comparison-final.ts';
+import { adjustedReview } from './comparison-adjustment.ts';
+import { generalSteps, conversation, followingLines, isFinalTrial, r11Trial } from './comparison-final.ts';
 import { isModelTrial, modelCheck } from './comparison-model.ts';
 import type { ModelEvent, ModelReview } from './comparison-model.ts';
 import { isThoughtTrial, thoughtScenarios } from './comparison-thought.ts';
@@ -246,6 +247,29 @@ export class ComparisonRuns {
     });
   }
 
+  // Add a second verdict to the saved A-5-1 evidence. Never synthesize a new
+  // candidate, dispatch inference or revise a historical stop or rating.
+  replayFinal() {
+    return this.exclusive(async () => {
+      const batches = this.trials();
+      let count = 0;
+      for (const plan of batches) {
+        if (!isFinalTrial(plan.mode) || plan.mode === 'F10') continue;
+        for (const [i, row] of plan.results.entries()) {
+          const target = row.dynamic?.final;
+          if (!target || target.adjustment || !row.raw || !row.stop || row.outcome !== 'completed' || !row.reevaluation) continue;
+          const prior = plan.mode === 'C20' ? conversation.inputs.slice(0, i) : [];
+          const { scene, input } = plan.mode === 'C20' ? { scene: conversation, input: conversation.inputs[i]! }
+            : generalSteps.find(s => s.input.id === plan.steps[i]!.inputId)!;
+          target.adjustment = adjustedReview(scene, input, row.raw, plan.settings.format, row.stop.kept, prior);
+          count++;
+        }
+      }
+      if (count) await this.save(this.current(), undefined, batches);
+      return count;
+    });
+  }
+
   reevaluate(id: string) {
     return this.exclusive(async () => {
       const plan = this.plan(id);
@@ -382,19 +406,21 @@ export class ComparisonRuns {
         if (result.metrics) lastRoom = room.roomId;
         const issues = evaluation ? result.issues.filter(k => k !== 'suspect') : result.issues;
         if (evaluation?.flags.suspect) issues.push('suspect');
+        const adjustment = plan.mode === 'F10' && fixture && evaluation
+          ? adjustedReview(fixture, input, result.raw, plan.settings.format, result.stop?.kept ?? result.raw) : undefined;
         const sampler = isSamplerTrial(plan.mode);
         const suite = (sampler || isSuite(plan.mode)) && fixture ? {
           ...(sampler ? { dynamic: {
             order: 1 + this.batches.reduce((n, p) => n + (sameSamplerStudy(plan, p) ? p.results.length : 0), 0),
-            unquotedLines: r11Trial(plan.mode) ? [] : unquotedLines(fixture, result.raw), repeated: null,
-            ...(isFinalTrial(plan.mode) ? { final: { audit: finalAudit ?? null, humanLines: null,
+            unquotedLines: adjustment?.raw.unquoted ?? (r11Trial(plan.mode) ? [] : unquotedLines(fixture, result.raw)), repeated: null,
+            ...(isFinalTrial(plan.mode) ? { final: { ...(adjustment ? { adjustment } : {}), audit: finalAudit ?? null, humanLines: null,
               followingLines: result.stop?.kept ? followingLines(fixture, result.stop.kept, r11Trial(plan.mode)) : null } } : {}),
             ...(isModelTrial(plan.mode) ? { observation: { reasoningDelta: reasoningDelta ?? null, review: null } } : {}),
           } } : { suite: {
             order: 1 + this.batches.reduce((n, p) => n + (isSuite(p.mode) ? p.results.length : 0), 0),
             unquotedLines: plan.settings.format === 'natural' ? unquotedLines(fixture, result.raw) : [],
           } }),
-          ...(evaluation ? { reevaluation: suiteReview(fixture, input, result.raw, plan.settings.format,
+          ...(evaluation ? { reevaluation: adjustment?.evaluation ?? suiteReview(fixture, input, result.raw, plan.settings.format,
             result.stop?.kept ?? result.raw) } : {}),
         } : {};
         const evidence = privacy && fixture ? {

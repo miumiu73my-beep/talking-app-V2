@@ -2,8 +2,9 @@ import { instant, integer, nullable, object, oneOf, string } from './schema.ts';
 import type { Shape } from './schema.ts';
 
 export const currentStop = 'A-2-3.1';
+export const focusStop = 'A-5-2.1';
 export const stopRule = object({
-  version: oneOf('R11', currentStop),
+  version: oneOf('R11', currentStop, focusStop),
   reason: oneOf('sdk', 'wait', 'user-line', 'length', 'manual', 'timeout', 'error'),
   decision: nullable(oneOf('wait', 'user-line', 'length')),
   decidedAt: nullable(instant), requestedAt: nullable(instant), abortAt: nullable(instant),

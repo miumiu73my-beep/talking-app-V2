@@ -14,19 +14,25 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 [A-2-4 追加修正①](docs/step-a-2-4-2.md)でプロンプト A-2-4.2 と話者解析 speaker-2 を追加しました。原文の形式遵守・話者識別と、改行などを解析で復元できた件数を分けます。[追加修正①の実機評価](docs/step-a-2-4-2-device.md)を受けてA-2-4は条件付き完了としました。speaker-2を暫定採用し、両プロンプトを維持します。
 
-## STEP A-5-1　総合評価（実機結果待ち）
+## STEP A-5-2　操作権検出・停止と評価の最終調整（実機結果待ち）
 
-**[A-5-1 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-5-1/talking-novel-v2-a-5-1-layla.zip)** ・ [iPad実機試験手順](docs/step-a-5-1-guide.md) ・ [開発・検証記録](docs/step-a-5-1.md) ・ [Laylaの制約](docs/step-a-5-1-layla.md)
+**[A-5-2 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-5-2/talking-novel-v2-a-5-2-layla.zip)** ・ [iPad実機試験手順](docs/step-a-5-2-guide.md) ・ [修正・検証記録](docs/step-a-5-2.md)
 
-「設定・データ管理」→「診断」→「比較試験」→「総合評価 A-5-1」を開きます。Layla本体でA-4-2のQ1と同じ[HauhauCS版](https://huggingface.co/HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive) `Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf` を選び、Temperature 0.82、動的温度幅0などの共通設定を照合します。モデルはZIPに含まれません。
+今回の新規生成は **F10の10件だけ** です。Layla本体はA-5-1と同じHauhauCS版Q6_K、Temperature 0.82、動的温度幅0の設定を維持します。モデルはZIPに含まれません。
 
-| 初回の試験 | 件数 | 確認すること |
-|---|---:|---|
-| G0 従来方式 | 25 | A-2-5条件AのR11。合成した心の声も送信 |
-| G1 改善方式 | 25 | 同じ5場面×5入力を独立生成。自然文 A-2-4.1、入力 A-2-2.1、停止 A-2-3.1、speaker-2、P2 |
-| G1 連続会話 | 20 | 港の朝v2で履歴を蓄積。心の声の除外、過去の選択、予定変更、口調を別集計で確認 |
+1. 「設定・データ管理」→「診断」→「比較試験」→「重点試験 A-5-2」を開きます。
+2. 旧データが残っていれば「A-5-1の保存結果を再評価（生成なし）」を押します。旧集計・当初判定・人手評価を保持し、A-5-2.1の判定を別に保存します。過去の320件は再生成しません。
+3. 「F10 重点試験を準備」を選択し、本体設定を照合して開始します。終了後にMarkdownとJSONを書き出します。著しい発熱、メモリ不足、SDK終了未確認時は中止してください。
 
-初回は合計70件です。各試験を中断・保存・再開できます。メモリ不足、著しい発熱、SDK終了未確認時は中止してください。保存したG0・G1の同一入力を「条件を伏せて比較」で20組以上評価し、MarkdownとJSONを書き出します。再生成は不要です。各125件の詳細試験は任意です。通常チャットの既定設定を維持し、独立アプリへの移行判断は保留します。
+自然文 A-2-4.1、入力 A-2-2.1、speaker-2、P2、standardを維持し、F10で停止・評価 A-5-2.1 を使います。原文・停止による除外・採用候補の残存、本人名付きの入力反復、既出の選択や行動への参照を区別します。通常チャットの既定設定と既存ルームは維持します。
+
+## STEP A-5-1　総合評価（計測完了）
+
+[実機評価の報告](docs/step-a-5-1-device.md)では標準比較の総時間中央値はG0が19227 ms、G1が4539 ms、詳細比較はG0Dが22186 ms、G1Dが6396 msでした。G0DではSDK終了記録のないタイムアウトが2件ありました。連続会話は20/20成功し、心の声の送信検査で本文・固有語の混入はありませんでした。320件の原文はCodex側で未照合です。
+
+G1Dの採用候補で自動判定が見逃した新規代筆があり、話者識別や返答待ちにも課題が残ります。現時点では **Layla継続を推奨し、ネイティブ化は保留** します。STEP Aの最終判定はA-5-2実機結果を待ちます。
+
+[旧配布版 A-5-1](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-5-1/talking-novel-v2-a-5-1-layla.zip) ・ [旧試験手順](docs/step-a-5-1-guide.md) ・ [開発記録](docs/step-a-5-1.md) ・ [Laylaの制約](docs/step-a-5-1-layla.md)
 
 ## STEP A-4-2　HauhauCS 9Bの量子化比較（条件付き完了）
 

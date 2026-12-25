@@ -16,14 +16,14 @@ const hauhau = 'Qwen3.5-9B-Uncensored-HauhauCS-Aggressive';
 const distribution = 'https://huggingface.co/HauhauCS/' + hauhau;
 const q6 = hauhau + '-Q6_K.gguf';
 export const modelFiles = {
-  G0: q6, G1: q6, G0D: q6, G1D: q6, C20: q6,
+  F10: q6, G0: q6, G1: q6, G0D: q6, G1D: q6, C20: q6,
   Q0: hauhau + '-Q4_K_M.gguf',
   Q1: q6,
   M0: hauhau + '-Q4_K_M.gguf',
   M1: 'Qwen3.5-9B-Q4_K_M.gguf',
 } as const;
 export const modelSources = {
-  G0: distribution, G1: distribution, G0D: distribution, G1D: distribution, C20: distribution,
+  F10: distribution, G0: distribution, G1: distribution, G0D: distribution, G1D: distribution, C20: distribution,
   Q0: distribution, Q1: distribution,
   M0: 'HauhauCS（入手元未確認）',
   M1: 'https://huggingface.co/lmstudio-community/Qwen3.5-9B-GGUF',

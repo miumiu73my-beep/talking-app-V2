@@ -1,6 +1,7 @@
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
 import { aiCanControl } from '../core/domain/cast-rules.ts';
 import { normalizeLabel } from '../core/domain/speaker-codes.ts';
+import { labelledSpeech, speechLabels } from './speech-labels.ts';
 import { dialogueNames } from './natural-dialogue.ts';
 import type { QualitySettings } from './quality-preset.ts';
 import type { PromptInput } from './roleplay-prompt.ts';
@@ -42,6 +43,9 @@ export class TurnStop {
   private readonly actors: string[] = [];
   private readonly target: number | null;
   private readonly direct: boolean;
+  private readonly labels?: ReturnType<typeof speechLabels>;
+  private labelStart = 0;
+  private lineStart = 0;
   private offset = 0;
   private chars = 0;
   private start = 0;
@@ -52,7 +56,8 @@ export class TurnStop {
   private lastBoundary = 0;
   cut: Cut | null = null;
 
-  constructor(snapshot: RoomSnapshot, target: number | null, waitInstruction = false) {
+  constructor(snapshot: RoomSnapshot, target: number | null, waitInstruction = false, focus = false) {
+    if (focus) this.labels = speechLabels(snapshot);
     this.target = target;
     this.direct = waitInstruction || snapshot.cast.filter(m => aiCanControl(m.control)).length === 1;
     for (const [name, id] of dialogueNames(snapshot).speakers) {
@@ -60,6 +65,15 @@ export class TurnStop {
       if (role === 'user-only') this.users.push(name);
       if (aiCanControl(role)) this.actors.push(name);
     }
+  }
+
+  private checkLine(raw: string, end: number) {
+    if (!this.labels || this.depth || this.parentheses) return false;
+    // Examine at most the current line and its preceding potential speaker label.
+    const row = labelledSpeech(this.labels, raw.slice(this.labelStart, end)).find(r => r.user);
+    if (!row) return false;
+    this.cut = { reason: 'user-line', end: raw.slice(0, this.labelStart + row.start).trimEnd().length };
+    return true;
   }
 
   scan(raw: string, final = false) {
@@ -70,13 +84,19 @@ export class TurnStop {
       const ch = String.fromCodePoint(code);
       this.offset += ch.length;
       this.chars++;
-      if (ch === '\n' && !this.depth) { this.start = this.offset; continue; }
+      if (ch === '\n') {
+        if (this.checkLine(raw, this.offset - 1)) break;
+        this.labelStart = this.depth || this.parentheses ? this.offset : this.lineStart;
+        this.lineStart = this.offset;
+        if (!this.depth) { this.start = this.offset; continue; }
+      }
       if (ch === '（' || ch === '(') this.parentheses++;
       if ((ch === '）' || ch === ')') && this.parentheses) this.parentheses--;
       if (ch === '「' || ch === '『') {
+        if (this.checkLine(raw, this.offset)) break;
         if (!this.depth++) {
           const speaker = normalizeLabel(raw.slice(this.start, this.offset - 1)).replace(/:$/u, '').trim();
-          if (this.users.includes(speaker)) {
+          if (this.labels ? !this.parentheses && this.labels.get(speaker) === true : this.users.includes(speaker)) {
             this.cut = { reason: 'user-line', end: raw.slice(0, this.start).trimEnd().length };
             break;
           }
@@ -111,6 +131,7 @@ export class TurnStop {
       }
       if (closed || sentence) this.start = this.offset;
     }
+    if (final && !this.cut) this.checkLine(raw, raw.length);
     return this.cut;
   }
 }

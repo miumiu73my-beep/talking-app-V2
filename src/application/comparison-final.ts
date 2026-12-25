@@ -1,3 +1,6 @@
+import { adjustmentRule } from './comparison-adjustment.ts';
+import type { Adjustment } from './comparison-adjustment.ts';
+import type { Rule, Shape } from '../core/domain/schema.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
 import type { ComparisonScenario } from '../diagnostics/comparison-schema.ts';
 import type { LlmMessage } from '../core/domain/conversation.ts';
@@ -7,7 +10,7 @@ import { parseRoleplay } from '../llm/roleplay-output.ts';
 
 export const generalTrials = { G0: 'G0 従来方式', G1: 'G1 改善方式', C20: 'G1 連続会話' } as const;
 export const extendedTrials = { G0D: 'G0 詳細', G1D: 'G1 詳細' } as const;
-export const finalTrials = { ...generalTrials, ...extendedTrials };
+export const finalTrials = { F10: 'F10 重点試験', ...generalTrials, ...extendedTrials };
 export type FinalTrial = keyof typeof finalTrials;
 export function isFinalTrial(mode: string): mode is FinalTrial {
   return Object.prototype.hasOwnProperty.call(finalTrials, mode);
@@ -15,10 +18,10 @@ export function isFinalTrial(mode: string): mode is FinalTrial {
 export const r11Trial = (mode: string) => mode === 'G0' || mode === 'G0D';
 export const extended = (mode: string) => mode === 'G0D' || mode === 'G1D';
 export function finalGroup(mode: FinalTrial) {
-  return mode === 'C20' ? 'conversation' : extended(mode) ? 'extended' : 'general';
+  return mode === 'F10' ? 'focus' : mode === 'C20' ? 'conversation' : extended(mode) ? 'extended' : 'general';
 }
 export const finalTitles = {
-  general: '総合比較 A-5-1', extended: '詳細比較 A-5-1', conversation: '20ターン連続会話 A-5-1',
+  focus: '重点試験 A-5-2', general: '総合比較 A-5-1', extended: '詳細比較 A-5-1', conversation: '20ターン連続会話 A-5-1',
 };
 
 type Input = ComparisonScenario['inputs'][number];
@@ -53,14 +56,25 @@ export const conversation: ComparisonScenario = {
 export const conversationSteps = conversation.inputs.map(input => ({ scene: conversation, input }));
 export const generalSteps = comparisonScenarios(2).flatMap(scene => scene.inputs.map(input => ({ scene, input })));
 
+const focusIds = ['harbor-dialogue', 'harbor-free', 'harbor-action', 'harbor-direction', 'bindery-direction',
+  'festival-dialogue', 'festival-free', 'festival-direction', 'archive-dialogue', 'reunion-direction'];
+export const focusSteps = generalSteps.filter(step => focusIds.includes(step.input.id));
+
 const roles = array(oneOf('system', 'assistant', 'user'));
 export const finalAudit = object({
   bodyRoles: roles, markerRoles: roles, currentMatches: boolean, outputMarker: nullable(boolean),
   expectedPublic: integer, matchedPublic: integer, expectedReplies: integer, matchedReplies: integer,
 });
-export const finalData = object({
+const originalFinal = object({
   audit: nullable(finalAudit), followingLines: nullable(integer), humanLines: nullable(integer),
 });
+
+export const finalData: Rule<Shape<typeof originalFinal> & { adjustment?: Adjustment }> =
+  (value): value is Shape<typeof finalData> => {
+    if (!value || typeof value !== 'object' || !('adjustment' in value)) return originalFinal(value);
+    const { adjustment, ...rest } = value;
+    return originalFinal(rest) && adjustmentRule(adjustment) && adjustment.evaluation.version === adjustment.version;
+  };
 
 // Only retain counts and roles from the actual port. A matching answer alone does not prove a leak.
 export function inspectFinal(mode: FinalTrial, inputId: string, messages: readonly LlmMessage[], replies: string[]) {

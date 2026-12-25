@@ -163,6 +163,12 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     notice.textContent = '状態を記録しました。追加の生成はありません。';
   }));
   panel.insertBefore(models.box, local);
+  const replay = action('A-5-1の保存結果を再評価（生成なし）', () => void perform(async () => {
+    if (!runs) return;
+    const count = await runs.replayFinal();
+    notice.textContent = count + '件に A-5-2.1 の判定を追加しました。当初判定は保持しています。';
+  }));
+  models.node.insertBefore(replay, models.node.querySelector('details'));
   const temperature = temperaturePanel(fixedTrial);
   const priorTemperature = element('details');
   priorTemperature.append(element('summary', '旧試験 A-3-2 Temperature（T0は参考用）'), temperature.node);
@@ -234,6 +240,8 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     current.textContent = batch ? (running && next ? '実行中' : states[batch.state]) +
       (next && !finished ? '　' + (done + 1) + '件目　' + stepName(next) : '') : '';
     models.refresh(batches, selected, disabled);
+    replay.disabled = disabled || !batches.some(b => isFinalTrial(b.mode) && b.mode !== 'F10' &&
+      b.results.some(r => r.outcome === 'completed' && r.raw && r.stop && r.reevaluation && !r.dynamic?.final?.adjustment));
     temperature.refresh(batches, disabled, running ? selected : '');
     range.refresh(batches, disabled, running ? selected : '');
     privacy.refresh(batches, disabled, running ? selected : '');

@@ -1035,6 +1035,7 @@ const send=button("送信",chat); send.click(); send.click();`);
       console.log('Prompt revision: 10 matched requests, strict failures, recovered speakers and previous trials verified.');
       await evaluate(setup + 'button("試験データを初期化",panel).click();');
       await until(setup + 'return !field("試験履歴",panel).options.length;', 'reset failed');
+      await evaluate(setup + 'group("旧試験 A-5-1 総合評価",panel).open=true;');
       const generalStart = generationRequests.length;
       splitSpeech = false;
       for (const [name, format, count] of [['G0 従来方式','番号方式',25],['G1 改善方式','自然文方式',25],['G1 連続会話','自然文方式',20]]) {
@@ -1071,6 +1072,39 @@ const send=button("送信",chat); send.click(); send.click();`);
       assert.match(finalMarkdown,/総合比較 A-5-1/);
       assert.match(finalMarkdown,/20ターン連続会話 A-5-1/);
       assert.match(finalMarkdown,/過去の候補一致 19\/19/);
+      await evaluate(setup + 'button("A-5-1の保存結果を再評価（生成なし）",panel).click();');
+      await until(setup + 'return panel.innerText.includes("70件に A-5-2.1") && !button("診断に戻る",panel).disabled;', 'replay failed', 600);
+      assert.equal(generationRequests.length,generalStart+70);
+      await evaluate(setup + 'button("F10 重点試験を準備",panel).click();');
+      const f10 = 'F10 重点試験・自然文方式　';
+      await until(setup + 'return panel.innerText.includes("' + f10 + '0 / 10 件保存済み") && !button("診断に戻る",panel).disabled;', 'prepare F10', 500);
+      await evaluate(setup + 'panel.querySelector(".comparison-panel input[type=checkbox]").click(); button("試験を開始",panel).click();');
+      await until(setup + 'return panel.innerText.includes("' + f10 + '10 / 10 件保存済み") && !button("診断に戻る",panel).disabled;', 'F10', 1200);
+      assert.equal(generationRequests.length,generalStart+80);
+      const focusWires = generationRequests.slice(generalStart+70).map(r => JSON.parse(r.data).messages);
+      await evaluate(setup + 'button("JSONを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'focus JSON', 500);
+      const f10Report = JSON.parse([...files].filter(([name]) => name.endsWith('.json')).at(-1)[1].toString('utf8'));
+      assert.deepEqual(f10Report.ratings,finalReport.ratings);
+      assert.deepEqual(f10Report.adjustments.map(r=>r.assessed),[25,25,20,10]);
+      for (const [i,row] of f10Report.trials.entries()) {
+        assert.equal(row.dynamic.final.adjustment.version,'A-5-2.1');
+        if (i<70) {
+          delete row.dynamic.final.adjustment;
+          assert.deepEqual(row,finalReport.trials[i]);
+        } else {
+          assert.equal(row.stop.version,'A-5-2.1');
+          assert.equal(row.reevaluation.version,'A-5-2.1');
+          assert.equal(row.thoughtPolicy,'P2');
+          assert.deepEqual(focusWires[i-70],finalWires[finalReport.trials.findIndex(r=>r.mode==='G1' && r.input===row.input)]);
+        }
+      }
+      await evaluate(setup + 'button("Markdownを保存",panel).click();');
+      await until(setup + 'return panel.innerText.includes("共有画面で端末への保存");', 'focus Markdown', 500);
+      const focusMarkdown = [...files].filter(([name]) => name.endsWith('.md')).at(-1)[1].toString('utf8');
+      assert.match(focusMarkdown,/重点試験 A-5-2/);
+      assert.match(focusMarkdown,/本人名付き反復/);
+      console.log('A-5-2: separate replay of 70 rows, preserved ratings, 10 matched G1 requests, revised stop, JSON and Markdown verified.');
       console.log('A-5-1: 50 independent requests, R11 parity, 20 consecutive turns, P2 wire audit, blind rating and exports verified.');
       splitSpeech = true;
       acceptDialog = false;
