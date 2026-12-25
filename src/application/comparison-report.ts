@@ -1,3 +1,4 @@
+import { conversation, isFinalTrial, r11Trial, extended } from './comparison-final.ts';
 import { isQuantizationTrial, isModelTrial, modelSources } from './comparison-model.ts';
 import type { ModelEvent } from './comparison-model.ts';
 import { isThoughtTrial, thoughtScenarios, thoughtEvidence } from './comparison-thought.ts';
@@ -75,7 +76,7 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
   const versions = batches.map(plan => Math.max(...plan.steps.map(step => lookup.get(step.roomId)!.scenarioVersion)));
   const trials = batches.flatMap((plan, batch) => plan.steps.map((step, index) => {
     const room = lookup.get(step.roomId)!;
-    const scenario = (isThoughtTrial(plan.mode) ? privacyCatalog : catalog).find(s => s.id === room.scenarioId && s.version === room.scenarioVersion);
+    const scenario = (plan.mode === 'C20' ? [conversation] : isThoughtTrial(plan.mode) ? privacyCatalog : catalog).find(s => s.id === room.scenarioId && s.version === room.scenarioVersion);
     const input = scenario?.inputs.find(i => i.id === step.inputId);
     const saved = room.inputs.find(i => i.id === step.inputId);
     if (!scenario || !input || input.mode !== saved?.mode || input.body !== saved.body) {
@@ -114,7 +115,7 @@ export function buildReport(batches: Batch[], rooms: Room[], ratings: Rating[]) 
     const discrepancies = differences(assessment?.flags ?? {});
     const first = result?.first ?? null;
     if (pending) details.validFormat = details.violation = details.suspected = null;
-    return { ...(isSamplerTrial(plan.mode) ? { thoughtPolicy: 'P2', effectiveSampler: null,
+    return { ...(isSamplerTrial(plan.mode) ? { thoughtPolicy: r11Trial(plan.mode) ? 'P1' : 'P2', effectiveSampler: null,
         ...(dynamic ? { dynamic, parsedIdentified } : {}) } : {}),
       ...(privacy ? { privacy: { ...privacy, ...thoughtEvidence(input.id, details.raw) }, parsedIdentified } : {}),
       ...(suite ? { suite, parsedIdentified } : {}), condition: keys.get(key)!, batch, step: index, mode: plan.mode, state: plan.state,
@@ -230,10 +231,15 @@ export function* pairs(report: Report) {
       conditionValues(other).some((v, i) => v !== null && left[i] != null && v !== left[i]));
     different.set(c.name, new Set(matches.map(row => row.name)));
   }
-  const priority = (r: Row) => isQuantizationTrial(r.mode) ? 12 : isModelTrial(r.mode) ? 11 : isTemperatureTrial(r.mode) ? 10 : isSamplerTrial(r.mode) ? 9 : isThoughtTrial(r.mode) ? 8 : isSuite(r.mode) ? 7 : isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
+  const priority = (r: Row) => isFinalTrial(r.mode) ? (extended(r.mode) ? 13 : 14) : isQuantizationTrial(r.mode) ? 12 : isModelTrial(r.mode) ? 11 : isTemperatureTrial(r.mode) ? 10 : isSamplerTrial(r.mode) ? 9 : isThoughtTrial(r.mode) ? 8 : isSuite(r.mode) ? 7 : isRevision(r.mode) ? 6 : isPromptTrial(r.mode) ? 5 : isStopTrial(r.mode) ? 4 : isInputTrial(r.mode) ? 3 : r.mode === 'contrast' ? 2 : isSampler(r.mode) ? 1 : 0;
   const sameSamplerBaseline = new Map<string, string>();
   for (const c of report.conditions) {
     if (!c.sampler || !isSamplerTrial(c.sampler)) continue;
+    if (isFinalTrial(c.sampler)) {
+      const settings = { ...c.settings, format: '', promptVersion: null, inputVersion: null, stopVersion: null };
+      sameSamplerBaseline.set(c.name, JSON.stringify(conditionValues({ ...c, sampler: null, settings })));
+      continue;
+    }
     const host = { ...c.host, [samplerAxis(c.sampler)]: null };
     // In A-4-2 the fixed filename also encodes the quantization. Both are validated against the preset.
     if (isQuantizationTrial(c.sampler)) host.model = null;
@@ -257,7 +263,7 @@ export function* pairs(report: Report) {
   const sameExceptPrompt = new Map(report.conditions.map(c => [c.name, JSON.stringify(conditionValues({
     ...c, settings: { ...c.settings, promptVersion: null },
   }))]));
-  const eligible = report.trials.filter(r => !r.provisional && r.outcome === 'completed' && r.raw &&
+  const eligible = report.trials.filter(r => r.mode !== 'C20' && !r.provisional && r.outcome === 'completed' && r.raw &&
     different.get(r.condition)?.size).sort((a, b) => priority(b) - priority(a));
   for (const [i, a] of eligible.entries()) {
     for (let j = i + 1; j < eligible.length; j++) {
@@ -282,7 +288,7 @@ export function* pairs(report: Report) {
 }
 export function checkRating(report: Report, rating: Rating) {
   for (const [a, b] of pairs(report)) {
-    const expected = isSuite(a.mode) || isPromptTrial(a.mode) ? promptCriteria : criteria;
+    const expected = isFinalTrial(a.mode) || isSuite(a.mode) || isPromptTrial(a.mode) ? promptCriteria : criteria;
     if (rating.choices.length === expected.length && pairKey(a, b) === pairKey(rating.a, rating.b)) return;
   }
   throw new Error('対象外または評価済みの組です。');

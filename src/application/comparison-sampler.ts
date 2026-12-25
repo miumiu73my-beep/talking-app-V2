@@ -1,3 +1,4 @@
+import { isFinalTrial, finalGroup } from './comparison-final.ts';
 import { isQuantizationTrial, isModelTrial, modelFiles } from './comparison-model.ts';
 import type { ModelTrial } from './comparison-model.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
@@ -53,7 +54,7 @@ export function isSamplerTrial(mode: string): mode is SamplerTrial {
   return isRangeTrial(mode) || isTemperatureTrial(mode) || isModelTrial(mode);
 }
 export function samplerAxis(mode: SamplerTrial) {
-  return isQuantizationTrial(mode) ? 'quantization' : isModelTrial(mode) ? 'model' : isTemperatureTrial(mode) ? 'temperature' : 'dynamicRange';
+  return isFinalTrial(mode) ? finalGroup(mode) : isQuantizationTrial(mode) ? 'quantization' : isModelTrial(mode) ? 'model' : isTemperatureTrial(mode) ? 'temperature' : 'dynamicRange';
 }
 
 // A-2-6 preset B is the shared baseline. Old preset C also changes DRY.
@@ -65,7 +66,7 @@ export function samplerTrialHost(mode: SamplerTrial): Host {
   if (isRangeTrial(mode)) return rangeHost(mode);
   // T0 inherits only S1's reference settings. Both conditions start empty.
   const baseline = rangeHost('S1');
-  if (isModelTrial(mode)) return { ...baseline, model: modelFiles[mode], quantization: mode === 'Q1' ? 'Q6_K' : baseline.quantization };
+  if (isModelTrial(mode)) return { ...baseline, model: modelFiles[mode], quantization: isFinalTrial(mode) || mode === 'Q1' ? 'Q6_K' : baseline.quantization };
   return mode === 'T0' ? baseline : { ...baseline, temperature: 0.65 };
 }
 

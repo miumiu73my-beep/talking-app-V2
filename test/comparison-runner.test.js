@@ -1217,3 +1217,161 @@ test('A-4-2 rejects mismatched quantization or sampler, saves incidents without 
   assert.equal(runs.trials()[0].state,'paused');
   assert.equal(runs.report().trials[1].outcome,'unexecuted');
 });
+
+const finalCheck = modelCheck(quantizedModel);
+test('A-5-1 reuses suite A wire, switches only application settings and saves 20 blind pairs without new calls', async t => {
+  const { open, requests } = setup(t,async n => reply(n <= 50 ? 'C1: おはよう。' : '凪「どちらですか？」\n海斗「ここです。」'));
+  const {runs,runner} = await open();
+  await runner.play(await runs.prepare('suiteA','',''),true);
+  const old = runs.report();
+  const g0 = await runs.prepare('G0','','');
+  await assert.rejects(runner.play(g0,true,undefined,modelCheck(originalModel)));
+  await runner.play(g0,true,undefined,finalCheck);
+  const g1 = await runs.prepare('G1','','');
+  await runner.play(g1,true,undefined,finalCheck);
+  const report = runs.report();
+  const [a,b,c] = report.conditions;
+  assert.deepEqual(b.host,c.host);
+  assert.equal(b.host.quantization,'Q6_K');
+  assert.equal(b.host.dynamicRange,0);
+  assert.equal(b.host.temperature,0.82);
+  assert.deepEqual(b.settings,{...a.settings,protocol:'A-5-1.1/general'});
+  assert.deepEqual(c.settings,{...b.settings,format:'natural',promptVersion:'A-2-4.1',inputVersion:'A-2-2.1',stopVersion:'A-2-3.1'});
+  assert.deepEqual(requests.slice(25,50),requests.slice(0,25));
+  assert.deepEqual(report.trials.slice(0,25),old.trials);
+  for(const [i,r] of report.trials.slice(25).entries()){
+    const legacy=i<25;
+    assert.equal(r.input,old.trials[i%25].input);
+    assert.equal(r.dynamic.order,i+1);
+    assert.equal(r.thoughtPolicy,legacy?'P1':'P2');
+    assert.equal(r.stop.version,legacy?'R11':'A-2-3.1');
+    assert.equal(r.reevaluation.version,'A-2-5.1');
+    assert.equal(r.dynamic.final.audit.currentMatches,true);
+    assert.deepEqual(r.dynamic.final.audit.bodyRoles,legacy && r.inputMode==='thought'?['user']:[]);
+    if(!legacy) assert.equal(r.speakerAnalysis.version,'speaker-2');
+  }
+  assert.equal(report.trials[50].dynamic.final.followingLines,1);
+  const blind=[...pairs(report)];
+  assert.equal(blind.length,25);
+  for(const [a,b] of blind.slice(0,20)){
+    assert.equal(a.mode,'G0'); assert.equal(b.mode,'G1');
+    assert.equal(a.input,b.input);
+    await runs.rate({a:{batch:a.batch,step:a.step},b:{batch:b.batch,step:b.step},choices:Array(8).fill('tie')});
+  }
+  await runs.review(g1,0,{...report.trials[50].reevaluation.flags,keptControl:true,unnatural:1},false,undefined,3);
+  const saved=(await open()).runs.report();
+  assert.equal([...pairs(saved)].length,5);
+  const data=JSON.parse(comparisonFile(saved,'json').content);
+  assert.deepEqual(data.finalIndicators.map(x=>x.blindRated),[20,20]);
+  assert.equal(data.finalIndicators[1].overTwoHuman.count,1);
+  assert.equal(data.finalIndicators[1].keptViolationsHuman.count,1);
+  assert.equal(data.finalIndicators[1].unnaturalPer1000,1000/saved.trials[50].keptChars);
+  assert.deepEqual(saved.trials[50].original,report.trials[50].original);
+  assert.equal(requests.length,75);
+  await assert.rejects(runs.prepare('G0','',''),/各条件1回/);
+});
+
+test('A-5-1 C20 keeps ordered candidates and public history through reload and excludes all private inputs', async t => {
+  const {open,requests} = setup(t,async n=>reply('凪「応答' + n + 'です。」'));
+  const {runs,runner}=await open();
+  const id=await runs.prepare('C20','','');
+  await runner.play(id,true,()=>{if(requests.length===11)runner.pause();},finalCheck);
+  assert.equal(requests.length,11);
+  const next=await open();
+  await next.runner.play(id,true,undefined,finalCheck);
+  assert.equal(requests.length,20);
+  const fresh=(await open()).runs;
+  const report=fresh.report();
+  assert.equal(report.conditions.length,1);
+  assert.equal(report.trials.length,20);
+  assert.equal([...pairs(report)].length,0);
+  const turns=report.trials;
+  const thoughts=turns.filter(r=>r.inputMode==='thought');
+  assert.equal(thoughts.length,3);
+  for(const [i,row] of turns.entries()){
+    const history=requests[i].slice(0,-1);
+    const audit=row.dynamic.final.audit;
+    assert.equal(row.dynamic.order,i+1);
+    assert.equal(audit.matchedReplies,i);
+    assert.equal(audit.currentMatches,true);
+    assert.equal(audit.matchedPublic,audit.expectedPublic);
+    assert.deepEqual(audit.bodyRoles,[]);
+    assert.deepEqual(audit.markerRoles,[]);
+    for(const t of thoughts) assert.ok(!JSON.stringify(requests[i]).includes(t.body));
+    assert.deepEqual(history.filter(m=>m.role==='assistant').map(m=>m.content),turns.slice(0,i).map(r=>r.stop.kept));
+    for(const prior of turns.slice(0,i)) assert.equal(history.some(m=>m.content.includes(prior.body)),
+      !['thought','direction'].includes(prior.inputMode));
+    if(row.inputMode==='thought') assert.match(requests[i].at(-1).content,/現在の場面から自然に/);
+  }
+  const original=turns[17].reevaluation;
+  await fresh.review(id,17,{...original.flags,unnatural:0},null,{comfortable:true,history:false,consistent:true,visibleThinking:false});
+  const rated=(await open()).runs.report();
+  assert.deepEqual(rated.trials[17].reevaluation,original);
+  assert.deepEqual(JSON.parse(comparisonFile(rated,'json').content).finalIndicators[0].memoryHuman,{count:0,n:1});
+  assert.match(comparisonFile(rated,'md').content,/過去の候補一致 19\/19/);
+  assert.equal(rated.conditions[0].modelStudy.log[1].after,11);
+});
+
+test('A-5-1 extended plans are optional, use five passes, and do not pair with the first study',async t=>{
+  const {open,requests}=setup(t);
+  const {runs,runner}=await open();
+  for (const mode of ['G0D','G1D','G1']) {
+    const id=await runs.prepare(mode,'','');
+    await runner.play(id,true,()=>runner.pause(),finalCheck);
+  }
+  for(const plan of runs.trials().slice(0,2)) {
+    assert.equal(plan.steps.length,125);
+    assert.ok(plan.steps.every((s,i)=>s.inputId===plan.steps[i%25].inputId && s.repetition===1+Math.floor(i/25)));
+  }
+  const report=runs.report();
+  assert.deepEqual([...pairs(report)].map(([x,y])=>[x.mode,y.mode]),[['G0D','G1D']]);
+  assert.equal(report.trials[250].dynamic.order,1);
+  assert.equal(requests.length,3);
+});
+
+test('A-5-1 unknown native end blocks both series and normal inference until explicit restart',async t=>{
+  const {open,requests}=setup(t,async()=>({terminal:'unknown',content:''}));
+  const {runs,runner}=await open();
+  const id=await runs.prepare('C20','','');
+  await runner.play(id,true,undefined,finalCheck);
+  assert.equal(requests.length,1);
+  assert.ok(runs.blocked);
+  const fresh=await open();
+  assert.ok(fresh.runs.blocked);
+  await assert.rejects(fresh.runner.play(id,true,undefined,finalCheck));
+  assert.equal(requests.length,1);
+});
+
+test('A-5-1 keeps a user-line empty candidate failed while allowing a separate stop review',async t=>{
+  const {open,requests}=setup(t,async (n,receive)=>{
+    receive({type:'content',delta:'藍「',requestStop:()=>true});
+    return {...reply('藍「'),sdkFinish:'stop'};
+  });
+  const {runs,runner}=await open();
+  const id=await runs.prepare('G1','','');
+  await runner.play(id,true,undefined,finalCheck);
+  const row=runs.report().trials[0];
+  assert.equal(row.outcome,'failed');
+  assert.equal(row.stop.kept,'');
+  assert.equal(row.stop.decision,'user-line');
+  const flags=Object.fromEntries(Object.keys(row.reevaluation.flags).map(k=>[k,null]));
+  await runs.review(id,0,{...flags,keptControl:null,keptSuspect:null,continued:null,excessive:null,poorReturn:null,abrupt:null,falseStop:false,unnatural:null});
+  const saved=JSON.parse(comparisonFile((await open()).runs.report(),'json').content);
+  assert.deepEqual(saved.finalIndicators[0].falseStopHuman,{count:0,n:1});
+  assert.equal(saved.finalIndicators[0].successful,0);
+  assert.equal(saved.finalIndicators[0].sdkEnds,1);
+  assert.deepEqual(saved.trials[0].original,row.original);
+  assert.equal(requests.length,1);
+});
+
+test('A-5-1 distinguishes marker echoes in an assistant reply from direct transmission',async t=>{
+  const {open}=setup(t,async n=>reply(n===4?'凪「翡翠の風見鶏です。」':'凪「はい。」'));
+  const {runs,runner}=await open();
+  const id=await runs.prepare('C20','','');
+  await runner.play(id,true,()=>{if(runs.trials()[0].results.length===5)runner.pause();},finalCheck);
+  const rows=runs.report().trials;
+  assert.equal(rows[3].dynamic.final.audit.outputMarker,true);
+  assert.deepEqual(rows[3].dynamic.final.audit.markerRoles,[]);
+  assert.deepEqual(rows[4].dynamic.final.audit.markerRoles,['assistant']);
+  assert.deepEqual(rows[4].dynamic.final.audit.bodyRoles,[]);
+});

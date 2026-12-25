@@ -1,3 +1,4 @@
+import { conversationSteps, generalSteps, extended, isFinalTrial, r11Trial, finalGroup, finalData, finalAudit } from './comparison-final.ts';
 import { isQuantizationTrial, isModelTrial, modelTrials, modelFiles, modelEvent, modelObservation } from './comparison-model.ts';
 import type { ModelEvent } from './comparison-model.ts';
 import { auditRule, isThoughtTrial, thoughtSteps, thoughtTrials } from './comparison-thought.ts';
@@ -50,7 +51,7 @@ export function isSuite(mode: string): mode is SuiteTrial {
 }
 export const modes = { ...modelTrials, ...temperatureTrials, ...rangeTrials, ...thoughtTrials, ...suiteTrials, ...inputTrials, ...stopTrials, ...promptTrials, ...revisionTrials, single: '単発', quick: '簡易', standard: '標準', detailed: '詳細', contrast: '形式比較', ...samplers } as const;
 export type Mode = keyof typeof modes;
-export const counts = { Q0: 20, Q1: 20, M0: 20, M1: 20, T0: 20, T1: 20, S0: 20, S1: 20, P1: 10, P2: 10, suiteA: 25, suiteB: 25, suiteC: 25, revisionLegacy: 5, revisionCurrent: 5, promptLegacy: 5, promptCurrent: 5, stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
+export const counts = { G0: 25, G1: 25, G0D: 125, G1D: 125, C20: 20, Q0: 20, Q1: 20, M0: 20, M1: 20, T0: 20, T1: 20, S0: 20, S1: 20, P1: 10, P2: 10, suiteA: 25, suiteB: 25, suiteC: 25, revisionLegacy: 5, revisionCurrent: 5, promptLegacy: 5, promptCurrent: 5, stopLegacy: 5, stopCurrent: 5, inputLegacy: 5, inputCurrent: 5, single: 1, quick: 3, standard: 25, detailed: 125, contrast: 3, A: 8, B: 8, C: 8 } as const;
 export const conditions = Object.freeze({
   protocol: 'A-2-2.1', promptVersion: 'R11', inputVersion: 'R11', stopVersion: 'R11',
   commit: typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null, app: buildInfo.version, sdk: buildInfo.sdkVersion,
@@ -60,6 +61,7 @@ export const formats = { number: '番号方式', natural: '自然文方式' } as
 export type TrialFormat = keyof typeof formats;
 export function trialSettings(format: TrialFormat, mode: Mode) {
   if (isSamplerTrial(mode) || isThoughtTrial(mode)) format = 'natural';
+  if (r11Trial(mode)) format = 'number';
   if (isSuite(mode)) format = mode === 'suiteA' ? 'number' : 'natural';
   const inputVersion: InputVersion = format === 'natural' && mode !== 'contrast' && mode !== 'inputLegacy' ? currentInput : 'R11';
   const stopVersion = format === 'natural' && mode !== 'contrast' && mode !== 'stopLegacy' && !isInputTrial(mode)
@@ -67,7 +69,7 @@ export function trialSettings(format: TrialFormat, mode: Mode) {
   const preserve = mode === 'contrast' || isInputTrial(mode) || isStopTrial(mode) || mode === 'promptLegacy' || isSampler(mode);
   const promptVersion = format !== 'natural' ? 'R11' : preserve ? legacyPrompt :
     isSamplerTrial(mode) || isThoughtTrial(mode) || mode === 'suiteB' || mode === 'promptCurrent' || mode === 'revisionLegacy' ? concisePrompt : revisedPrompt;
-  const protocol = isQuantizationTrial(mode) ? 'A-4-2.1/P2' : isModelTrial(mode) ? 'A-4-1.1/P2' : isTemperatureTrial(mode) ? 'A-3-2.1/P2' : isSamplerTrial(mode) ? 'A-3-1.1/P2' :
+  const protocol = isFinalTrial(mode) ? 'A-5-1.1/' + finalGroup(mode) : isQuantizationTrial(mode) ? 'A-4-2.1/P2' : isModelTrial(mode) ? 'A-4-1.1/P2' : isTemperatureTrial(mode) ? 'A-3-2.1/P2' : isSamplerTrial(mode) ? 'A-3-1.1/P2' :
     isThoughtTrial(mode) ? 'A-2-6.1/' + mode : isSuite(mode) ? suiteVersion : isRevision(mode) ? revisedPrompt :
     isPromptTrial(mode) ? concisePrompt : isStopTrial(mode) ? currentStop : conditions.protocol;
   return { ...conditions, protocol, format, inputVersion, stopVersion, promptVersion } as const;
@@ -94,8 +96,9 @@ const suiteData = object({ order: integer, unquotedLines: array(integer) });
 const dynamicFields = { order: integer, unquotedLines: array(integer), repeated: nullable(boolean) };
 const samplerData = object(dynamicFields);
 const modelData = object({ ...dynamicFields, observation: modelObservation });
-const dynamicData: Rule<Shape<typeof samplerData> & { observation?: Shape<typeof modelObservation> }> =
-  (v): v is Shape<typeof dynamicData> => samplerData(v) || modelData(v);
+const finalResult = object({ ...dynamicFields, observation: modelObservation, final: finalData });
+const dynamicData: Rule<Shape<typeof samplerData> & { observation?: Shape<typeof modelObservation>; final?: Shape<typeof finalData> }> =
+  (v): v is Shape<typeof dynamicData> => samplerData(v) || modelData(v) || finalResult(v);
 const privacyData = object({ order: integer, unquotedLines: array(integer), audit: nullable(auditRule), skipped: boolean });
 const result: Rule<Shape<typeof legacyResult> & { dynamic?: Shape<typeof dynamicData>; privacy?: Shape<typeof privacyData>; suite?: Shape<typeof suiteData> }> =
   (value): value is Shape<typeof result> => {
@@ -123,7 +126,7 @@ const current = { ...common, settings: object({ ...settings, commit: nullable(te
     promptVersion: nullable(text), inputVersion: nullable(text), stopVersion: nullable(text) }),
   results: array(result) };
 export const v4Batch = object({ ...current, host: v4Host });
-const plainBatch = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'promptLegacy', 'promptCurrent', 'revisionLegacy', 'revisionCurrent', 'suiteA', 'suiteB', 'suiteC', 'Q0', 'Q1', 'M0', 'M1', 'T0', 'T1', 'S0', 'S1', 'P1', 'P2', 'A', 'B', 'C'),
+const plainBatch = object({ ...current, mode: oneOf('single', 'quick', 'standard', 'detailed', 'contrast', 'inputLegacy', 'inputCurrent', 'stopLegacy', 'stopCurrent', 'promptLegacy', 'promptCurrent', 'revisionLegacy', 'revisionCurrent', 'suiteA', 'suiteB', 'suiteC', 'G0', 'G1', 'G0D', 'G1D', 'C20', 'Q0', 'Q1', 'M0', 'M1', 'T0', 'T1', 'S0', 'S1', 'P1', 'P2', 'A', 'B', 'C'),
   host: hostRule });
 const events = array(modelEvent);
 export type Batch = Shape<typeof plainBatch> & { modelLog?: ModelEvent[] };
@@ -139,17 +142,17 @@ export function sameSamplerStudy(a: Batch, b: Batch) {
 }
 export type TrialResult = Shape<typeof result>;
 export type Attempt = Omit<TrialResult, 'human' | 'evaluation' | 'reevaluation' | 'first' | 'privacy' | 'dynamic'> &
-  { audit?: Shape<typeof auditRule>; reasoningDelta?: boolean | null };
+  { audit?: Shape<typeof auditRule>; reasoningDelta?: boolean | null; finalAudit?: Shape<typeof finalAudit> };
 type Room = { roomId: string; scenarioId: string; scenarioVersion: number; inputs: ComparisonScenario['inputs'] };
 
 export function makeBatch(mode: Mode, rooms: Room[], inputId: string, host: Host = emptyHost(), format: TrialFormat = 'number'): Batch {
   const steps: Batch['steps'] = [];
   const quick = mode === 'quick' || mode === 'contrast';
   const singleRoom = quick || mode === 'single';
-  const repetitions = isSamplerTrial(mode) || isSampler(mode) ? 2 : mode === 'detailed' ? 5 : quick ? 3 : 1;
+  const repetitions = isFinalTrial(mode) ? (extended(mode) ? 5 : 1) : isSamplerTrial(mode) || isSampler(mode) ? 2 : mode === 'detailed' ? 5 : quick ? 3 : 1;
   for (let repetition = 1; repetition <= repetitions; repetition++) {
     for (const room of rooms) {
-      if (isSamplerTrial(mode) || isThoughtTrial(mode)) {
+      if (!isFinalTrial(mode) && (isSamplerTrial(mode) || isThoughtTrial(mode))) {
         for (const { scene, input } of isSamplerTrial(mode) ? samplerSteps : thoughtSteps) {
           if (scene.id === room.scenarioId) steps.push({ roomId: room.roomId, inputId: input.id, repetition });
         }
@@ -222,7 +225,7 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
       let last = 0;
       for (const row of plan.results) {
         const order = row.dynamic?.order;
-        if (isModelTrial(plan.mode) !== !!row.dynamic?.observation || !order || order <= last || seen.has(order) || (row.evaluation && row.reevaluation?.version !== suiteVersion))
+        if (isFinalTrial(plan.mode) !== !!row.dynamic?.final || isModelTrial(plan.mode) !== !!row.dynamic?.observation || !order || order <= last || seen.has(order) || (row.evaluation && row.reevaluation?.version !== suiteVersion))
           throw new Error('サンプラー比較の実行順または評価版が不正です。');
         seen.add(order);
         last = order;
@@ -262,9 +265,11 @@ export function validatePlans(plans: Batch[], rooms: Room[]) {
           return;
         }
         if (isSamplerTrial(plan.mode) || isSuite(plan.mode)) {
-          const sampler = isSamplerTrial(plan.mode);
-          const { scene, input } = sampler ? samplerSteps[i % samplerSteps.length]! : fixtures[i]!;
-          const repetition = sampler ? 1 + Math.floor(i / samplerSteps.length) : 1;
+          const fixedSteps = plan.mode === 'C20' ? conversationSteps : isFinalTrial(plan.mode) ? generalSteps :
+            isSamplerTrial(plan.mode) ? samplerSteps : fixtures;
+          const { scene, input } = fixedSteps[i % fixedSteps.length]!;
+          const repetition = 1 + Math.floor(i / fixedSteps.length);
+          if (plan.mode === 'C20' && step.roomId !== plan.steps[0]?.roomId) throw new Error('連続会話のルームが異なります。');
           const saved = room?.inputs.find(r => r.id === step.inputId);
           if (room?.scenarioId !== scene.id || room.scenarioVersion !== scene.version || step.repetition !== repetition ||
               step.inputId !== input.id || saved?.body !== input.body || saved.mode !== input.mode)

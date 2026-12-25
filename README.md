@@ -14,20 +14,27 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 [A-2-4 追加修正①](docs/step-a-2-4-2.md)でプロンプト A-2-4.2 と話者解析 speaker-2 を追加しました。原文の形式遵守・話者識別と、改行などを解析で復元できた件数を分けます。[追加修正①の実機評価](docs/step-a-2-4-2-device.md)を受けてA-2-4は条件付き完了としました。speaker-2を暫定採用し、両プロンプトを維持します。
 
-## STEP A-4-2 HauhauCS 9Bの量子化比較（実機結果待ち）
+## STEP A-5-1　総合評価（実機結果待ち）
 
-**[A-4-2 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-4-2/talking-novel-v2-a-4-2-layla.zip)** ・ [iPad実機試験手順](docs/step-a-4-2-guide.md) ・ [開発・検証記録](docs/step-a-4-2.md)
+**[A-5-1 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-5-1/talking-novel-v2-a-5-1-layla.zip)** ・ [iPad実機試験手順](docs/step-a-5-1-guide.md) ・ [開発・検証記録](docs/step-a-5-1.md) ・ [Laylaの制約](docs/step-a-5-1-layla.md)
 
-「設定・データ管理」→「診断」→「比較試験」→「9B量子化比較 A-4-2」を開きます。[HauhauCSの配布元](https://huggingface.co/HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive)で、可能なら同一リビジョンの次の2ファイルを用意します。モデルはZIPに含まれません。
+「設定・データ管理」→「診断」→「比較試験」→「総合評価 A-5-1」を開きます。Layla本体でA-4-2のQ1と同じ[HauhauCS版](https://huggingface.co/HauhauCS/Qwen3.5-9B-Uncensored-HauhauCS-Aggressive) `Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf` を選び、Temperature 0.82、動的温度幅0などの共通設定を照合します。モデルはZIPに含まれません。
 
-| 条件 | ファイル |
-|---|---|
-| Q0 | `Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf` |
-| Q1 | `Qwen3.5-9B-Uncensored-HauhauCS-Aggressive-Q6_K.gguf` |
+| 初回の試験 | 件数 | 確認すること |
+|---|---:|---|
+| G0 従来方式 | 25 | A-2-5条件AのR11。合成した心の声も送信 |
+| G1 改善方式 | 25 | 同じ5場面×5入力を独立生成。自然文 A-2-4.1、入力 A-2-2.1、停止 A-2-3.1、speaker-2、P2 |
+| G1 連続会話 | 20 | 港の朝v2で履歴を蓄積。心の声の除外、過去の選択、予定変更、口調を別集計で確認 |
 
-Layla本体でモデルを手動で切り替え、ファイル名・量子化・共通設定を照合します。A-4-1のM0と同じ設定で、公開10入力を固定開始履歴から2周し、両条件とも新規に各20件を生成します。旧M0は参考用です。条件別の中断・保存・再開、同一入力と周回の盲検比較、JSON・Markdown書き出しに対応します。
+初回は合計70件です。各試験を中断・保存・再開できます。メモリ不足、著しい発熱、SDK終了未確認時は中止してください。保存したG0・G1の同一入力を「条件を伏せて比較」で20組以上評価し、MarkdownとJSONを書き出します。再生成は不要です。各125件の詳細試験は任意です。通常チャットの既定設定を維持し、独立アプリへの移行判断は保留します。
 
-読込失敗・メモリ不足・著しい発熱時は試験を中止し、「状態を記録」で理由を残してください。生成前の0件でも記録できます。
+## STEP A-4-2　HauhauCS 9Bの量子化比較（条件付き完了）
+
+[実機評価40件](docs/step-a-4-2-device.md)ではQ0とQ1が各20/20成功しました。形式遵守は12/20と16/20、解析後の話者識別は14/20と18/20、総時間中央値は7225 msと7646 msです。自動判定で操作権違反は両方0件でしたが、ユーザーの選択を先取りした疑いが残ります。量子化による因果関係や統計的優位性は未確定です。
+
+A-4全体を条件付き完了とし、iPad Pro M5の総合評価にはQ6_Kを選びました。Q4_K_Mは軽量な予備候補です。iPhoneの4Bは未比較です。Gemma、日本語調整版などの追加比較は保留します。
+
+[旧配布版 A-4-2 のLayla用ZIP](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-4-2/talking-novel-v2-a-4-2-layla.zip) ・ [旧試験手順](docs/step-a-4-2-guide.md) ・ [開発記録](docs/step-a-4-2.md)
 
 ## STEP A-4-1 Qwen3.5-9Bのモデル比較（条件付き完了）
 

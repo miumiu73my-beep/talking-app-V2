@@ -1,5 +1,6 @@
+import { generalTrials, extendedTrials, isFinalTrial } from '../application/comparison-final.ts';
 import { action, element, label } from './character-dom.ts';
-import { conditions } from '../application/comparison-plan.ts';
+import { conditions, counts } from '../application/comparison-plan.ts';
 import type { Batch } from '../application/comparison-plan.ts';
 import { keys, modelEventText } from '../application/comparison-export.ts';
 import { isModelTrial, modelCheck, modelEvents, modelFiles, modelSources, modelTrials, quantizationTrials, thinkingLabels } from '../application/comparison-model.ts';
@@ -7,21 +8,32 @@ import type { ModelCheck, ModelTrial, ModelEvent } from '../application/comparis
 
 export function modelPanel(prepare: (mode: ModelTrial) => void, note: (kind: ModelEvent['kind']) => void) {
   const node = element('section', undefined, 'character-editor');
-  node.append(element('h3', '9B量子化比較 A-4-2'),
-    element('p', 'HauhauCS版のQ4_K_MとQ6_Kを比較します。可能なら同一リビジョンの2ファイルを使用してください。'),
-    element('p', modelSources.Q0),
-    element('p', '固定履歴から公開10入力を2周。旧M0は参考用です。準備後に照合してから各20件を新規生成します。'),
-    element('p', 'Layla本体で手動切替。可能なら両方ともThinkingオフ。Temperature 0.82、動的温度幅 0、Top K 40、Top P 1、Min P 0.1、Repeat penalty 1.03、DRY multiplier 0、Layla文脈長16384、アプリ8192。'));
-  const grid = element('div', undefined, 'sampler-grid');
-  const cards = keys(quantizationTrials).map(mode => {
+  node.append(element('h3', '総合評価 A-5-1'),
+    element('p', '全条件で同じHauhauCS版 Q6_Kを使用。設定を照合してから送信します。'),
+    element('p', modelFiles.G1),
+    element('p', 'Temperature 0.82、動的温度幅 0、Top K 40、Top P 1、Min P 0.1、Repeat penalty 1.03、DRY multiplier 0、Layla文脈長16384、アプリ8192。可能ならThinkingオフ。'));
+  const cards = [...keys(generalTrials), ...keys(extendedTrials), ...keys(quantizationTrials)].map(mode => {
     const card = element('div');
     const button = action(modelTrials[mode] + 'を準備', () => prepare(mode), 'character-primary');
     const status = element('p');
-    card.append(button, element('p', modelFiles[mode]), status);
-    grid.append(card);
-    return { mode, button, status };
+    card.append(button, element('p', !isFinalTrial(mode) ? modelFiles[mode] :
+      mode === 'C20' ? '港の朝 v2。公開入力と採用候補を蓄積し、心の声の送信除外を検査します。' :
+      mode === 'G0' || mode === 'G0D' ? 'R11・番号方式。合成した心の声も送信します。' :
+        '自然文 A-2-4.1・P2。心の声の本文を除外します。'), status);
+    return { mode, button, status, card };
   });
-  node.append(grid, element('p', '読込失敗、メモリ不足、著しい発熱時は開始せず、実行中なら停止して「状態を記録」を使ってください。'));
+  function group(...modes: ModelTrial[]) {
+    const grid = element('div', undefined, 'sampler-grid');
+    for (const entry of cards) if (modes.includes(entry.mode)) grid.append(entry.card);
+    return grid;
+  }
+  const extra = element('details');
+  extra.append(element('summary', '任意の詳細試験（各125件・初回は不要）'), group('G0D', 'G1D'));
+  const old = element('details');
+  old.append(element('summary', '旧試験 A-4-2 量子化比較'), element('p', modelSources.Q0), group('Q0', 'Q1'));
+  node.append(element('h4', '① 新旧方式の比較　各25件'), element('p', '毎回同じ開始履歴から生成します。終了後に保存した候補を匿名で比較できます。'),
+    group('G0', 'G1'), element('h4', '② 20ターン連続会話'), group('C20'),
+    element('p', '読込失敗、メモリ不足、著しい発熱、SDK終了未確認時は試験を中止してください。状態を記録できます。'), extra, old);
   const box = element('fieldset');
   const thinking = element('select');
   for (const k of keys(thinkingLabels)) thinking.add(new Option(thinkingLabels[k], k));
@@ -47,7 +59,7 @@ export function modelPanel(prepare: (mode: ModelTrial) => void, note: (kind: Mod
       const b = batches.find(row => row.mode === mode && row.settings.commit === conditions.commit);
       button.disabled = disabled;
       button.textContent = modelTrials[mode] + (b ? 'の履歴を開く' : 'を準備');
-      status.textContent = (b?.results.length ?? 0) + ' / 20 件保存済み';
+      status.textContent = (b?.results.length ?? 0) + ' / ' + counts[mode] + ' 件保存済み';
     }
     const b = batches.find(row => row.id === selected);
     box.hidden = !b || !isModelTrial(b.mode);

@@ -1,3 +1,4 @@
+import { finalTrials, isFinalTrial } from './comparison-final.ts';
 import { boolean, instant, integer, nullable, object, oneOf, string } from '../core/domain/schema.ts';
 import type { Rule, Shape } from '../core/domain/schema.ts';
 
@@ -5,21 +6,24 @@ export const quantizationTrials = { Q0: 'Q0 Q4_K_M', Q1: 'Q1 Q6_K' } as const;
 export function isQuantizationTrial(mode: string): mode is keyof typeof quantizationTrials {
   return mode === 'Q0' || mode === 'Q1';
 }
-export const modelTrials = { ...quantizationTrials, M0: 'M0 HauhauCS', M1: 'M1 lmstudio-community' } as const;
+export const modelTrials = { ...finalTrials, ...quantizationTrials, M0: 'M0 HauhauCS', M1: 'M1 lmstudio-community' } as const;
 export type ModelTrial = keyof typeof modelTrials;
 export function isModelTrial(mode: string): mode is ModelTrial {
-  return isQuantizationTrial(mode) || mode === 'M0' || mode === 'M1';
+  return isFinalTrial(mode) || isQuantizationTrial(mode) || mode === 'M0' || mode === 'M1';
 }
 
 const hauhau = 'Qwen3.5-9B-Uncensored-HauhauCS-Aggressive';
 const distribution = 'https://huggingface.co/HauhauCS/' + hauhau;
+const q6 = hauhau + '-Q6_K.gguf';
 export const modelFiles = {
+  G0: q6, G1: q6, G0D: q6, G1D: q6, C20: q6,
   Q0: hauhau + '-Q4_K_M.gguf',
-  Q1: hauhau + '-Q6_K.gguf',
+  Q1: q6,
   M0: hauhau + '-Q4_K_M.gguf',
   M1: 'Qwen3.5-9B-Q4_K_M.gguf',
 } as const;
 export const modelSources = {
+  G0: distribution, G1: distribution, G0D: distribution, G1D: distribution, C20: distribution,
   Q0: distribution, Q1: distribution,
   M0: 'HauhauCS（入手元未確認）',
   M1: 'https://huggingface.co/lmstudio-community/Qwen3.5-9B-GGUF',

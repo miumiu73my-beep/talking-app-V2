@@ -1,3 +1,4 @@
+import { inspectFinal, matchesPrivateMarker, isFinalTrial, r11Trial } from './comparison-final.ts';
 import { isModelTrial } from './comparison-model.ts';
 import type { ModelCheck } from './comparison-model.ts';
 import { isSamplerTrial } from './comparison-sampler.ts';
@@ -71,12 +72,14 @@ export class ComparisonRunner {
         if (!check || check.file !== batch.host.model) throw new Error('Layla本体で指定モデルを照合してください。');
         await this.runs.recordModel(id, 'confirmed', check);
       }
-      await this.runs.execute(id, async (saves, scope, input, messageId) => {
+      await this.runs.execute(id, async (saves, scope, input, messageId, priorReplies) => {
         const { attempts } = saves.roleplayContext(scope);
         let metrics: TrialResult['metrics'] = null;
         let trace: TrialResult['stop'];
         let audit: Attempt['audit'];
         let reasoningDelta: boolean | null = null;
+        let finalAudit: Attempt['finalAudit'];
+        const mode = batch.mode;
         const port: LlmPort = isThoughtTrial(batch.mode) ? {
           connection: () => this.llm.connection(),
           stream: (messages, receive, signal) => {
@@ -87,16 +90,17 @@ export class ComparisonRunner {
         } : isModelTrial(batch.mode) ? {
           connection: () => this.llm.connection(),
           stream: async (messages, receive, signal) => {
+            if (isFinalTrial(mode)) finalAudit = inspectFinal(mode, input.id, messages, priorReplies);
             const response = await this.llm.stream(messages, receive, signal);
             reasoningDelta = response.reasoningDelta ?? null;
             return response;
           },
         } : this.llm;
-        const engine = new Generate(port, saves, { traceR11: batch.mode === 'suiteA',
+        const engine = new Generate(port, saves, { traceR11: batch.mode === 'suiteA' || r11Trial(mode),
           report: event => { metrics = measure(event); trace = event.r11Trace; } });
         const chat = new ChatGeneration(engine, saves, {
           ...(expected.promptVersion === 'R11' ? {} : { promptVersion: expected.promptVersion }),
-          thoughtPolicy: isSamplerTrial(batch.mode) || batch.mode === 'P2' ? 'P2' : 'P1',
+          thoughtPolicy: (isSamplerTrial(mode) && !r11Trial(mode)) || mode === 'P2' ? 'P2' : 'P1',
           inputVersion: expected.inputVersion, stopVersion: expected.stopVersion,
         });
         const { settings } = batch;
@@ -121,7 +125,10 @@ export class ComparisonRunner {
         this.active = engine;
         const candidate = await chat.run(scope, confirmed, messageId);
         this.active = undefined;
-        return { ...result(chat, scope, candidate, metrics), reasoningDelta, ...(trace ? { stop: trace } : {}), ...(audit ? { audit } : {}) };
+        if (mode === 'C20' && finalAudit && candidate.raw) {
+          finalAudit.outputMarker = matchesPrivateMarker(input.id, candidate.raw);
+        }
+        return { ...result(chat, scope, candidate, metrics), reasoningDelta, ...(finalAudit ? { finalAudit } : {}), ...(trace ? { stop: trace } : {}), ...(audit ? { audit } : {}) };
       }, () => this.halt, changed);
     } finally {
       this.active = undefined;

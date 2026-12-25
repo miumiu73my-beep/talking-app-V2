@@ -1,3 +1,4 @@
+import { conversation, followingLines, isFinalTrial, r11Trial } from './comparison-final.ts';
 import { isModelTrial, modelCheck } from './comparison-model.ts';
 import type { ModelEvent, ModelReview } from './comparison-model.ts';
 import { isThoughtTrial, thoughtScenarios } from './comparison-thought.ts';
@@ -52,6 +53,7 @@ function decode(payload: string) {
     ...plan, host: { ...plan.host, nThreads: null },
   })) } : fourth;
   if (!archive(value)) throw new Error('Invalid comparison archive');
+  const continuous = new Set(value.batches.filter(b => b.mode === 'C20').map(b => b.steps[0]?.roomId));
   const rooms = new Set<string>();
   for (const item of value.runs) {
     const data = decodeDataset(item.data);
@@ -59,7 +61,8 @@ function decode(payload: string) {
     const user = room?.snapshot.cast.find(member => member.control === 'user-only');
     if (rooms.has(item.roomId) || data.rooms.length !== 1 || room?.id !== item.roomId || room.activeBranchId !== item.branchId ||
         !user || item.scenarioVersion < 1 || !item.criteria.length || item.progress.repetition < 1 ||
-        item.inputs.length !== inputModes.length || new Set(item.inputs.map(row => row.mode)).size !== inputModes.length ||
+        (continuous.has(item.roomId) ? item.inputs.length !== conversation.inputs.length :
+          item.inputs.length !== inputModes.length || new Set(item.inputs.map(row => row.mode)).size !== inputModes.length) ||
         !item.inputs.some(row => row.id === item.progress.inputId) ||
         new Set(item.inputs.map(row => row.id)).size !== item.inputs.length ||
         item.inputs.some(row => row.actorId !== (row.mode === 'direction' ? null : user.characterId))) {
@@ -80,7 +83,7 @@ function clearAttempt(item: Run) {
 }
 
 type StepAction = (saves: Saves, scope: { roomId: string; branchId: string },
-  input: Run['inputs'][number], messageId: string) => Promise<Attempt | null>;
+  input: Run['inputs'][number], messageId: string, priorReplies: string[]) => Promise<Attempt | null>;
 
 export class ComparisonRuns {
   private ratings: Rating[] = [];
@@ -229,12 +232,15 @@ export class ComparisonRuns {
     });
   }
 
-  review(id: string, step: number, human: Human, repeated?: boolean | null, model?: ModelReview) {
+  review(id: string, step: number, human: Human, repeated?: boolean | null, model?: ModelReview, humanLines?: number | null) {
     return this.exclusive(async () => {
       const plan = this.plan(id);
-      if (!humanRule(human) || plan.results[step]?.outcome !== 'completed') throw new Error('評価対象が不正です。');
+      const target = plan.results[step];
+      const stopped = target?.dynamic?.final && target.stop?.requestedAt;
+      if (!humanRule(human) || (target?.outcome !== 'completed' && !stopped)) throw new Error('評価対象が不正です。');
       const results = plan.results.map((row, i) => i === step ? { ...row, human,
         ...(row.dynamic ? { dynamic: { ...row.dynamic, ...(repeated === undefined ? {} : { repeated }),
+          ...(row.dynamic.final && humanLines !== undefined ? { final: { ...row.dynamic.final, humanLines } } : {}),
           ...(row.dynamic.observation && model ? { observation: { ...row.dynamic.observation, review: model } } : {}) } } : {}) } : row);
       await this.savePlan({ ...plan, results });
     });
@@ -279,12 +285,12 @@ export class ComparisonRuns {
       }
       if (isSamplerTrial(mode) || isSuite(mode) || isThoughtTrial(mode)) {
         harborVersion = 2;
-        format = mode === 'suiteA' ? 'number' : 'natural';
+        format = mode === 'suiteA' || r11Trial(mode) ? 'number' : 'natural';
         host ??= isSamplerTrial(mode) ? samplerTrialHost(mode) : samplerHost('B');
       }
       const all = isSamplerTrial(mode) || isThoughtTrial(mode) || isSuite(mode) || mode === 'standard' || mode === 'detailed';
       const focus = isSampler(mode);
-      const rooms = (isThoughtTrial(mode) ? thoughtScenarios() : comparisonScenarios(focus ? 2 : harborVersion))
+      const rooms = (mode === 'C20' ? [conversation] : isThoughtTrial(mode) ? thoughtScenarios() : comparisonScenarios(focus ? 2 : harborVersion))
         .filter(row => focus ? focusInputs.some(f => f.scenario === row.id) : all || row.id === scenarioId);
       const prepared = rooms.map(fixture => {
         const item = comparisonRoom(fixture, format);
@@ -343,15 +349,19 @@ export class ComparisonRuns {
         const followup = privacy && input.mode === 'dialogue';
         const previous = plan.results[index - 1];
         const skipped = followup && (previous?.outcome !== 'completed' || !previous.stop?.kept.trim());
+        // Check the outgoing history against the committed results, independently of the live room.
+        const continuous = plan.mode === 'C20';
+        const priorReplies = continuous ? plan.results.flatMap(r =>
+          r.outcome === 'completed' && r.stop?.kept.trim() ? [r.stop.kept] : []) : [];
         const attempt: Attempt | null = skipped
           ? { outcome: 'failed', generationId: null, raw: '', issues: ['missingReply'], metrics: null, saves: [] }
           : await this.useRoom(room.roomId, (saves, scope) =>
-            action(saves, scope, input, plan.id + '-' + index), writes);
+            action(saves, scope, input, plan.id + '-' + index, priorReplies), writes);
         if (!attempt) break;
-        const { audit, reasoningDelta, ...result } = attempt;
+        const { audit, reasoningDelta, finalAudit, ...result } = attempt;
         const item = this.read(room.roomId);
         // Keep the durable gate even when a stopped/error result has been counted.
-        if (privacy && !followup && result.outcome === 'completed' && result.stop?.kept.trim()) {
+        if ((continuous || (privacy && !followup)) && result.outcome === 'completed' && result.stop?.kept.trim()) {
           // Synthetic context only. Even malformed replies are studied without adopting them
           // as user-approved chat messages or bypassing the ordinary candidate gate.
           const content = result.stop.kept;
@@ -359,7 +369,7 @@ export class ComparisonRuns {
             roomId: item.roomId, branchId: item.branchId, sequence: item.data.messages.length,
             origin: 'ai', state: 'confirmed', generationId: null, editedFromId: null,
             display: [{ kind: 'narration', speakerId: null, text: content }], sent: { role: 'assistant', content } });
-        } else if (!item.data.generations.some(row => row.nativeEnd === 'unknown')) clearAttempt(item);
+        } else if (!continuous && !item.data.generations.some(row => row.nativeEnd === 'unknown')) clearAttempt(item);
         const fixture = fixtures.find(f => f.id === room.scenarioId && f.version === room.scenarioVersion);
         const noPrefix = result.stop?.decision === 'user-line' && !result.stop.kept && result.stop.sdkEndAt;
         const evaluation = fixture && (result.outcome === 'completed' || noPrefix)
@@ -376,7 +386,9 @@ export class ComparisonRuns {
         const suite = (sampler || isSuite(plan.mode)) && fixture ? {
           ...(sampler ? { dynamic: {
             order: 1 + this.batches.reduce((n, p) => n + (sameSamplerStudy(plan, p) ? p.results.length : 0), 0),
-            unquotedLines: unquotedLines(fixture, result.raw), repeated: null,
+            unquotedLines: r11Trial(plan.mode) ? [] : unquotedLines(fixture, result.raw), repeated: null,
+            ...(isFinalTrial(plan.mode) ? { final: { audit: finalAudit ?? null, humanLines: null,
+              followingLines: result.stop?.kept ? followingLines(fixture, result.stop.kept, r11Trial(plan.mode)) : null } } : {}),
             ...(isModelTrial(plan.mode) ? { observation: { reasoningDelta: reasoningDelta ?? null, review: null } } : {}),
           } } : { suite: {
             order: 1 + this.batches.reduce((n, p) => n + (isSuite(p.mode) ? p.results.length : 0), 0),
@@ -459,7 +471,7 @@ export class ComparisonRuns {
           if (row.state === 'pending' || row.state === 'streaming') row.state = 'interrupted';
           row.updatedAt = touch(row.updatedAt, new Date().toISOString());
           changed = true;
-          if (this.batches.some(plan => plan.results.some(result => result.generationId === row.id))) clearAttempt(item);
+          if (this.batches.some(plan => plan.mode !== 'C20' && plan.results.some(result => result.generationId === row.id))) clearAttempt(item);
         }
       }
       if (changed) await this.save(next);

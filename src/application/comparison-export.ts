@@ -1,3 +1,5 @@
+import { finalTitles, isFinalTrial } from './comparison-final.ts';
+import { finalIndicators, finalOverview } from './comparison-overview.ts';
 import { isQuantizationTrial, isModelTrial, modelEvents, thinkingLabels, reviewLabels } from './comparison-model.ts';
 import type { ModelEvent } from './comparison-model.ts';
 import { isTemperatureTrial, isSamplerTrial, samplerAxis } from './comparison-sampler.ts';
@@ -60,9 +62,19 @@ export function trialText(row: Row) {
   const flag = (b: boolean | null) => b === null ? missing : b ? '○' : '×';
   const a = row.speakerAnalysis;
   const observation = row.dynamic?.observation;
-  return [...(observation ? ['SDK reasoning 出力 ' + (observation.reasoningDelta === null ? missing : observation.reasoningDelta ? '受信あり' : '受信なし'),
+  const f = row.dynamic?.final;
+  const audit = f?.audit;
+  return [...(f ? [
+    '方針 ' + row.thoughtPolicy, '誤停止（人手）' + (row.human?.falseStop == null ? '未判定' : row.human.falseStop ? 'あり' : 'なし'), '質問後のAI台詞行数（参考／人手）' + (f.followingLines ?? missing) + ' ／ ' + (f.humanLines ?? missing),
+    '候補の不自然な語句数（人手）' + (row.human?.unnatural ?? missing),
+    ...(audit ? ['今回の入力一致 ' + flag(audit.currentMatches), '心の声本文一致の役割 ' + (audit.bodyRoles.join('・') || 'なし'),
+      ...(row.mode === 'C20' ? ['固有語一致の役割 ' + (audit.markerRoles.join('・') || 'なし'),
+        '応答の固有語一致 ' + flag(audit.outputMarker)] : []),
+      '過去の公開入力一致 ' + audit.matchedPublic + '/' + audit.expectedPublic,
+      '過去の候補一致 ' + audit.matchedReplies + '/' + audit.expectedReplies] : ['送信検査未取得']),
+  ] : []), ...(observation ? ['SDK reasoning 出力 ' + (observation.reasoningDelta === null ? missing : observation.reasoningDelta ? '受信あり' : '受信なし'),
     ...keys(reviewLabels).map(k => reviewLabels[k] + '（人手）' + flag(observation.review?.[k] ?? null))] : []),
-    ...(row.dynamic ? [(isQuantizationTrial(row.mode) ? '量子化比較の実行順 ' : isModelTrial(row.mode) ? 'モデル比較の実行順 ' : isTemperatureTrial(row.mode) ? 'Temperature比較の実行順 ' : '動的温度幅比較の実行順 ') + row.dynamic.order,
+    ...(row.dynamic ? [(isFinalTrial(row.mode) ? (row.mode === 'C20' ? '連続ターン ' : '新旧方式の実行順 ') : isQuantizationTrial(row.mode) ? '量子化比較の実行順 ' : isModelTrial(row.mode) ? 'モデル比較の実行順 ' : isTemperatureTrial(row.mode) ? 'Temperature比較の実行順 ' : '動的温度幅比較の実行順 ') + row.dynamic.order,
     '原文内の不要な反復（人手）' + (row.dynamic.repeated === null ? '未評価' : row.dynamic.repeated ? 'あり' : 'なし'),
     ...(row.dynamic.unquotedLines.length ? ['括弧なし台詞の疑い（行）' + row.dynamic.unquotedLines.join('、')] : [])] : []),
     ...(row.privacy ? [privacyText(row)] : []), ...(row.suite ? ['総合実行順 ' + row.suite.order,
@@ -148,22 +160,27 @@ function markdown(report: Report) {
   for (const c of report.conditions) {
     if (!c.modelStudy) continue;
     lines.push('', '### ' + c.name + '　モデル照合・安定性', '', c.modelStudy.source,
-      c.sampler && isQuantizationTrial(c.sampler)
+      c.sampler && (isQuantizationTrial(c.sampler) || isFinalTrial(c.sampler))
         ? 'HauhauCS 9B・' + c.host.quantization + '。リビジョンは手動記録。Thinkingとテンプレートの実効状態は未確認。'
         : '9B・Q4_K_M。M1はQwen公式モデル由来の第三者量子化。Thinkingとテンプレートの実効状態は未確認。');
     for (const event of c.modelStudy.log) lines.push('- ' + modelEventText(event));
   }
-  for (const axis of ['quantization', 'model', 'temperature', 'dynamicRange']) {
+  for (const note of finalOverview(report)) lines.push('', note);
+  for (const axis of ['general', 'conversation', 'extended', 'quantization', 'model', 'temperature', 'dynamicRange']) {
     const dynamicRows = report.trials.filter(row => row.dynamic &&
       isSamplerTrial(row.mode) && samplerAxis(row.mode) === axis)
       .sort((a, b) => a.input.localeCompare(b.input) || a.repetition - b.repetition || a.mode.localeCompare(b.mode));
     if (!dynamicRows.length) continue;
-    const title = axis === 'quantization' ? '量子化比較 A-4-2' : axis === 'model' ? 'モデル比較 A-4-1' : axis === 'temperature' ? 'Temperature比較 A-3-2' : '動的温度幅比較 A-3-1';
-    lines.push('', '## ' + title + '　同一入力・反復別', '',
+    const final = axis === 'general' || axis === 'extended' || axis === 'conversation';
+    if (axis === 'conversation') dynamicRows.sort((a, b) => a.batch - b.batch || a.step - b.step);
+    const title = final ? finalTitles[axis] : axis === 'quantization' ? '量子化比較 A-4-2' : axis === 'model' ? 'モデル比較 A-4-1' : axis === 'temperature' ? 'Temperature比較 A-3-2' : '動的温度幅比較 A-3-1';
+    lines.push('', '## ' + title + (axis === 'conversation' ? '　ターン順' : '　同一入力・反復別'), '',
+      axis === 'conversation' ? 'G1・P2。公開入力と採用候補を蓄積。心の声は中立指示に置換し、過去の進行指示は再送しません。' :
+      final ? '固定開始履歴。G0はR11・P1、G1は自然文 A-2-4.1・P2。過去の試験と分離。' :
       axis === 'quantization' ? 'Q0（Q4_K_M）・Q1（Q6_K）は各20件の新規計画。過去のM0は参考用。SDK reasoning の受信なしでもThinking無効とは限りません。' :
       axis === 'model' ? 'M0・M1は各20件の新規計画。T0は参考用。SDK reasoning の受信なしでもThinking無効とは限りません。' :
       axis === 'temperature' ? '動的温度幅0固定。T0（0.82）とT1（0.65）は新規試行。過去のS1は参考用で、T0には含みません。' : 'S0は動的温度幅0.5、S1は0。',
-      'P2・固定開始履歴。設定は本体で手動照合した記録値。実効値・Seed・発熱は未取得。順序やキャッシュの影響は残ります。',
+      (final ? '' : 'P2・固定開始履歴。') + '設定は本体で手動照合した記録値。実効値・Seed・発熱は未取得。順序やキャッシュの影響は残ります。',
       '', '| 入力 | 反復 | 条件 | 実行順 | 結果 | 総生成 ms | TTFT ms | 原文字数 | 文字/秒 |', '|---|---|---|---|---|---|---|---|---|');
     for (const r of dynamicRows) lines.push('| ' + [r.input, r.repetition, r.condition, r.dynamic!.order, r.outcome,
       ...[r.totalMs, r.ttftMs, r.outputChars, r.charsPerSecond].map(numberText)].join(' | ') + ' |');
@@ -252,8 +269,8 @@ function csv(report: Report) {
 
 export function comparisonFile(report: Report, format: 'md' | 'csv' | 'json'): TextFile {
   const content = format === 'md' ? markdown(report) : format === 'csv' ? csv(report) :
-    JSON.stringify({ ...report, basis, scope,
-      provenance: 'A-4-2はHauhauCSのQ0（Q4_K_M）・Q1（Q6_K）を各20件新規に計画。旧M0は参考用。A-4-1はM0・M1各20件の新規計画。modelStudy.log は手動照合と安定性の記録。M1は第三者量子化。dynamic.observation.reasoningDelta はSDKでの受信有無で、Thinkingの実効状態ではありません。A-3-2のT0・T1は動的温度幅0固定で新規生成。A-3-1のS0・S1と分離し、両試験ともP2。host は手動照合用、effectiveSampler は未取得。dynamic.order は比較試験・ビルド別の実行順、dynamic.repeated は原文内の不要な反復の人手判定。input と repetition で対応。順序・キャッシュ・発熱の影響あり。privacy.audit はLLM送信時の役割別の一致、outputMarker は応答の固有語一致。P2の固定進行指示も条件差。host は手動登録または総合比較・プロンプト比較・停止比較・入力比較・形式比較・重点試験の記録用プリセット。Layla本体の設定は自動変更・取得していません。Layla版のみ laylaSource を参照。batch と step は0始まり。suite.order は総合比較の1始まりの実行順。speakerAnalysis は解析時の値。総合比較では suite.unquotedLines がある場合は形式と識別を失敗として集計。総合比較とプロンプト比較の盲検は promptCriteria、それ以外は criteria の順。original は当初判定、reevaluation は再評価。ratings の A・B は a・b に対応し、プリセット名とは無関係。' }, null, 2);
+    JSON.stringify({ ...report, basis, scope, ...(report.conditions.some(c => c.sampler && isFinalTrial(c.sampler)) ? { finalIndicators: finalIndicators(report) } : {}),
+      provenance: 'A-5-1はG0（R11・P1）とG1（自然文・P2）を同じQ6_Kで比較。各25件。G0D・G1Dは任意の各125件。C20はG1の連続20ターン。dynamic.final.auditは送信時の照合、humanLinesは人手による質問後の台詞行数。A-4-2はHauhauCSのQ0（Q4_K_M）・Q1（Q6_K）を各20件新規に計画。旧M0は参考用。A-4-1はM0・M1各20件の新規計画。modelStudy.log は手動照合と安定性の記録。M1は第三者量子化。dynamic.observation.reasoningDelta はSDKでの受信有無で、Thinkingの実効状態ではありません。A-3-2のT0・T1は動的温度幅0固定で新規生成。A-3-1のS0・S1と分離し、両試験ともP2。host は手動照合用、effectiveSampler は未取得。dynamic.order は比較試験・ビルド別の実行順、dynamic.repeated は原文内の不要な反復の人手判定。input と repetition で対応。順序・キャッシュ・発熱の影響あり。privacy.audit はLLM送信時の役割別の一致、outputMarker は応答の固有語一致。P2の固定進行指示も条件差。host は手動登録または総合比較・プロンプト比較・停止比較・入力比較・形式比較・重点試験の記録用プリセット。Layla本体の設定は自動変更・取得していません。Layla版のみ laylaSource を参照。batch と step は0始まり。suite.order は総合比較の1始まりの実行順。speakerAnalysis は解析時の値。総合比較では suite.unquotedLines がある場合は形式と識別を失敗として集計。A-5-1の新旧比較・総合比較とプロンプト比較の盲検は promptCriteria、それ以外は criteria の順。original は当初判定、reevaluation は再評価。ratings の A・B は a・b に対応し、プリセット名とは無関係。' }, null, 2);
   return { name: 'talking-novel-comparison-' + Date.now() + '.' + format, content,
     mime: format === 'json' ? 'application/json' : 'text/plain' };
 }

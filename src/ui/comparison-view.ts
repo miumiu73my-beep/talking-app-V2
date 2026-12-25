@@ -1,3 +1,4 @@
+import { isFinalTrial } from '../application/comparison-final.ts';
 import { isQuantizationTrial, isModelTrial, modelFiles, thinkingLabels } from '../application/comparison-model.ts';
 import { conditions } from '../application/comparison-plan.ts';
 import { modelPanel } from './comparison-model.ts';
@@ -181,7 +182,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   const previousFormats = element('details');
   previousFormats.append(element('summary', '旧生成形式比較（番号・自然文）'), contrast.node);
   const report = element('div');
-  node.append(header, element('p', '合成シナリオ専用。心の声比較の2件目だけは直前の応答を引き継ぎます。失敗も記録します。', 'character-muted'),
+  node.append(header, element('p', '合成シナリオ専用。連続会話と心の声比較の2件目は履歴を引き継ぎます。失敗も記録します。', 'character-muted'),
     models.node, priorTemperature, priorRange, privacy.node, suite.node, revisions.node, priorPrompts, priorMethods, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
@@ -263,7 +264,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     history.replaceChildren();
     for (const row of [...batches].reverse()) {
       const first = row.steps[0];
-      const name = isFiveTrial(row.mode) ? '港の朝 v2・5入力' : isSampler(row.mode) ? '重点4入力' : first && runs && row.steps.length < 5 ? runs.read(first.roomId).data.rooms[0]?.name : '全5場面';
+      const name = row.mode === 'C20' ? '港の朝・連続20ターン' : isFiveTrial(row.mode) ? '港の朝 v2・5入力' : isSampler(row.mode) ? '重点4入力' : first && runs && row.steps.length < 5 ? runs.read(first.roomId).data.rooms[0]?.name : '全5場面';
       history.add(new Option(new Date(row.createdAt).toLocaleString('ja-JP') + '　' + trialName(row) +
         '・' + name + '　' + (running && row.id === selected ? '実行中' : states[row.state]), row.id));
     }
@@ -356,11 +357,11 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
         detail.append(element('p', trialText(metrics), 'character-muted'), element('p', assessmentText(metrics)));
         if (metrics.human) detail.append(element('p', '人手判定を保存済み' +
           (metrics.originalDifferences.length ? ' ／ 当初の判定との差 ' + metrics.originalDifferences.length + '項目' : '')));
-        if (runs && !disabled && row.outcome === 'completed') {
+        if (runs && !disabled && (row.outcome === 'completed' || (row.dynamic?.final && row.stop?.requestedAt))) {
           detail.ontoggle = () => {
             if (!detail.open || detail.querySelector('fieldset')) return;
-            detail.append(reviewForm(metrics, (human, repeated, model) => void perform(async () => {
-              await runs.review(batch.id, i, human, repeated, model);
+            detail.append(reviewForm(metrics, (human, repeated, model, lines) => void perform(async () => {
+              await runs.review(batch.id, i, human, repeated, model, lines);
               openReview = i;
               notice.textContent = '人手判定を保存しました。';
             })));
@@ -389,13 +390,13 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const key = runs?.trials().find(b => b.id === selected)?.mode;
     if (key && isSampler(key)) focus.confirmed(key);
     const check = key && isModelTrial(key) ? models.read(key) : undefined;
-    const mismatch = key && isQuantizationTrial(key) && check?.revision && runs?.trials().some(b =>
-      b.settings.commit === conditions.commit && isQuantizationTrial(b.mode) &&
+    const mismatch = key && (isQuantizationTrial(key) || isFinalTrial(key)) && check?.revision && runs?.trials().some(b =>
+      b.settings.commit === conditions.commit && (isFinalTrial(key) ? isFinalTrial(b.mode) : isQuantizationTrial(b.mode)) &&
       b.modelLog?.some(e => e.check?.revision && e.check.revision !== check.revision));
     if (check && key && isModelTrial(key) && !window.confirm(key + '　' + modelFiles[key] +
         ' ／ Thinking ' + thinkingLabels[check.thinking] +
         (mismatch ? '。記録済みのリビジョンと異なります。可能ならキャンセルして同一版を選んでください' : '') +
-        '。Laylaでこのモデルの読込と共通設定を確認しましたか？ 残りの試行を実行します。')) {
+        '。' + (isFinalTrial(key) ? modes[key] + '（計' + counts[key] + '件）。' : '') + 'Laylaでこのモデルの読込と共通設定を確認しましたか？ 残りの試行を実行します。')) {
       consent.checked = false;
       return;
     }
