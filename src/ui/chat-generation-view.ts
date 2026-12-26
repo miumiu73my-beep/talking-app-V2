@@ -243,6 +243,15 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
             })();
           }));
         if (item.stop) {
+          if (item.audit) {
+            const a = item.audit;
+            details.append(element('strong','停止後候補'), element('pre',item.stop.kept),
+              element('strong','簡体字修正後'), element('pre',a.corrected),
+              element('p', '原文の簡体字検出 ' + (a.rawLanguage ? 'あり' : 'なし') + ' ／ 入力の反復 ' + a.repeats +
+                ' ／ ユーザー台詞 ' + a.violations + ' ／ 修正（先頭0・UTF-16）' +
+                a.changes.map(c => c.offset + ' ' + c.from + '→' + c.to).join('、')),
+              element('strong','復元後候補'), element('pre',a.restored));
+          }
           const accepted = item.turn?.acceptedChars;
           card.append(element('p', stopText(item.stop) + (accepted === undefined ? '' : ' ／ 確定文 ' + accepted + '字'), 'character-muted'));
           if (item.stop.omitted) details.append(element('strong', '省略部分'), element('pre', item.stop.omitted));
@@ -251,7 +260,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
         if (item.turn && resolution === 'open' && item.state !== 'pending' && item.state !== 'streaming') {
           const expand = () => {
             if (!card.open || card.querySelector('.candidate-review')) return;
-            card.append(candidateReview(service, scope, item.id, item.stop?.kept ?? item.raw, ready, perform, bubbles, details));
+            card.append(candidateReview(service, scope, item.id, item.audit?.restored ?? item.stop?.kept ?? item.raw, ready, perform, bubbles, details));
           };
           card.ontoggle = expand;
           card.open = visible;

@@ -101,7 +101,8 @@ try {
     assert.equal(verified.result.value, true, verified.exceptionDetails?.exception?.description);
   }
   const roleplay = process.argv.includes('--roleplay');
-  const chats = roleplay || process.argv.includes('--chat');
+  const harbor = process.argv.includes('--harbor');
+  const chats = harbor || roleplay || process.argv.includes('--chat');
   const scenarios = chats || process.argv.includes('--scenarios');
   if (chats) assert.doesNotMatch(html, /mock-other-room|開発用Mock。合成データ/u, 'mock fixtures leaked into the production bundle');
   if (process.argv.includes('--characters') || scenarios) {
@@ -129,6 +130,13 @@ try {
       'window.dispatchEvent(new MessageEvent("message", {data:' +
       JSON.stringify(JSON.stringify({ id, ...reply })) + '}));' });
     const simulatedStream = async (id, index) => {
+      if (harbor) {
+        for (const delta of ['凪 蓝さん、', '雾ですね。\n海斗 風も強いよ。\n藍', ' 私が決めます。']) {
+          await dispatch(id, { event:'on_message', data:{ delta } });
+        }
+        await dispatch(id, { event:'on_message_end', data:{} });
+        return;
+      }
       if (stopTrial) {
         for (const delta of ['凪「藍さ', 'ん、どうします', 'か？」', '\n海斗「遅延の断片」', '\n藍「はい」']) {
           await dispatch(id, { event: 'on_message', data: { delta } });
@@ -1118,7 +1126,7 @@ const send=button("送信",chat); send.click(); send.click();`);
       await until('return !screen("chat").hidden && !!field("出力形式",screen("chat"));', 'chat after comparison');
       await evaluate('const chat=screen("chat"); field("Layla本体でローカル推論を選択しました",chat).click(); choose("出力形式","自然文",chat); input("メッセージ入力","地図を見よう。",chat); button("送信",chat).click();');
       await until('return !!screen("chat").querySelector(".chat-generation .candidate-review .chat-side-ai");', 'natural candidate');
-      assert.match(JSON.parse(generationRequests.at(-1).data).messages[0].content, /同じ行/);
+      assert.match(JSON.parse(generationRequests.at(-1).data).messages[0].content, /冬🌙「おはよう。」/);
       assert.ok(await evaluate('return screen("chat").innerText.includes("話者を復元した行");'));
       await evaluate('button("候補を採用",screen("chat").querySelector(".chat-generation")).click();');
       await until('return screen("chat").querySelector(".chat-message:last-child .chat-side-narration")?.innerText.includes("地図");', 'natural narration');
@@ -1192,7 +1200,24 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
     }
 
     assert.equal(generationRequests.length, 0, 'chat editing and catalog must not automatically send inference requests');
-    if (roleplay) {
+    if (harbor) {
+      enableGeneration = true;
+      acceptDialog = true;
+      await evaluate('button("ルーム一覧",screen("home")).click();');
+      await until('return !document.getElementById("rooms").hidden;', 'room catalog');
+      await evaluate('button("港の会話を作成（A-5-3）",document.getElementById("rooms")).click();');
+      await until('return screen("chat").querySelector("h2")?.textContent === "港の会話 A-5-3";', 'harbor creation');
+      assert.equal(await evaluate('return field("心の声の送信",screen("chat")).value;'),'P2');
+      await evaluate('const c=screen("chat"); choose("入力モード","心理",c); input("メッセージ入力","秘密の銀河鉄道",c); button("送信",c).click();');
+      await until('return screen("chat").querySelector(".chat-message:last-child")?.innerText.includes("風も強いよ。");', 'harbor auto adoption');
+      assert.equal(generationRequests.length,1);
+      assert.ok(!generationRequests[0].data.includes('秘密の銀河鉄道'));
+      assert.match(generationRequests[0].data,/凪「おはよう。」/);
+      const reply = await evaluate('return screen("chat").querySelector(".chat-message:last-child").innerText;');
+      assert.match(reply,/藍さん、霧ですね。/);
+      assert.doesNotMatch(reply,/私が決めます/);
+      console.log('A-5-3 harbor room, P2, user stop, correction, speaker recovery and auto adoption verified.');
+    } else if (roleplay) {
       await exerciseRoleplay();
       const requests = JSON.stringify(generationRequests.map(({ cmd, data }) => ({ cmd, data })));
       if (process.env.TNV_RECORD_BASELINE) await writeFile(process.env.TNV_RECORD_BASELINE, requests);

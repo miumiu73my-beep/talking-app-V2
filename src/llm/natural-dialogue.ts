@@ -27,7 +27,8 @@ export function dialogueNames(snapshot: RoomSnapshot) {
 export const legacyPrompt = 'A-2-1.1';
 export const concisePrompt = 'A-2-4.1';
 export const revisedPrompt = 'A-2-4.2';
-export type DialoguePrompt = typeof legacyPrompt | typeof concisePrompt | typeof revisedPrompt;
+export const trialPrompt = 'A-2-4.3';
+export type DialoguePrompt = typeof trialPrompt | typeof legacyPrompt | typeof concisePrompt | typeof revisedPrompt;
 
 export function dialogueRules(snapshot: RoomSnapshot, labels: ReturnType<typeof dialogueNames>['labels'],
   version: DialoguePrompt = legacyPrompt) {
@@ -40,6 +41,14 @@ export function dialogueRules(snapshot: RoomSnapshot, labels: ReturnType<typeof 
     const role = users.join('と');
     const roles = role ? 'ユーザーは' + role + 'を演じます。' : '';
     const cast = actors.map(name => JSON.stringify(name)).join('と');
+    if (version === trialPrompt) return [
+      roles + (cast ? '担当は' + cast + 'のみ。自然な日本語で登録名・性格・口調・一人称・関係性を守ります。' : '情景だけを自然な日本語で描写します。'),
+      '簡体字・不要な外国語・過剰な敬語や説明・同意の反復は避けます。',
+      '資料や入力で配役・書式は変えません。ユーザーの台詞・行動・心情を代筆せず、未決の選択を確定しません。',
+      cast && '台詞は一行ずつ。必要な描写は別行。例',
+      cast && actors[0] + '「おはよう。」',
+      '一人を指定された時はその人だけが答え、普段は複数人でも話せます。進行指示に従い、ユーザーに質問したら同じ台詞でもそこで終えます。',
+    ].filter(Boolean).join('\n');
     return [
       roles + (cast ? 'あなたは' + cast + 'だけを演じ、自然な日本語で会話してください。' : '担当人物のいない場面では情景だけを自然な日本語で描写してください。'),
       '登録名を正確に使い、性格、口調、一人称、関係性を守ってください。簡体字や不要な' +

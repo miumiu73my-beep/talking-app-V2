@@ -25,10 +25,12 @@ const ending = /(?:か|の|する|思う|どうしよう|どう|どちら|どっ
 const rhetorical = /(?:だろう|でしょうね|ものか|わけが|じゃないか|ありえ|かな[?。!…]*$|かしら|はずが|まさか|なんて)/u;
 
 // A name is an addressee only in a direct address, not a topic in the middle of a sentence.
-function wantsReply(speech: string, users: string[], actors: string[], direct: boolean) {
+function wantsReply(speech: string, users: string[], actors: string[], direct: boolean, modern = false) {
   const parts = normalizeLabel(speech).split(/[。!?]+/u).map(part => part.trim()).filter(Boolean);
   const text = parts[parts.length - 1];
   if (!text || !users.length || rhetorical.test(text)) return false;
+  if (modern && users.some(name => text.startsWith(name) &&
+      /^(?:さん|君|くん|ちゃん|様)?(?:は|が)(?:今|いま)?(?:どこに|どちらに|何をして|いつ来|いつ戻)/u.test(text.slice(name.length)))) return false;
   const mentions = (name: string) => parts.some(part => part.startsWith(name) &&
     /^(?:さん|君|くん|ちゃん|様)?(?:[、,\s]|は|なら|にお願い)/u.test(part.slice(name.length)));
   if (actors.some(mentions)) return false;
@@ -44,6 +46,7 @@ export class TurnStop {
   private readonly target: number | null;
   private readonly direct: boolean;
   private readonly labels?: ReturnType<typeof speechLabels>;
+  private readonly modern: boolean;
   private labelStart = 0;
   private lineStart = 0;
   private offset = 0;
@@ -56,7 +59,8 @@ export class TurnStop {
   private lastBoundary = 0;
   cut: Cut | null = null;
 
-  constructor(snapshot: RoomSnapshot, target: number | null, waitInstruction = false, focus = false) {
+  constructor(snapshot: RoomSnapshot, target: number | null, waitInstruction = false, focus = false, modern = false) {
+    this.modern = modern;
     if (focus) this.labels = speechLabels(snapshot);
     this.target = target;
     this.direct = waitInstruction || snapshot.cast.filter(m => aiCanControl(m.control)).length === 1;
@@ -69,6 +73,14 @@ export class TurnStop {
 
   private checkLine(raw: string, end: number) {
     if (!this.labels || this.depth || this.parentheses) return false;
+    if (this.modern) {
+      const row = labelledSpeech(this.labels, raw.slice(this.labelStart, end), true, true).pop();
+      if (!row || this.labelStart + row.start < this.lineStart && row.endLine !== raw.slice(this.labelStart, end).split('\n').length) return false;
+      if (row.user) this.cut = { reason: 'user-line', end: raw.slice(0, this.labelStart + row.start).trimEnd().length };
+      else if (!row.quoted && wantsReply(row.body, this.users, this.actors, this.direct, true))
+        this.cut = { reason: 'wait', end };
+      return !!this.cut;
+    }
     // Examine at most the current line and its preceding potential speaker label.
     const row = labelledSpeech(this.labels, raw.slice(this.labelStart, end)).find(r => r.user);
     if (!row) return false;
@@ -86,7 +98,8 @@ export class TurnStop {
       this.chars++;
       if (ch === '\n') {
         if (this.checkLine(raw, this.offset - 1)) break;
-        this.labelStart = this.depth || this.parentheses ? this.offset : this.lineStart;
+        if (this.depth || this.parentheses) this.labelStart = this.offset;
+        else if (!this.modern || !/^\s*[（(].*[）)]\s*$/u.test(raw.slice(this.lineStart, this.offset))) this.labelStart = this.lineStart;
         this.lineStart = this.offset;
         if (!this.depth) { this.start = this.offset; continue; }
       }
@@ -105,7 +118,7 @@ export class TurnStop {
         }
       }
       const closed = (ch === '」' || ch === '』') && this.depth > 0 && --this.depth === 0;
-      if (closed && this.actor && wantsReply(raw.slice(this.open, this.offset - 1), this.users, this.actors, this.direct)) {
+      if (closed && this.actor && wantsReply(raw.slice(this.open, this.offset - 1), this.users, this.actors, this.direct, this.modern)) {
         this.cut = { reason: 'wait', end: this.offset };
         break;
       }

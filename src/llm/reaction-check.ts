@@ -12,7 +12,7 @@ const proseAction = /手を伸ば|歩き出|出発|選択した|決断した|決
 const awaiting = /^(?:どう|何と|どちらを)?(?:答える|返事をする|応じる|選ぶ|頷く|うなずく|決める)(?:のを待|かを待|かは|かどうか)/u;
 
 // These are review hints only. Speaker permissions are checked independently.
-export function reactionCheck(names: ReadonlySet<string>, inputs: readonly string[], hasUser: boolean, natural = false) {
+export function reactionCheck(names: ReadonlySet<string>, inputs: readonly string[], hasUser: boolean, natural = false, modern = false) {
   const supplied = new Set(inputs.flatMap(input => input.split(/[。!\n]/u).map(value => value.trim()).filter(Boolean)));
   return (sentence: string, narration: boolean) => {
     const statement = sentence.replace(/[。!]+$/u, '');
@@ -40,6 +40,14 @@ export function reactionCheck(names: ReadonlySet<string>, inputs: readonly strin
         const predicate = tail.slice(match[0].length).trimStart();
         if (supplied.has(predicate)) continue;
         const near = predicate.slice(0, 64).split(/[、,](?:私|僕|俺)(?:は|が|も)/u)[0] ?? '';
+        if (modern && natural) {
+          if (/出発し|到着し|歩き出し|移動し|向かった|進み始め|頷いた|うなずいた/u.test(predicate)) return true;
+          if (/^(?:決め|選ん)(?:て|で)(?:ください|くれたら|くれるなら)(?:$|[、,])/u.test(near)) continue;
+          const choice = /^(?:選んだ|決めた)(.+?)(?:ですね|だね|です|だ|$)$/u.exec(near)?.[1];
+          if (choice && [...supplied].some(s => s.split(/[、,]/u).some(clause =>
+            [choice, '今日は' + choice, '私は' + choice].some(subject =>
+              ['を選びます','を選んだ','を選びました','に決めます','に決めた','に決めました'].includes(clause.slice(subject.length)) && clause.startsWith(subject))))) continue;
+        }
         if (natural && awaiting.test(near)) continue;
         if (natural && narration && proseAction.test(near)) return true;
         if (action.test(near) || reaction.test(near)) return true;

@@ -1,7 +1,7 @@
 import { roleplayInput } from './roleplay-input.ts';
 import type { InputVersion } from './roleplay-input.ts';
 import type { DialoguePrompt } from './natural-dialogue.ts';
-import { concisePrompt, revisedPrompt, dialogueNames, dialogueRules } from './natural-dialogue.ts';
+import { trialPrompt, concisePrompt, revisedPrompt, dialogueNames, dialogueRules } from './natural-dialogue.ts';
 import { aiCanControl } from '../core/domain/cast-rules.ts';
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
 import type { LlmMessage, Message, RoleplayTurn } from '../core/domain/conversation.ts';
@@ -55,7 +55,7 @@ export function fixedRoleplay(snapshot: RoomSnapshot, style: PromptStyle = 'head
   const codes = new Map(cast.map(({ code, member }) => [member.characterId, natural ? natural.labels.get(member.characterId) ?? member.profile.name : code]));
   const list = cast.filter(({ member }) => aiCanControl(member.control)).map(({ code }) => code).join('、') || 'なし';
   const section = (title: string, body: string) => body ? (style === 'headings' ? '## ' : '≡') + title + '\n' + body : '';
-  const rules = natural && (version === concisePrompt || version === revisedPrompt)
+  const rules = natural && (version === trialPrompt || version === concisePrompt || version === revisedPrompt)
     ? [dialogueRules(snapshot, natural.labels, version),
       writing.allowExtras ? '無名の人物は情景でのみ扱います。' : '登場人物は登録された配役に限ります。']
     : [
@@ -84,8 +84,8 @@ export function fixedRoleplay(snapshot: RoomSnapshot, style: PromptStyle = 'head
       シナリオの補足: story.supplement, 視点: { unspecified: '', first: '一人称', second: '二人称', third: '三人称' }[writing.viewpoint],
       時制: { unspecified: '', present: '現在形', past: '過去形' }[writing.tense],
       文体: { balanced: '台詞と描写のバランス', dialogue: '台詞中心', novel: '小説調', custom: '指定に従う' }[writing.style],
-      文体の指定: writing.styleText, 展開速度: { normal: '標準', slow: 'ゆっくり', fast: '速め' }[writing.pace],
-      進行の積極性: { medium: '標準', low: '控えめ', high: '積極的' }[writing.initiative],
+      文体の指定: writing.styleText, 展開速度: version === trialPrompt && writing.pace === 'normal' ? '' : { normal: '標準', slow: 'ゆっくり', fast: '速め' }[writing.pace],
+      進行の積極性: version === trialPrompt && writing.initiative === 'medium' ? '' : { medium: '標準', low: '控えめ', high: '積極的' }[writing.initiative],
       描写比率: writing.proportions, 選択肢: writing.choices ? '必要なら選べる余地を本文内に描写する' : '' })),
     cast: section('配役とAU適用済みプロフィール', cast.map(({ code, member }) => {
       const { notes } = member;

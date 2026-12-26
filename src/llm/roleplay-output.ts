@@ -9,7 +9,7 @@ export function outputFormat(mode: string): OutputFormat {
   return mode === 'natural' ? 3 : mode === 'name' ? 2 : 1;
 }
 export type Segment = Message['display'][number];
-export type OutputIssue = { kind: 'format' | 'speaker' | 'incomplete' | 'control' | 'suspect' | 'kind' | 'pace'; line: number; text: string };
+export type OutputIssue = { kind: 'format' | 'speaker' | 'incomplete' | 'control' | 'suspect' | 'kind' | 'language' | 'pace'; line: number; text: string };
 export type ParsedOutput = { items: { line: number; part: Segment }[]; issues: OutputIssue[]; recoveredLines?: number[] };
 
 const code = /^[ \t]*([CATNＣＡＴＮ])([0-9０-９]*)[ \t]*[:：][ \t]?(.*)$/u;

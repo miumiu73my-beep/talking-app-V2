@@ -1,3 +1,5 @@
+import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
+import { defaultListing } from '../core/domain/scenario-settings.ts';
 import { createRoomSnapshot } from '../core/domain/snapshot.ts';
 import { diagnosticIds } from '../core/domain/system-ids.ts';
 import { snapshotDifferences } from '../scenarios/snapshot-difference.ts';
@@ -49,6 +51,29 @@ export class Rooms {
     return { room, changes };
   }
 
+  async harbor(id: string) {
+    const { world, scenario: { coverId, ...scenario }, cast } = comparisonScenarios(2).find(s => s.id === 'harbor')!.snapshot;
+    const time = new Date().toISOString();
+    const meta = () => recordMeta(crypto.randomUUID(), time);
+    const worldId = crypto.randomUUID(), scenarioId = crypto.randomUUID();
+    this.saves.edit(data => {
+      data.worlds.push({ ...world, ...recordMeta(worldId, time) });
+      data.scenarios.push({ ...scenario, ...recordMeta(scenarioId, time), worldId,
+        listing: { ...defaultListing(), coverId }, defaultEpisodeId: null, importSource: '' });
+      cast.forEach(({ profile, appearance, notes, control }, order) => {
+        const character = meta();
+        data.characters.push({ ...character, profile, appearance, tags: [], favorite: false });
+        data.casts.push({ ...meta(), scenarioId, characterId: character.id, control, order, notes, variantId: null });
+      });
+      const snapshot = createRoomSnapshot(data, scenarioId, null);
+      const branch = meta();
+      data.rooms.push({ ...recordMeta(id, time), snapshot, defaultThought: 'P2', activeBranchId: branch.id,
+        name: '港の会話 A-5-3', favorite: false, lastUsedAt: time });
+      data.branches.push({ ...branch, roomId: id, name: '本編', fork: null });
+    });
+    await this.retry();
+  }
+
   create(request: RoomRequest): Promise<string> {
     const active = this.creating.get(request.id);
     if (active) {
@@ -72,7 +97,7 @@ export class Rooms {
         const snapshot = createRoomSnapshot(data, request.scenarioId, request.episodeId);
         const time = new Date().toISOString();
         const branch = recordMeta(crypto.randomUUID(), time);
-        data.rooms.push({ ...recordMeta(request.id, time), snapshot, activeBranchId: branch.id, name, favorite: false, lastUsedAt: time });
+        data.rooms.push({ ...recordMeta(request.id, time), snapshot, defaultThought: 'P2', activeBranchId: branch.id, name, favorite: false, lastUsedAt: time });
         data.branches.push({ ...branch, roomId: request.id, name: '本編', fork: null });
       });
     } else if (prior.deletedAt || prior.name !== name || prior.snapshot.scenario.id !== request.scenarioId ||

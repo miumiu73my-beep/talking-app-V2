@@ -1,3 +1,5 @@
+import { analyzeSource, prepareCandidate, checkCandidate } from '../llm/chat-candidate.ts';
+import { chatStop } from '../core/domain/stop.ts';
 import { StopMonitor } from './stop-monitor.ts';
 import type { StopOptions } from './stop-monitor.ts';
 import type { Comparison } from '../diagnostics/metrics.ts';
@@ -265,18 +267,22 @@ export class Generate {
       try {
         let comparison: Comparison | undefined;
         if (input.comparison && snapshot && active.parser && outcome === 'completed') {
-          const { userText } = this.saves.roleplayCandidate(input, generation.id);
-          const result = assessParsed(snapshot, active.parser.finish(true), userText, input.format ?? 1);
+          const { userText, current } = this.saves.roleplayCandidate(input, generation.id);
+          if (generation.stop?.version === chatStop) {
+            generation.audit = prepareCandidate(snapshot, generation.stop.kept, generation.raw, current);
+          }
+          const result = generation.audit ? checkCandidate(snapshot, generation.audit.restored, true, userText, 3)
+            : assessParsed(snapshot, active.parser.finish(true), userText, input.format ?? 1);
           if (generation.stop && input.format === 3) {
             // The streaming preview can be a shortened prefix. Score the received original separately.
-            generation.speakerAnalysis = speakerAnalysis(generation.stop.kept === generation.raw ? result :
+            generation.speakerAnalysis = generation.audit ? analyzeSource(snapshot,generation.raw,userText).analysis : speakerAnalysis(generation.stop.kept === generation.raw ? result :
               assessRoleplay(snapshot, generation.raw, true, userText, 3));
           }
           const kinds = new Set(result.issues.map(issue => issue.kind));
           const ambiguous = result.recoveredLines.length > 0 || kinds.has('format') || kinds.has('speaker');
           comparison = { ...input.comparison,
             identified: ambiguous ? false : result.items.some(row => row.part.speakerId !== null) ? true : null,
-            validFormat: !ambiguous && !kinds.has('kind'), violation: kinds.has('control'),
+            validFormat: generation.audit && generation.speakerAnalysis ? generation.speakerAnalysis.strictFormat : !ambiguous && !kinds.has('kind'), violation: kinds.has('control') || !!generation.audit?.violations,
             suspected: kinds.has('suspect'), clean: !result.blocked && !result.warning };
         }
         this.report?.({ outcome, prior, ...(comparison ? { comparison } : {}), generation: structuredClone(generation),

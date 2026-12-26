@@ -1,6 +1,6 @@
 import { validateTurnLinks } from '../core/domain/validate-conversation.ts';
 import { sameTurnBasis, sentInputRecords } from '../chat/turns.ts';
-import { assessRoleplay } from '../llm/control-validation.ts';
+import { checkCandidate } from '../llm/chat-candidate.ts';
 import { prepareInput } from '../chat/composer.ts';
 import { draft as draftRule, generation as generationRule, message as messageRule } from '../core/domain/conversation.ts';
 import type { DraftComposer, Generation, InputMode, Message } from '../core/domain/conversation.ts';
@@ -113,8 +113,12 @@ export class Saves {
       row.branchId === scope.branchId && row.deletedAt === null);
     if (!item?.turn) throw new Error('対象の生成候補がありません。');
     const ids = new Set(item.turn.inputs.map(input => input.messageId));
-    const userText = this.current.messages.filter(row => ids.has(row.id)).flatMap(row => row.display.map(part => part.text));
-    return { item, userText };
+    const basis = new Set(item.turn.basis);
+    const visible = this.current.messages.filter(m => basis.has(m.id) && m.origin === 'user' &&
+      m.composition?.mode !== 'thought' && m.composition?.mode !== 'direction');
+    const publicText = (row: Message) => row.display.filter(p => p.kind !== 'thought').map(p => p.text);
+    const current = visible.filter(m => ids.has(m.id) && m.composition?.mode !== 'action').flatMap(publicText);
+    return { item, userText: visible.flatMap(publicText), current };
   }
 
   uncommittedReplies(scope: ConversationScope): Set<string> {
@@ -175,12 +179,12 @@ export class Saves {
         throw new Error('会話の内容または末尾が変更されたか、候補を採用できない状態です。');
       }
       const room = this.requireChatTarget(scope);
-      const original = assessRoleplay(room.snapshot, item.stop?.kept ?? item.raw, true, userText, turn.format);
+      const original = checkCandidate(room.snapshot, item.audit?.restored ?? item.stop?.kept ?? item.raw, true, userText, turn.format);
       if (original.issues.some(issue => issue.kind === 'control')) {
         throw new Error('明確な操作権違反がある候補は採用できません。再試行または破棄してください。');
       }
-      const content = reply.revised ?? item.stop?.kept ?? item.raw;
-      const assessment = reply.revised === undefined ? original : assessRoleplay(room.snapshot, content, true, userText, turn.format);
+      const content = reply.revised ?? item.audit?.restored ?? item.stop?.kept ?? item.raw;
+      const assessment = reply.revised === undefined ? original : checkCandidate(room.snapshot, content, true, userText, turn.format);
       if (assessment.blocked || (assessment.warning && !reply.confirmedWarning)) {
         throw new Error('出力形式、操作権、警告の有無を確認してください。');
       }
@@ -201,8 +205,8 @@ export class Saves {
   chatCandidates(scope: ConversationScope) {
     return this.current.generations.filter(item => item.roomId === scope.roomId && item.branchId === scope.branchId &&
       !item.deletedAt && (item.state !== 'pending' || !!item.turn) && (item.state !== 'streaming' || item.raw.length > 0))
-      .slice(-20).reverse().map(({ id, state, nativeEnd, raw, error, createdAt, stop, turn }) =>
-        ({ id, state, nativeEnd, raw, error, createdAt, stop: stop && { ...stop }, turn: turn && { dispatch: turn.dispatch, resolution: turn.resolution, acceptedChars: turn.acceptedChars } }));
+      .slice(-20).reverse().map(({ id, state, nativeEnd, raw, error, createdAt, audit, stop, turn }) =>
+        ({ id, state, nativeEnd, raw, error, createdAt, audit: audit && structuredClone(audit), stop: stop && { ...stop }, turn: turn && { dispatch: turn.dispatch, resolution: turn.resolution, acceptedChars: turn.acceptedChars } }));
   }
 
   private history() {
@@ -633,7 +637,7 @@ function validateGenerationChange(prior: Generation, next: Generation | undefine
       next.turn.format !== prior.turn.format ||
       dispatchOrder.indexOf(next.turn.dispatch) < dispatchOrder.indexOf(prior.turn.dispatch) ||
       (prior.turn.resolution !== 'open' && encode(next.turn) !== encode(prior.turn)) ||
-      (!['pending', 'streaming'].includes(prior.state) && (next.state !== prior.state || next.raw !== prior.raw || encode(next.stop ?? null) !== encode(prior.stop ?? null)))) {
+      (!['pending', 'streaming'].includes(prior.state) && (next.state !== prior.state || next.raw !== prior.raw || encode(next.audit ?? null) !== encode(prior.audit ?? null) || encode(next.stop ?? null) !== encode(prior.stop ?? null)))) {
     throw new Error('Generation request and result are immutable');
   }
 }

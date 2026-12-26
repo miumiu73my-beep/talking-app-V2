@@ -8,7 +8,7 @@ type Assessment = ReturnType<ChatGeneration['review']>;
 export type BubbleView = { render(row: HTMLElement, parts: Message['display']): void; forget(row: Element): void };
 
 const issueLabels = {
-  format: '形式不正', speaker: '話者不明・不一致', incomplete: '不完全', control: '操作権違反',
+  language: '外国語の可能性', format: '形式不正', speaker: '話者不明・不一致', incomplete: '不完全', control: '操作権違反',
   suspect: '代筆の可能性', kind: '台詞と描写の混同', pace: '反復・質問後の会話継続・長い展開',
 };
 
@@ -16,6 +16,7 @@ export function summaryFor(result: Assessment, prohibited: boolean) {
   if (prohibited || result.issues.some(x => x.kind === 'control')) return '操作できない人物の描写があります。採用できません。';
   if (result.issues.some(x => x.kind === 'incomplete')) return '生成が途中で終了しました。';
   if (result.issues.some(x => x.kind === 'kind')) return '台詞と描写が混在しています。';
+  if (result.issues.some(x => x.kind === 'language')) return '外国語の可能性があります。原文を確認してください。';
   if (result.blocked) return '形式や話者を特定できない箇所があります。';
   if (result.issues.some(x => x.kind === 'suspect')) return 'ユーザー担当などの反応を代筆した可能性があります。';
   return result.warning ? '反復や展開の長さを確認してください。' : '';

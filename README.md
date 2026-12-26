@@ -2,7 +2,13 @@
 
 Layla用ローカルLLMロールプレイMini-App（開発中）。
 
-## 現在の段階
+## STEP A-5-3　通常チャット10ターンの実機確認待ち
+
+**[Layla用ZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-a-5-3/talking-novel-v2-a-5-3-layla.zip)** ・ [10ターンの手順と検証記録](docs/step-a-5-3.md)
+
+ホームの「ルーム一覧」→「港の会話を作成（A-5-3）」で開始。新規ルームはP2、既存の未設定ルームはP1を維持します。自然文A-2-4.3は暫定採用。STEP Aは条件付き完了とし、最終判定は実機結果を待ちます。以下の旧試験は再実施不要です。
+
+## これまでの経過
 
 [新ロードマップ STEP A〜H](docs/roadmap.md) に移行し、従来のSTEP 7以降は保留します。[A-0 開発準備](docs/step-a-0.md)、[A-1-1 内蔵テストデータ](docs/step-a-1-1.md)、[A-1-2 試験専用保存とデータ分離](docs/step-a-1-2.md)、[A-1-3 比較試験画面と自動実行](docs/step-a-1-3.md)、[A-1-4 診断結果の記録・比較・書き出し](docs/step-a-1-4.md) まで完了しました。[A-1-5 統合検証・配布](docs/step-a-1-5.md) を実施しました。[A-1-6 標準試験結果](docs/step-a-1-6.md)を記録し、[A-1-7 評価機能・試験条件の改善](docs/step-a-1-7.md)まで完了しました。[A-2-0-1 暫定サンプラーの比較試験準備](docs/step-a-2-0-1.md)の後、[A-2-0-3 実機予備試験15件](docs/step-a-2-0-3.md)を記録し、[A-2-1 会話主体の自然文方式](docs/step-a-2-1.md)を実装しました。
 
@@ -14,7 +20,7 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 [A-2-4 追加修正①](docs/step-a-2-4-2.md)でプロンプト A-2-4.2 と話者解析 speaker-2 を追加しました。原文の形式遵守・話者識別と、改行などを解析で復元できた件数を分けます。[追加修正①の実機評価](docs/step-a-2-4-2-device.md)を受けてA-2-4は条件付き完了としました。speaker-2を暫定採用し、両プロンプトを維持します。
 
-## STEP A-5-2　操作権検出・停止と評価の最終調整（実機結果待ち）
+## STEP A-5-2　操作権検出・停止と評価の最終調整（過去の手順）
 
 **[A-5-2 Layla用ZIPをダウンロード](https://github.com/miumiu73my-beep/talking-app-V2/raw/refs/heads/distribution/step-a-5-2/talking-novel-v2-a-5-2-layla.zip)** ・ [iPad実機試験手順](docs/step-a-5-2-guide.md) ・ [修正・検証記録](docs/step-a-5-2.md)
 

@@ -10,7 +10,11 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
   panel.id = 'rooms';
   const title = element('div', undefined, 'character-heading');
   const create = action('＋ 新規ルーム', () => openCreate(), 'character-primary');
-  title.append(element('h2', '物語のルーム'), create);
+  title.append(element('h2', '物語のルーム'), create, action('港の会話を作成（A-5-3）', () => {
+    if (!allows() || !window.confirm('内蔵の港の世界観、シナリオ、人物3人を複製し、通常ルームを新規作成します。')) return;
+    const id = crypto.randomUUID();
+    void run(() => service.harbor(id), () => { close(); openChat(id); });
+  }));
   const status = element('p', undefined, 'character-status');
   status.setAttribute('role', 'status');
   const archived = element('input');

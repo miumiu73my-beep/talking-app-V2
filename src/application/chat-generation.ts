@@ -1,3 +1,4 @@
+export { trialPrompt, concisePrompt } from '../llm/natural-dialogue.ts';
 import { revisedPrompt } from '../llm/natural-dialogue.ts';
 import type { DialoguePrompt } from '../llm/natural-dialogue.ts';
 import { currentStop } from '../core/domain/stop.ts';
@@ -10,7 +11,7 @@ export { customFields } from '../llm/quality-preset.ts';
 import { currentInput } from '../llm/roleplay-input.ts';
 import type { InputVersion } from '../llm/roleplay-input.ts';
 import { outputFormat } from '../llm/roleplay-output.ts';
-import { assessRoleplay } from '../llm/control-validation.ts';
+import { checkCandidate } from '../llm/chat-candidate.ts';
 import { budgetMessage, contextBudget, contextSize, defaultContext } from '../llm/context-budget.ts';
 import { prefix } from '../diagnostics/metrics.ts';
 import { planTurn } from '../chat/turns.ts';
@@ -29,7 +30,7 @@ export class ChatGeneration {
   private readonly thoughtPolicies = new Map<string, ThoughtPolicy>();
   thoughtPolicy(scope: ConversationScope): ThoughtPolicy {
     this.syncEpoch();
-    return this.thoughtPolicies.get(scope.roomId) ?? this.options.thoughtPolicy ?? 'P1';
+    return this.thoughtPolicies.get(scope.roomId) ?? this.saves.roomRecord(scope.roomId)?.defaultThought ?? this.options.thoughtPolicy ?? 'P1';
   }
   setThoughtPolicy(scope: ConversationScope, policy: ThoughtPolicy) {
     this.syncEpoch();
@@ -54,7 +55,7 @@ export class ChatGeneration {
 
   async saveOptions(scope: ConversationScope) {
     const options = { roomId: scope.roomId, format: this.mode(scope), quality: this.quality(scope),
-      ...(this.thoughtPolicy(scope) === 'P2' ? { thoughtPolicy: 'P2' as const } : {}) };
+      thoughtPolicy: this.thoughtPolicy(scope) };
     const now = new Date().toISOString();
     this.saves.edit(data => {
       const prior = data.preferences.find(row => !row.deletedAt);
@@ -203,7 +204,7 @@ export class ChatGeneration {
     const room = this.saves.roomRecord(scope.roomId);
     if (!room || !item.turn) throw new Error('この候補の解析形式には対応していません。');
     const complete = item.state === 'completed' && item.nativeEnd === 'confirmed';
-    return assessRoleplay(room.snapshot, revised ?? item.stop?.kept ?? item.raw, complete, userText, item.turn.format);
+    return checkCandidate(room.snapshot, revised ?? item.audit?.restored ?? item.stop?.kept ?? item.raw, complete, userText, item.turn.format);
   }
 
   async accept(scope: ConversationScope, id: string, revised?: string, confirmedWarning = false) {

@@ -20,7 +20,7 @@ import { analysis, registration, reviewForm } from './comparison-analysis.ts';
 import './comparison.css';
 
 const states = { ready: '作成済み', paused: '中断中', completed: '完了', ended: '終了' };
-const outcomes = { completed: '生成完了', failed: '生成失敗', stopped: '停止', interrupted: '異常終了',
+const outcomes = { completed: '応答完了', failed: '生成失敗', stopped: '停止', interrupted: '異常終了',
   timeout: '時間切れ', budget: '文脈予算超過' };
 const issues: Record<string, string> = { control: '操作権違反', suspect: '代筆の疑い', pace: '進行の警告',
   missingReply: '直前の候補なし・未送信', format: '形式違反', speaker: '話者不明', kind: '種類不一致', incomplete: '未完了' };

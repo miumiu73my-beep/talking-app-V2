@@ -6,6 +6,8 @@ import { renderHome } from '../ui/home-view.ts';
 import type { ScreenId } from '../ui/startup-view.ts';
 import { ScenarioTransfer } from '../application/scenario-transfer.ts';
 import { renderScenarioTransfer } from '../ui/scenario-transfer-view.ts';
+import { trialPrompt } from '../application/chat-generation.ts';
+import { chatStop } from '../core/domain/stop.ts';
 import { Rooms } from '../application/rooms.ts';
 import { renderRooms } from '../ui/rooms-view.ts';
 import { Episodes } from '../application/episodes.ts';
@@ -61,7 +63,7 @@ export function start(root: HTMLElement): void {
   const episodes = new Episodes(saves);
   const scenarioService = new Scenarios(saves);
   const roomService = new Rooms(saves);
-  const chat = renderChat(new Chat(saves), images, session, new ChatGeneration(generation, saves, { defaultMode: 'natural' }), roomService,
+  const chat = renderChat(new Chat(saves), images, session, new ChatGeneration(generation, saves, { defaultMode: 'natural', promptVersion: trialPrompt, stopVersion: chatStop }), roomService,
     () => go('scenarios', () => showRooms()), () => go('home'), target => go('settings', () => document.getElementById(target)?.scrollIntoView()));
   const rooms = renderRooms(roomService, scenarioService, session, id => {
     go('chat', () => chat.open(id));

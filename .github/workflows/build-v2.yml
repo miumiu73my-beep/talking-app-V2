@@ -1,7 +1,7 @@
 name: Build Talking Novel V2
 on:
   push:
-    branches: [main]
+    branches: [main, "codex/**"]
     paths-ignore:
       - 'diagnostics/**'
       - '.github/workflows/sdk-diagnostics.yml'

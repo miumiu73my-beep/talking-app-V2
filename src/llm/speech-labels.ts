@@ -2,11 +2,11 @@ import type { RoomSnapshot } from '../core/domain/catalog.ts';
 import { normalizeLabel } from '../core/domain/speaker-codes.ts';
 
 export type LabelledSpeech = {
-  start: number; line: number; user: boolean; quoted: boolean; body: string;
+  label?: string; endLine?: number; start: number; line: number; user: boolean; quoted: boolean; body: string;
 };
 
 // A name and every possible honorific expansion must have a unique owner.
-// This evidence is never used to repair the text or assign a missing speaker.
+// Ambiguous labels never establish a speaker.
 export function speechLabels(snapshot: RoomSnapshot) {
   const owners = new Map<string, string | null>();
   for (const member of snapshot.cast) {
@@ -30,9 +30,9 @@ const prose = /(?:歩き|立ち|微笑|頷|うなず|見つめ|見渡|振り返|
 
 // Scan physical line starts only, outside quoted passages and parenthetical prose.
 // For bare speech wait for a complete line. A partial word may still become narration.
-export function labelledSpeech(labels: ReturnType<typeof speechLabels>, raw: string, final = true) {
+export function labelledSpeech(labels: ReturnType<typeof speechLabels>, raw: string, final = true, modern = false) {
   const found: LabelledSpeech[] = [];
-  let pending: { user: boolean; start: number; line: number; colon: boolean } | undefined;
+  let pending: { label: string; user: boolean; start: number; line: number; colon: boolean } | undefined;
   let start = 0, depth = 0, parens = 0;
   for (const [i, source] of raw.split('\n').entries()) {
     const previous = pending;
@@ -53,16 +53,20 @@ export function labelledSpeech(labels: ReturnType<typeof speechLabels>, raw: str
     const owner = label && labels.get(label[1]!);
     // A second speaker label (including a collision) cancels a pending name.
     if (label && labels.has(label[1]!) && owner == null) continue;
-    const speaker = owner != null ? { user: owner, start: here, line: i + 1, colon: !!label![2] } : previous;
+    const speaker = owner != null ? { label: label![1]!, user: owner, start: here, line: i + 1, colon: !!label![2] } : previous;
     if (!speaker) continue;
     const tail = owner != null ? label![3]! : line;
     if (!tail && owner != null) { pending = speaker; continue; }
+    if (modern && previous && owner == null && /^\([^()]*\)$/u.test(line)) { pending = previous; continue; }
     const quoted = /^[「『]/u.test(tail);
-    if (!quoted && ((!final && start > raw.length) || !tail || topic.test(tail) || prose.test(tail) ||
-        /[「」『』]/u.test(tail) || (!speaker.colon && !voice.test(tail)))) continue;
-    if (!quoted && !speaker.colon && owner != null && /(?:さん|さま|様|君|くん|ちゃん|先生|先輩)$/u.test(label![1]!)) continue;
+    const narration = modern
+      ? !speaker.colon && /^(?:[、,。!?]|は(?!い|じめ)|が|も(?!ちろん|う)|の|と(?=答|言|話)|に(?=向)|を|へ|から|なら|です|って|について|\()/u.test(tail)
+      : topic.test(tail) || prose.test(tail);
+    if (!quoted && ((!final && start > raw.length) || !tail || narration ||
+        /[「」『』]/u.test(tail) || (!modern && !speaker.colon && !voice.test(tail)))) continue;
+    if (!modern && !quoted && !speaker.colon && owner != null && /(?:さん|さま|様|君|くん|ちゃん|先生|先輩)$/u.test(label![1]!)) continue;
     const body = quoted ? tail.slice(1).split(/[」』]/u)[0]! : tail;
-    found.push({ start: speaker.start, line: speaker.line, user: speaker.user, quoted, body });
+    found.push({ ...(modern ? { label: speaker.label, endLine: i + 1 } : {}), start: speaker.start, line: speaker.line, user: speaker.user, quoted, body });
   }
   return found;
 }

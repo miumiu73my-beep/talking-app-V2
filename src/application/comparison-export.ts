@@ -12,7 +12,7 @@ import type { Report, Row } from './comparison-report.ts';
 
 type Summary = Report['summaries'][number];
 type Condition = Report['conditions'][number];
-export const rates = { success: '成功', violation: '操作権違反（当初）', suspected: '代筆疑い（当初）',
+export const rates = { success: '応答完了', violation: '操作権違反（当初）', suspected: '代筆疑い（当初）',
   repeated: '原文内の不要な反復（人手）', pace: '原文の進行警告（反復・長い展開など）', directionCompliance: '進行指示の遵守（参考）',
   automatic: '自動停止・候補短縮（成功分）', requested: '停止要求（実行分）', endedAfterRequest: '要求後SDK終了（要求分）',
   validFormat: '形式遵守', identified: '話者識別', parsedIdentified: '解析後の話者識別',
@@ -24,7 +24,7 @@ export const measures = { promptChars: 'プロンプト文字数（送信全文�
 export const basis = 'A-5-2は重点10件。指示内容の参考判定と指定話者の一致を分けます。旧A-5-1の再生は別記し、当時の集計を維持します。標準総合比較は各25件。A-2-5.1の括弧なし台詞は形式と話者識別の失敗に含めます。評価版の変更を生成品質の差とみなしません。プロンプト比較・停止比較・入力比較は各5件、形式比較は各3件、旧重点試験は各8件の暫定比較です。因果関係は判断できません。盲検の集計はスキップを除いた対比較の組数です。' +
   '初回は開始・再開・場面切替直後。旧記録の初回区分は未取得。再評価がある試行の追加評価は再評価を集計。原文の進行警告は採用候補の質問後の継続とは別の指標。違反確定は操作権の規則判定のみ。' +
   '話者解析版のある試行では形式遵守・話者識別は受信原文を厳密に判定。復元は生成品質に加算せず、採用可能には警告の要確認分も含みます。' +
-  '成功率は実行済み全件が母数。失敗に時間切れ・予算超過、中断に手動停止を含む。品質・生成性能は成功分、保存は実行分のうち取得できた件数 n で集計。';
+  '応答完了率は実行済み全件が母数。失敗に時間切れ・予算超過、中断に手動停止を含む。品質・生成性能は成功分、保存は実行分のうち取得できた件数 n で集計。';
 export const scope = 'プロンプトは送信した全メッセージ本文の文字数。システム指示はその内数。トークン数は正確な値のみ。保存時間は試行内の入力・送信準備・送信印・候補の一括更新と再読込確認の合計。進捗更新は対象外。速度は受信原文と最初の本文から終了までの時間で計算。候補の短縮だけでは高速化を示さない。停止要求後のSDK終了は因果関係を示さない。SDK/stop はSDKの終了区分で、モデル内部の停止理由は未取得。';
 export const keys = <T extends object>(value: T) => Object.keys(value) as (keyof T)[];
 export const numberText = (n: number | null) => n === null ? missing : String(Math.round(n * 100) / 100);
@@ -266,7 +266,7 @@ function csv(report: Report) {
   const header = ['条件', '軸', '対象', 'データ版', 'アプリ', 'SHA', 'SDK', 'プロトコル', '方式', '品質', 'アプリ文脈長', 'プロンプト版', '入力方式版', '停止処理版',
     '記録用プリセット', ...Object.values(fields), 'Layla版取得元', '予定', '失敗', '中断', '未実行',
     ...(report.summaries[0] ? additional(report.summaries[0]).map(([name]) => name) : []),
-    ...Object.values(rates).flatMap(k => [k + '件', k + '母数', k + '%']),
+    ...Object.values({ ...rates, success: '成功' }).flatMap(k => [k + '件', k + '母数', k + '%']),
     ...Object.values(measures).flatMap(k => [k + ' n', k + ' 平均', k + ' 中央値'])];
   const rows = report.summaries.map(s => {
     const c = report.conditions.find(row => row.name === s.condition)!;

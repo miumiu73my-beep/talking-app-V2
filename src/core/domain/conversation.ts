@@ -7,7 +7,11 @@ import type { Rule, Shape } from './schema.ts';
 const roomFields = { ...metadata, name: text, activeBranchId: id };
 export const legacyRoom = object({ ...roomFields, snapshot: legacySnapshot });
 export const roomV2 = object({ ...roomFields, snapshot: snapshotV2 });
-export const chatRoom = object({ ...roomFields, snapshot, favorite: boolean, lastUsedAt: instant });
+const fields = { ...roomFields, snapshot, favorite: boolean, lastUsedAt: instant };
+const originalRoom = object(fields);
+const privateRoom = object({ ...fields, defaultThought: oneOf('P2') });
+export const chatRoom: Rule<Shape<typeof originalRoom> & { defaultThought?: 'P2' }> =
+  (value): value is Shape<typeof chatRoom> => originalRoom(value) || privateRoom(value);
 export const branch = object({
   ...metadata, roomId: id, name: text,
   fork: nullable(object({ branchId: id, messageId: id })),
@@ -59,11 +63,14 @@ export const speakerAnalysisRule = object({
 });
 export type SpeakerAnalysis = Shape<typeof speakerAnalysisRule>;
 const analyzedGeneration = object({ ...generationFields, turn, stop: stopRule, speakerAnalysis: speakerAnalysisRule });
+const audit = object({ corrected: string, restored: string, changes: array(object({ offset: integer, from: string, to: string })),
+  repeats: integer, violations: integer, rawLanguage: boolean });
+const audited = object({ ...generationFields, turn, stop: stopRule, speakerAnalysis: speakerAnalysisRule, audit });
 const measuredGeneration = object({ ...generationFields, turn, stop: stopRule });
 export type RoleplayTurn = Shape<typeof turn>;
-export const generation: Rule<(Shape<typeof roleplayGeneration> | (Shape<typeof generationV4> & { turn?: never })) & { stop?: StopRecord; speakerAnalysis?: SpeakerAnalysis }> =
+export const generation: Rule<(Shape<typeof roleplayGeneration> | (Shape<typeof generationV4> & { turn?: never })) & { audit?: Shape<typeof audit>; stop?: StopRecord; speakerAnalysis?: SpeakerAnalysis }> =
   (value): value is Shape<typeof generation> => generationV4(value) || roleplayGeneration(value) ||
-    ((measuredGeneration(value) || analyzedGeneration(value)) && value.turn.format === 3 && matchesStop(value.raw, value.stop));
+    ((audited(value) || measuredGeneration(value) || analyzedGeneration(value)) && value.turn.format === 3 && matchesStop(value.raw, value.stop));
 const messageFields = {
   ...metadata, ...scope, sequence: integer, state: oneOf('confirmed'),
   origin: oneOf('user', 'ai', 'legacy'), generationId: nullable(id), editedFromId: nullable(id),

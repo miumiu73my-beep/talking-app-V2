@@ -17,7 +17,7 @@ export function assessRoleplay(snapshot: RoomSnapshot, raw: string, complete: bo
   return assessParsed(snapshot, parsed, userText, format);
 }
 
-export function assessParsed(snapshot: RoomSnapshot, parsed: ReturnType<typeof parseRoleplay>, userText: readonly string[], format: OutputFormat) {
+export function assessParsed(snapshot: RoomSnapshot, parsed: ReturnType<typeof parseRoleplay>, userText: readonly string[], format: OutputFormat, modern = false) {
   const roles = new Map(snapshot.cast.map(member => [member.characterId, member.control]));
   const protectedNames = new Set(['あなた', '君', 'ユーザー']);
   const owners = new Map<string, Set<string>>();
@@ -28,7 +28,7 @@ export function assessParsed(snapshot: RoomSnapshot, parsed: ReturnType<typeof p
     }
   }
   const questionable = reactionCheck(protectedNames, userText.map(normalize),
-    snapshot.cast.some(member => member.control === 'user-only'), format === 3);
+    snapshot.cast.some(member => member.control === 'user-only'), format === 3, modern);
   const issues: OutputIssue[] = [...parsed.issues];
   // A wrong format must not disguise an explicit protected speaker on edit.
   const alternative = parsed.issues.filter(issue => issue.kind === 'format' &&

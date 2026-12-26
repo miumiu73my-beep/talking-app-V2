@@ -60,8 +60,8 @@ const roomOptions = { roomId: id, format: oneOf('number', 'name', 'baseline', 'n
     }) }),
 };
 const originalOptions = object(roomOptions);
-const privateOptions = object({ ...roomOptions, thoughtPolicy: oneOf('P2') });
-const optionRule: Rule<Shape<typeof originalOptions> & { thoughtPolicy?: 'P2' }> =
+const privateOptions = object({ ...roomOptions, thoughtPolicy: oneOf('P1','P2') });
+const optionRule: Rule<Shape<typeof originalOptions> & { thoughtPolicy?: 'P1' | 'P2' }> =
   (value): value is Shape<typeof optionRule> => originalOptions(value) || privateOptions(value);
 const generationOptions = object({
   context: (value: unknown): value is number => integer(value) && value >= 256 && value <= 2097152,
