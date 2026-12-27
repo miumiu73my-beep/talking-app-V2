@@ -131,6 +131,11 @@ try {
       'window.dispatchEvent(new MessageEvent("message", {data:' +
       JSON.stringify(JSON.stringify({ id, ...reply })) + '}));' });
     const simulatedStream = async (id, index) => {
+      if (automated && [7,8].includes(index)) {
+        await dispatch(id, { event:'on_message', data:{delta:index===7?'凪「藍さんがもう出発した。」':'蓝「決めました。」'} });
+        await dispatch(id, { event:'on_message_end', data:{} });
+        return;
+      }
       if (harbor) {
         for (const delta of ['凪 蓝さん、', '雾ですね。\n海斗 風も強いよ。\n藍', ' 私が決めます。']) {
           await dispatch(id, { event:'on_message', data:{ delta } });
@@ -1208,7 +1213,7 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       const panel = 'const panel=document.getElementById("harbor-trial"); ';
       await until(panel + 'return !button("通常チャット総合試験 A-5-3 を開始",panel).disabled;', 'harbor start');
       await evaluate(panel + 'button("通常チャット総合試験 A-5-3 を開始",panel).click();');
-      await until(panel + 'return panel.innerText.includes("採用・保存 10 / 10") && !button("A-5-3 JSONを保存",panel).disabled;', 'harbor complete', 800);
+      await until(panel + 'return panel.innerText.includes("処理済み 10 / 10") && !button("A-5-3 JSONを保存",panel).disabled;', 'harbor complete', 800);
       assert.equal(dialogs.length,prior);
       assert.equal(generationRequests.length,10);
       assert.ok(!generationRequests.some(wire=>wire.data.includes('翡翠の風見鶏')));
@@ -1220,8 +1225,21 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       const result = JSON.parse(read('.json'));
       assert.equal(result.trials.length,10);
       assert.equal(result.trials[5].autoAccepted,true);
-      assert.ok(result.trials.every((row,index)=>row.saved.accepted && row.automatic===(index>=5) &&
-        row.final.includes('霧ですね') && !row.final.includes('私が決めます') && row.ttftMs!==null));
+      assert.equal(result.accepted,9);
+      assert.ok(result.trials[6].fallback && !result.trials[6].autoAccepted);
+      assert.ok(result.trials[7].omitted && !result.trials[7].final);
+      assert.deepEqual(result.trials[8].missingReplies,[8]);
+      assert.ok(result.trials.every((row,index)=>row.saved.accepted===(index!==7) && row.automatic===(index>=5) &&
+        (index===6 || index===7 || row.final.includes('霧ですね')) && row.ttftMs!==null));
+      await evaluate('Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window.copied=text}}});');
+      for (const [caption,ext] of [['Markdown','.md'],['JSON','.json']]) {
+        const value = await evaluate(panel+'button("'+caption+'をコピー",panel).click(); return window.copied;');
+        assert.equal(value,read(ext));
+      }
+      assert.match(await evaluate(panel+'button("試験結果の要約をコピー",panel).click(); return window.copied;'),/履歴除外 1/);
+      await evaluate(panel+'navigator.clipboard.writeText=async()=>{throw Error()}; document.execCommand=()=>false; button("JSONをコピー",panel).click();');
+      await until(panel+'return panel.innerText.includes("コピー失敗");','clipboard fallback');
+      assert.equal(await evaluate(panel+'return panel.querySelector("textarea").value;'),read('.json'));
       assert.match(read('.md'),/翡翠の風見鶏/);
       console.log('A-5-3 one tap, 10 turns, P2, adoption, SQLite, Markdown and JSON verified.');
     } else if (harbor) {

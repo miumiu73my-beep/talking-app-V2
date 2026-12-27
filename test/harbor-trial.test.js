@@ -4,7 +4,7 @@ import { MemoryStorage } from '../src/storage/memory-storage.ts';
 import { Saves } from '../src/application/saves.ts';
 import { ComparisonRuns } from '../src/application/comparison-runs.ts';
 import { HarborTrial, progressOf } from '../src/application/harbor-trial.ts';
-import { harborReport, harborFile } from '../src/application/harbor-report.ts';
+import { harborReport, harborFile, harborSummary } from '../src/application/harbor-report.ts';
 import { harborFixture } from '../src/application/harbor-fixture.ts';
 
 async function setup(respond) {
@@ -28,7 +28,11 @@ async function setup(respond) {
     await runs.open();
     return {runs,trial:new HarborTrial(runs,llm),saves};
   }
-  return {open,requests,fail:()=>{fail=true;},...await open()};
+  return {open,requests,legacy:()=>{
+    const parsed=JSON.parse(head.payload);
+    for(const room of parsed.runs) if(room.normal) delete room.normal.fallback;
+    head.payload=JSON.stringify(parsed);
+  },fail:()=>{fail=true;},...await open()};
 }
 const answer=n=>n===4 || n===9 ? '凪「藍さん、出発していいですか？」' :
   '凪 蓝さん、雾ですね。\n海斗 風が強いね。\n藍 私が行きます。';
@@ -67,30 +71,23 @@ test('normal chat pipeline, pause and reload, exact wire history, independent du
   await next.trial.play(id,()=>{});
   assert.equal(requests.length,10);
 });
-test('automatic warning stays open across restart until explicit review; blocked text never accepted',async()=>{
-  const {runs,trial,open,requests}=await setup(n=>n===6?'凪「藍さんがもう出発した。」':n===7?'蓝「決めました。」':answer(n));
+test('advisory fallback and hard rejection finish without extra requests',async()=>{
+  const {trial,requests,open}=await setup(n=>n===6?'凪「藍さんがもう出発した。」':n===7?'蓝「決めました。」':answer(n));
   let id;
   await trial.play(undefined,key=>{id=key;});
-  assert.equal(requests.length,6,runs.harbor(id).normal.reason);
   const next=await open();
-  await next.trial.play(id,()=>{});
-  assert.equal(requests.length,6);
-  let report=harborReport(next.runs.harbor(id));
-  assert.equal(report.trials[5].suspect,true);
-  assert.equal(report.trials[5].autoAccepted,false);
-  await next.trial.play(id,()=>{},{id:report.trials[5].generationId,action:'review'});
-  report=harborReport(next.runs.harbor(id));
-  assert.equal(report.completed,6);
-  assert.ok(report.trials[5].reviewed && !report.trials[5].autoAccepted);
-  assert.ok(report.trials[6].blocked);
-  await next.trial.play(id,()=>{},{id:report.trials[6].generationId,action:'review'});
-  assert.equal(requests.length,7);
-  assert.equal(progressOf(next.runs.harbor(id)).done,6);
-  await next.trial.play(id,()=>{},{id:report.trials[6].generationId,action:'retry'});
-  report=harborReport(next.runs.harbor(id));
+  const room=next.runs.harbor(id);
+  const report=harborReport(room);
+  assert.equal(requests.length,10,report.reason);
   assert.equal(report.completed,10);
-  assert.equal(report.trials[6].final,null);
-  assert.equal(report.trials[7].attempt,2);
+  assert.equal(report.accepted,9);
+  assert.ok(report.trials[5].fallback && !report.trials[5].autoAccepted && report.trials[5].final);
+  assert.ok(report.trials[6].blocked && report.trials[6].omitted && !report.trials[6].final);
+  assert.deepEqual(report.trials[7].missingReplies,[7]);
+  assert.doesNotMatch(JSON.stringify(requests[7]),/決めました/);
+  assert.match(harborSummary(room),/履歴除外 1/);
+  await next.trial.play(id,()=>{});
+  assert.equal(requests.length,10);
 });
 test('failed save retries without duplicate input or generation',async()=>{
   const env=await setup(n=>{if(n===2)env.fail();return answer(n);});
@@ -102,16 +99,32 @@ test('failed save retries without duplicate input or generation',async()=>{
   assert.equal(env.requests.length,10);
   assert.equal(harborReport(env.runs.harbor(id)).completed,10);
 });
-test('manual phase never bypasses a warning and start is single flight',async()=>{
+test('manual phase records advisory fallback and start is single flight',async()=>{
   const {trial,runs,requests}=await setup(()=> '凪「藍さんが決めたとおり、もう出発したことにしよう。」');
   let id;
   const running=trial.play(undefined,key=>{id=key;});
   await assert.rejects(trial.play(undefined,()=>{}));
   await running;
-  assert.equal(requests.length,1);
+  assert.equal(requests.length,10);
   const report=harborReport(runs.harbor(id));
-  assert.equal(report.completed,0);
-  assert.equal(report.trials[0].decision,'警告で保留');
-  assert.match(report.reason,/代筆疑い/);
-  assert.equal(report.trials[0].final,null);
+  assert.equal(report.completed,10);
+  assert.equal(report.trials[0].fallback,true);
+  assert.ok(report.trials[0].final);
+});
+
+test('previous A-5-3 partial archive opens and replays without changing original verdicts',async()=>{
+  const env=await setup(answer);
+  let id;
+  await env.trial.play(undefined,key=>{id=key;if(env.requests.length===2)env.trial.pause();});
+  env.legacy();
+  const {runs}=await env.open();
+  const before=runs.harbor(id);
+  assert.equal(before.normal.fallback,undefined);
+  const json=harborFile(before,'json').content;
+  const {replayHarbor}=await import('../scripts/replay-harbor.mjs');
+  const replay=replayHarbor(JSON.parse(json));
+  assert.equal(replay.length,2);
+  assert.deepEqual(replay[0].original,replay[0].replay);
+  assert.equal(harborFile(runs.harbor(id),'json').content,json);
+  assert.equal(env.requests.length,2);
 });

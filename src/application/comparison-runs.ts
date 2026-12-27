@@ -1,4 +1,4 @@
-import { harborFixture, trialRecord } from './harbor-fixture.ts';
+import { harborFixture, trialRecord, resolvedCount } from './harbor-fixture.ts';
 import { defaultContext } from '../llm/context-budget.ts';
 import { adjustedReview } from './comparison-adjustment.ts';
 import { generalSteps, conversation, followingLines, isFinalTrial, r11Trial } from './comparison-final.ts';
@@ -197,7 +197,7 @@ export class ComparisonRuns {
   harborHistory() {
     if (!this.loaded) return [];
     return this.current().filter((r): r is HarborRun => !!r.normal).map(r => ({
-      id: r.roomId, date: r.data.rooms[0]!.createdAt, count: r.data.messages.filter(m => m.origin === 'ai').length,
+      id: r.roomId, date: r.data.rooms[0]!.createdAt, count: resolvedCount(r.data),
     })).reverse();
   }
 
@@ -212,7 +212,7 @@ export class ComparisonRuns {
       const room = comparisonRoom(harborFixture, 'natural');
       room.data.rooms[0]!.defaultThought = 'P2';
       const entry: HarborRun = { ...room,
-        normal: { context: this.normal.generationOptions()?.context ?? defaultContext, reason: '', timings: [], reviewed: [] },
+        normal: { context: this.normal.generationOptions()?.context ?? defaultContext, reason: '', timings: [], reviewed: [], fallback: [] },
         progress: { inputId: room.inputs[0]!.id, repetition: 1, state: 'ready' } };
       await this.save([...this.current(), entry]);
       return room.roomId;
@@ -518,7 +518,7 @@ export class ComparisonRuns {
         replay.apply(JSON.parse(encodeJournal(batch.changes)));
         const next = replay.read();
         if (harbor) {
-          const count = next.messages.filter(m => m.origin === 'ai').length;
+          const count = resolvedCount(next);
           const complete = count === harbor.inputs.length;
           harbor.progress = { inputId: harbor.inputs[complete ? count - 1 : count]!.id,
             repetition: 1, state: complete ? 'completed' : 'paused' };

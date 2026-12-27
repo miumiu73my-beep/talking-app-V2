@@ -1,7 +1,7 @@
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import type { HarborTrial } from '../application/harbor-trial.ts';
-import { progressOf, assessment, reasons } from '../application/harbor-trial.ts';
-import { harborFile } from '../application/harbor-report.ts';
+import { progressOf } from '../application/harbor-trial.ts';
+import { harborFile, harborSummary } from '../application/harbor-report.ts';
 import { action, element, label } from './character-dom.ts';
 
 export function harborPanel(session: DiagnosticSession, trial: HarborTrial | undefined,
@@ -26,7 +26,7 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   let disabled = true;
   let busy = false;
   let paused = false;
-  function launch(key?: string, decision?: { id:string; action:'review'|'retry' }) {
+  function launch(key?: string, decision?: { id:string; action:'retry' }) {
     if (!trial || disabled) return;
     note.textContent = '';
     paused = false;
@@ -65,9 +65,38 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   }
   const md = action('A-5-3 Markdownを保存', () => save('md'));
   const json = action('A-5-3 JSONを保存', () => save('json'));
-  exports.append(md,json);
+  async function copy(format:'md'|'json'|'summary') {
+    if (!runs || !selected) return;
+    const room = runs.harbor(selected);
+    const content = format === 'summary' ? harborSummary(room) : harborFile(room,format).content;
+    const title = format === 'summary' ? '要約' : format === 'json' ? 'JSON' : 'Markdown';
+    const success = () => { note.textContent = title + 'をコピーしました（' + content.length + '文字）'; };
+    fallback.hidden = true;
+    try {
+      await navigator.clipboard.writeText(content);
+      success();
+    } catch {
+      fallback.hidden = false;
+      fallback.value = content;
+      fallback.focus();
+      fallback.select();
+      fallback.setSelectionRange(0,fallback.value.length);
+      try {
+        if (fallback.value === content && document.execCommand('copy')) {
+          fallback.hidden = true;
+          success();
+          return;
+        }
+      } catch { /* Clipboard APIs can be disabled in a WebView. */ }
+      note.textContent = 'コピー失敗。下の全文を選択してコピーするか、ファイル保存を利用してください。';
+    }
+  }
+  fallback.rows = 8;
+  fallback.setAttribute('aria-label','試験結果の全文');
+  exports.append(md,json,action('Markdownをコピー',()=>void copy('md')),
+    action('JSONをコピー',()=>void copy('json')),action('試験結果の要約をコピー',()=>void copy('summary')));
   node.append(element('h3','通常チャット総合試験 A-5-3'),
-    element('p','Laylaで従来のローカルモデルを選択してから開始してください。開始・再開で端末内の推論に同意し、港の10入力を順に送ります。1〜5は手動採用処理、6〜10は自動採用。警告時は停止します。','character-muted'),
+    element('p','Laylaで従来のローカルモデルを選択してから開始してください。開始・再開で端末内の推論に同意し、港の10入力を順に送ります。1〜5は手動採用処理、6〜10は自動採用。参考警告は試験専用で手動採用し、採用不可の応答は履歴から除いて続行します。','character-muted'),
     field,bar,status,detail,controls,exports,note,fallback);
   history.onchange = () => {
     selected = history.value;
@@ -95,25 +124,19 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
     const active = !!trial?.running;
     const state = count === 10 ? '完了' : active ? paused ? '中断予約済み' : (count+1) + '回目を実行中' :
       room ? room.normal.reason || '中断中' : '開始できます';
-    status.textContent = state + '　採用・保存 ' + count + ' / 10';
+    const accepted = room?.data.messages.filter(m => m.origin === 'ai').length ?? 0;
+    status.textContent = state + '　処理済み ' + count + ' / 10　採用 ' + accepted + ' ／ 除外 ' + (count-accepted) +
+      ' ／ 試験専用手動採用 ' + (room?.normal.fallback?.length ?? 0);
     start.disabled = disabled;
     pause.disabled = paused;
     controls.replaceChildren(active ? pause : start);
     if (!room || active || count === 10) return;
     const { last } = progressOf(room);
-    const check = last && assessment(room,count,last.id);
-    const retry = last && last.state !== 'pending' && (last.state !== 'completed' || check?.blocked);
-    if (last && check && (retry || check.warning)) {
-      detail.append(element('p',check.issues.map(i => reasons[i.kind] + '　' + i.text).join(' ／ ') || '候補を採用できません。'),
-        element('pre',last.audit?.restored ?? last.stop?.kept ?? last.raw));
+    if (last && last.state !== 'pending' && last.state !== 'completed') {
+      detail.append(element('p',last.error ?? '応答未完了'));
       const again = action('この入力だけ再生成して続行', () => launch(selected,{ id:last.id, action:'retry' }));
       again.disabled = disabled;
       controls.replaceChildren(again);
-      if (!retry) {
-        const review = action('警告を確認して手動採用・再開', () => launch(selected,{ id:last.id, action:'review' }));
-        review.disabled = disabled;
-        controls.prepend(review);
-      }
     } else {
       const resume = action('A-5-3 を再開', () => launch(selected), 'character-primary');
       resume.disabled = disabled;

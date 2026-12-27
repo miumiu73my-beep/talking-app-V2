@@ -2,13 +2,13 @@
 
 Layla用ローカルLLMロールプレイMini-App（開発中）。
 
-## STEP A-5-3　通常チャット総合試験の自動化
+## STEP A-5-3　追加修正②　試験の継続と結果コピー
 
-**[Layla用ZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-a-5-3-auto/talking-novel-v2-a-5-3-auto-layla.zip)** ・ [自動試験の手順と記録](docs/step-a-5-3.md)
+**[Layla用ZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-a-5-3-auto2/talking-novel-v2-a-5-3-auto2-layla.zip)** ・ [自動試験の手順と記録](docs/step-a-5-3.md)
 
-Laylaで従来のローカルモデルと設定を維持し、「設定・データ管理」→「診断」→「比較試験」→「通常チャット総合試験 A-5-3 を開始」を1回押してください。内蔵の港の準備から10ターンの保存まで自動で進みます。確認が必要な候補で停止します。結果は「A-5-3 Markdownを保存」「A-5-3 JSONを保存」から書き出せます。手動入力と旧試験の再実施は不要です。
+STEP Aは条件付き完了。10ターンの再生成は不要です。「設定・データ管理」→「診断」→「比較試験」で通常チャット総合試験の履歴を選び、Markdown・JSONの保存またはコピー、要約コピーを利用できます。
 
-新規ルームはP2、既存の未設定ルームはP1を維持します。自然文A-2-4.3は暫定採用。STEP Aは条件付き完了とし、最終判定は実機結果を待ちます。
+試験中の参考警告は試験専用の手動採用として区別し、採用不可の応答は履歴から外して次の入力へ進みます。通常チャットの採用制限は維持しています。以下は過去の手順です。
 
 ## これまでの経過
 

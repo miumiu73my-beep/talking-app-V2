@@ -1,3 +1,4 @@
+import { resolvedCount } from './harbor-fixture.ts';
 import { ChatGeneration, normalOptions } from './chat-generation.ts';
 import { Chat } from './chat.ts';
 import { Generate } from './generate.ts';
@@ -7,7 +8,7 @@ import type { Saves } from './saves.ts';
 import { checkCandidate } from '../llm/chat-candidate.ts';
 
 export function progressOf(room: HarborRun) {
-  const done = room.data.messages.filter(m => m.origin === 'ai').length;
+  const done = resolvedCount(room.data);
   const input = room.inputs[done];
   const message = room.data.messages.filter(m => m.origin === 'user')[done];
   const last = message && room.data.generations.filter(g =>
@@ -36,7 +37,7 @@ export class HarborTrial {
   constructor(runs: ComparisonRuns, llm: LlmPort) { this.runs = runs; this.llm = llm; }
   pause() { this.pausing = true; }
 
-  async play(id: string | undefined, update: (id: string) => void, decision?: { id: string; action: 'review' | 'retry' }) {
+  async play(id: string | undefined, update: (id: string) => void, decision?: { id: string; action: 'retry' }) {
     if (this.active || this.llm.connection() !== 'layla-bridge') throw new Error('実行中またはLayla未接続です。');
     this.active = true;
     this.pausing = false;
@@ -56,7 +57,7 @@ export class HarborTrial {
   }
 
   private async execute(saves: Saves, room: HarborRun, update: (id: string) => void,
-    decision?: { id: string; action: 'review' | 'retry' }) {
+    decision?: { id: string; action: 'retry' }) {
     const scope = { roomId: room.roomId, branchId: room.branchId };
     const chat = new Chat(saves);
     const engine = new Generate(this.llm, saves, { report: ({ generation, timing }) => {
@@ -85,18 +86,16 @@ export class HarborTrial {
         return;
       }
       const check = gen.review(scope, candidate.id);
-      const reviewed = decision?.action === 'review' && existing && check.warning && !check.blocked;
-      if (check.blocked || (check.warning && !reviewed)) {
-        room.normal.reason = (check.blocked ? '採用不可' : '確認待ち') + '　' +
-          (check.issues.map(i => reasons[i.kind]).join('、') || '候補本文なし');
-        return;
-      }
-      if (reviewed) {
-        room.normal.reviewed.push(candidate.id);
+      if (check.blocked) {
+        await gen.discard(scope, candidate.id);
+      } else if (check.warning) {
+        // Only this isolated trial can confirm advisory warnings automatically.
+        // Saves.resolveRoleplay still enforces every hard rejection.
+        (room.normal.fallback ??= []).push(candidate.id);
         await gen.accept(scope, candidate.id, undefined, true);
       } else if (!automatic) await gen.accept(scope, candidate.id);
       else if (existing) await gen.tryAutoAccept(scope, candidate.id);
-      if (progressOf(room).done !== done + 1) throw new Error('採用文の保存を確認できません。');
+      if (progressOf(room).done !== done + 1) throw new Error('試行結果の保存を確認できません。');
       decision = undefined;
       update(room.roomId);
     }

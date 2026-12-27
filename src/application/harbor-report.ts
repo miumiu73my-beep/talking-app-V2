@@ -21,8 +21,12 @@ export function harborReport(room: HarborRun) {
       const timing = normal.timings.find(t => t.id === g?.id);
       const automatic = index >= 5;
       const reviewed = !!g && normal.reviewed.includes(g.id);
+      const fallback = !!g && !!normal.fallback?.includes(g.id);
+      const missingReplies = users.slice(0,index).flatMap((m,i) =>
+        data.generations.some(a => a.turn?.resolution === 'accepted' && a.turn.inputs.some(link => link.messageId === m.id)) ? [] : [i+1]);
+      const omitted = g?.turn?.resolution === 'discarded';
       const sent = !!g && g.turn?.dispatch !== 'prepared' && g.nativeEnd !== 'not-started';
-      const decision = final ? reviewed ? '警告確認後に手動採用' : automatic ? '自動採用' : '手動採用処理' :
+      const decision = omitted ? '採用拒否・応答を履歴から除外' : final ? fallback ? '参考警告・試験専用手動採用' : reviewed ? '警告確認後に手動採用' : automatic ? '自動採用' : '手動採用処理' :
         !g ? '入力のみ保存' : g.state !== 'completed' ? '応答未完了' : check?.blocked ? '採用不可' :
         check?.warning ? '警告で保留' : '採用未完了';
       const evaluation = g && sent ? chatEvaluation(scene,input,g.raw,kept ?? '',inputs.slice(0,index)) : null;
@@ -39,7 +43,8 @@ export function harborReport(room: HarborRun) {
         suspect:check?.issues.some(i => i.kind === 'suspect') ?? null, blocked:check?.blocked ?? null,
         warnings:check?.issues.map(i => ({ ...i, reason:reasons[i.kind] })) ?? [],
         thoughtExcluded:sent && index >= 5 ? !g!.request.some(m => m.content.includes('翡翠の風見鶏')) : null,
-        decision, automatic, autoAccepted:automatic ? !!final && !reviewed : null, reviewed,
+        decision, automatic, autoAccepted:automatic ? !!final && !reviewed && !fallback : null, reviewed, fallback,
+        omitted, missingReplies,
         ttftMs:timing?.ttftMs ?? null, totalMs:timing?.totalMs ?? null,
         saved: { input:true, generation:!!g, accepted:!!final },
       };
@@ -47,7 +52,7 @@ export function harborReport(room: HarborRun) {
   });
   return { title:'通常チャット総合試験 A-5-3', roomId:room.roomId, createdAt:data.rooms[0]!.createdAt,
     settings:{ ...normalOptions, thoughtPolicy:'P2', context:normal.context, preset:scene.snapshot.scenario.roleplay.preset },
-    completed:progressOf(room).done, reason:normal.reason, trials };
+    completed:progressOf(room).done, accepted:data.messages.filter(m => m.origin === 'ai').length, reason:normal.reason, trials };
 }
 
 export function harborFile(room: HarborRun, format: 'json' | 'md'): TextFile {
@@ -57,7 +62,7 @@ export function harborFile(room: HarborRun, format: 'json' | 'md'): TextFile {
   const block = (value: unknown) => ['```json',json(value),'```'].join('\n');
   const yes = (value: boolean | null) => value == null ? '—' : value ? 'はい' : 'いいえ';
   const content = format === 'json' ? json(report) : [
-    '# ' + report.title, '採用済み ' + report.completed + ' / 10　' + report.reason, block(summary),
+    '# ' + report.title, '採用済み ' + report.accepted + ' ／ 処理済み ' + report.completed + ' / 10　' + report.reason, block(summary),
     ...trials.flatMap(row => [
       '## ' + row.turn + '回目（試行' + row.attempt + '） ' + inputNames[row.input.mode] + '　' + row.input.body,
       row.decision + ' ／ ' + (row.saved.accepted ? '採用文保存済み' : '採用文なし') +
@@ -67,10 +72,43 @@ export function harborFile(room: HarborRun, format: 'json' | 'md'): TextFile {
         ' ／ 質問後の継続 ' + yes(row.continuedAfterQuestion) + ' ／ 進行指示遵守 ' + yes(row.directionObeyed),
       '心の声の送信除外 ' + yes(row.thoughtExcluded) + ' ／ 自動採用成功 ' + yes(row.autoAccepted) +
         ' ／ 簡体字修正 ' + (row.changes.map(c => c.offset + ' ' + c.from + '→' + c.to).join('、') || 'なし'),
+      '履歴でAI応答が欠けた回　' + (row.missingReplies.join('、') || 'なし'),
       '警告・拒否理由　' + (row.warnings.map(w => w.reason).join('、') || row.error || 'なし'),
       '最終採用文', row.final ?? '未採用', '送信・原文・停止・復元・修正・評価・保存の全記録', block(row),
     ]),
   ].join('\n\n');
   return { name:'talking-novel-v2-a-5-3-' + room.roomId + '.' + format, content,
     mime:format === 'json' ? 'application/json' : 'text/plain' };
+}
+
+export function harborSummary(room: HarborRun) {
+  const r = harborReport(room);
+  const rows = r.trials.filter(t => t.request !== null);
+  const automatic = rows.filter(t => t.automatic);
+  const directions = rows.filter(t => t.directionObeyed !== null);
+  const warnings = rows.filter(t => t.warnings.length);
+  const problems = rows.flatMap(t => {
+    const labels = [...new Set(t.warnings.map(w => w.reason))];
+    if (t.omitted) labels.push('採用拒否');
+    if (t.evaluation?.control) labels.push('原文操作権違反');
+    if (t.directionObeyed === false) labels.push('指示不遵守');
+    if (t.continuedAfterQuestion) labels.push('質問後の継続');
+    if (t.evaluation?.language) labels.push('言語混入');
+    if (t.thoughtExcluded === false) labels.push('心の声の語を検出');
+    if (t.error) labels.push(t.error);
+    return labels.length ? [t.turn + '回目 ' + labels.join('、') + '　' + (t.raw || '本文なし')] : [];
+  });
+  const mean = (key: 'ttftMs'|'totalMs') => {
+    const times = rows.flatMap(t => t[key] === null ? [] : [t[key]]);
+    return times.length ? Math.round(times.reduce((a,b) => a+b,0)/times.length) + ' ms' : '未計測';
+  };
+  return [r.title, r.createdAt, '港・自然文 ' + r.settings.promptVersion + ' ／ 停止 ' + r.settings.stopVersion +
+    ' ／ P2 ／ ' + r.settings.preset + ' ／ 文脈 ' + r.settings.context + ' ／ モデル・サンプラーは本体設定（未取得）',
+    '処理 ' + r.completed + '/10 ／ 採用 ' + r.accepted + ' ／ 履歴除外 ' + rows.filter(t=>t.omitted).length,
+    '自動採用 ' + automatic.filter(t=>t.autoAccepted).length + '/' + automatic.length +
+    ' ／ 試験専用手動採用 ' + rows.filter(t=>t.fallback).length + ' ／ 警告・拒否あり ' + warnings.length,
+    '進行指示遵守 ' + directions.filter(t=>t.directionObeyed).length + '/' + directions.length +
+    ' ／ 返答待ち停止 ' + rows.filter(t=>t.waiting).length + ' ／ 簡体字修正 ' + rows.reduce((n,t)=>n+t.changes.length,0),
+    '平均TTFT ' + mean('ttftMs') + ' ／ 平均生成 ' + mean('totalMs'), r.reason,
+    '問題例（自動判定、最大3件）', ...problems.slice(0,3)].filter(Boolean).join('\n');
 }

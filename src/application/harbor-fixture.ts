@@ -18,7 +18,25 @@ const harbor = comparisonScenarios(2).find(s => s.id === 'harbor')!;
 export const harborFixture = { ...harbor, history: [], inputs: script.map(([mode, body], index) => ({
   ...harbor.inputs.find(i => i.mode === mode)!, id: 'harbor-chat-' + (index + 1), body,
 })) };
-export const trialRecord = object({
+import type { Rule, Shape } from '../core/domain/schema.ts';
+import type { Dataset } from '../core/domain/dataset.ts';
+
+const fields = {
   context: integer, reason: string, reviewed: array(id),
   timings: array(object({ id, ttftMs: nullable(integer), totalMs: nullable(integer) })),
-});
+};
+const original = object(fields);
+const continuous = object({ ...fields, fallback: array(id) });
+export const trialRecord: Rule<Shape<typeof original> & { fallback?: string[] }> =
+  (value): value is Shape<typeof trialRecord> => original(value) || continuous(value);
+
+// Count each input once, including a rejected candidate. Never use rejection text as history.
+export function resolvedCount(data: Dataset) {
+  const resolved = new Set<string>();
+  for (const g of data.generations) {
+    if (!g.turn || g.turn.resolution === 'open') continue;
+    const target = g.turn.inputs[g.turn.inputs.length - 1];
+    if (target) resolved.add(target.messageId);
+  }
+  return resolved.size;
+}
