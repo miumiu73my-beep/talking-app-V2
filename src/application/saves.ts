@@ -215,7 +215,7 @@ export class Saves {
     return this.current.generations.filter(item => item.roomId === scope.roomId && item.branchId === scope.branchId &&
       !item.deletedAt && (item.state !== 'pending' || !!item.turn) && (item.state !== 'streaming' || item.raw.length > 0))
       .slice(-20).reverse().map(({ id, state, nativeEnd, raw, error, createdAt, audit, stop, turn }) =>
-        ({ id, state, nativeEnd, raw, error, createdAt, audit: audit && structuredClone(audit), stop: stop && { ...stop }, turn: turn && { dispatch: turn.dispatch, resolution: turn.resolution, acceptedChars: turn.acceptedChars } }));
+        ({ id, state, nativeEnd, raw, error, createdAt, audit: audit && structuredClone(audit), stop: stop && { ...stop }, turn: turn && { dispatch: turn.dispatch, resolution: turn.resolution, usage: turn.usage && { ...turn.usage }, acceptedChars: turn.acceptedChars } }));
   }
 
   private history() {

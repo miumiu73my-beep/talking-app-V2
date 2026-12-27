@@ -1,7 +1,7 @@
 import { matchesStop, stopRule } from './stop.ts';
 import type { StopRecord } from './stop.ts';
 import { metadata, snapshot, legacySnapshot, snapshotV2 } from './catalog.ts';
-import { array, boolean, id, instant, integer, nullable, object, oneOf, string, text } from './schema.ts';
+import { array, boolean, id, isRecord, instant, integer, nullable, object, oneOf, string, text } from './schema.ts';
 import type { Rule, Shape } from './schema.ts';
 
 const roomFields = { ...metadata, name: text, activeBranchId: id };
@@ -49,8 +49,20 @@ const turnFields = {
 };
 const plainTurn = object({ ...turnFields, format: oneOf(1, 2, 3) });
 const acceptedTurn = object({ ...turnFields, format: oneOf(3), resolution: oneOf('accepted'), acceptedChars: integer });
-const turn: Rule<Shape<typeof plainTurn> & { acceptedChars?: number }> =
-  (value): value is Shape<typeof turn> => plainTurn(value) || acceptedTurn(value);
+const usage = object({
+  limit:integer, reserve:integer, before:integer, after:integer, fixed:integer, history:integer, current:integer,
+  turns:integer, omitted:integer, sentMessages:integer, omittedMessages:integer,
+});
+export type ContextUsage = Shape<typeof usage>;
+const turn: Rule<Shape<typeof plainTurn> & { acceptedChars?: number; usage?: ContextUsage }> =
+  (value): value is Shape<typeof turn> => {
+    if (!isRecord(value)) return false;
+    const { usage:record, ...prior } = value;
+    return (!('usage' in value) || (usage(record) && record.omitted <= record.turns &&
+      record.before >= record.after && record.after + record.reserve <= record.limit &&
+      record.after === record.fixed + record.history + record.current + 16)) &&
+      (plainTurn(prior) || acceptedTurn(prior));
+  };
 const oldTurn = object({ ...generationFields, turn: object({ ...turnFields,
   inputs: array(object({ messageId: id, requestIndex: integer })), format: oneOf(1) }) });
 export const generationV5: Rule<Shape<typeof oldTurn> | Shape<typeof generationV4>> =

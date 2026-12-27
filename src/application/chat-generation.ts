@@ -13,7 +13,7 @@ import { currentInput } from '../llm/roleplay-input.ts';
 import type { InputVersion } from '../llm/roleplay-input.ts';
 import { outputFormat } from '../llm/roleplay-output.ts';
 import { checkCandidate } from '../llm/chat-candidate.ts';
-import { budgetMessage, contextBudget, contextSize, defaultContext } from '../llm/context-budget.ts';
+import { budgetMessage, selectHistory, contextSize, defaultContext } from '../llm/context-budget.ts';
 import { prefix } from '../diagnostics/metrics.ts';
 import { planTurn } from '../chat/turns.ts';
 import type { PromptMode } from '../llm/roleplay-prompt.ts';
@@ -155,14 +155,18 @@ export class ChatGeneration {
     }
     const { variable, reserve } = presetInstructions(room.snapshot.scenario, this.qualities.get(scope.roomId) ?? initialQuality(room.snapshot.scenario));
     const version = this.options.inputVersion ?? (this.mode(scope) === 'natural' ? currentInput : 'R11');
-    const wire = buildRoleplay(room.snapshot, plan.history, plan.inputs, variable, fixed, version);
+    const build = (start: number) => buildRoleplay(room.snapshot, plan.history.slice(start), plan.inputs, variable, fixed, version);
+    const full = build(0);
+    const budget = selectHistory(fixed,full.parts,plan.historyEnds,this.limit,reserve);
+    // Rebuild input links against the exact request, including grouped inputs and P2 null links.
+    const wire = budget.usage.omittedMessages ? build(budget.usage.omittedMessages) : full;
     const stop = this.mode(scope) === 'natural' ? {
       version: this.options.stopVersion ?? currentStop,
       target: replyTarget(room.snapshot, this.quality(scope), plan.inputs),
       wait: plan.inputs.some(({ message }) => message.composition?.mode === 'direction' &&
         message.display.some(part => /(?:返事|返答|判断|選択|合図|反応)を待/u.test(part.text))),
     } : undefined;
-    return { ...wire, stop, targetId: plan.targetId, budget: contextBudget(fixed, wire.parts, this.limit, reserve) };
+    return { ...wire, stop, targetId: plan.targetId, budget };
   }
 
   private syncEpoch() {
@@ -221,7 +225,7 @@ export class ChatGeneration {
     const automatic = this.autoAccept(scope);
     const candidate = await this.engine.start({ ...scope, id: crypto.randomUUID(), timeoutMs: timeout, localConfirmed,
       thoughtPolicy: this.thoughtPolicy(scope), comparison: { variant: this.mode(scope), preset: this.quality(scope).preset },
-      ...(plan.stop ? { stop: plan.stop } : {}), format: outputFormat(this.mode(scope)), links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
+      ...(plan.stop ? { stop: plan.stop } : {}), usage:plan.budget.usage, format: outputFormat(this.mode(scope)), links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
     if (candidate.nativeEnd === 'unknown' || candidate.state === 'failed') this.local = false;
     if (automatic && candidate.state === 'completed') await this.tryAutoAccept(scope, candidate.id);
     return candidate;

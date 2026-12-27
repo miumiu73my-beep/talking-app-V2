@@ -11,7 +11,7 @@ import { assembleRequest } from '../llm/request.ts';
 import type { PromptParts } from '../llm/request.ts';
 import type { ThoughtPolicy } from '../core/domain/thought-policy.ts';
 import { planTurn } from '../chat/turns.ts';
-import type { Generation, RoleplayTurn } from '../core/domain/conversation.ts';
+import type { ContextUsage, Generation, RoleplayTurn } from '../core/domain/conversation.ts';
 
 export class GenerationSaveError extends Error {
   constructor(phase: 'before-send' | 'result') {
@@ -37,7 +37,7 @@ export type LiveGeneration = { id: string; roomId: string; branchId: string; raw
   preview?: ReturnType<OutputParser['preview']>;
   structured?: number; phase: 'preparing' | 'waiting' | 'streaming' | 'draining' | 'stopping' | 'saving' };
 type Active = LiveGeneration & { parser: OutputParser | undefined; parserMs: number; renderUpdates: number; cancel: (reason: 'stopped' | 'timeout') => void; stopReason: 'stopped' | 'timeout' | null };
-type Start = { thoughtPolicy?: ThoughtPolicy; id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number;
+type Start = { usage?: ContextUsage; thoughtPolicy?: ThoughtPolicy; id: string; roomId: string; branchId: string; prompt: PromptParts; localConfirmed: boolean; timeoutMs: number;
   comparison?: Pick<Comparison, 'variant' | 'preset'>;
   stop?: StopOptions; format?: RoleplayTurn['format']; links?: RoleplayTurn['inputs']; retryId?: string; promptBuildMs?: number };
 type Events = { traceR11?: boolean; clock?: () => number; date?: () => string; report?: (report: GenerationReport) => void };
@@ -137,7 +137,7 @@ export class Generate {
       createdAt: time, updatedAt: time, deletedAt: null, state: 'streaming',
       nativeEnd: 'unknown', raw: '', error: null, request,
       ...(input.links ? { state: 'pending' as const, nativeEnd: 'not-started' as const,
-        turn: { inputs: structuredClone(input.links), basis, dispatch: 'prepared' as const, resolution: 'open' as const,
+        turn: { ...(input.usage ? { usage:input.usage } : {}), inputs: structuredClone(input.links), basis, dispatch: 'prepared' as const, resolution: 'open' as const,
           acceptedId: null, format: input.format ?? 1 } } : {}),
     };
     const snapshot = input.links ? this.saves.roomRecord(input.roomId)?.snapshot : undefined;

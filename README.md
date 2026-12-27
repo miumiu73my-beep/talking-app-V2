@@ -2,7 +2,13 @@
 
 Layla用ローカルLLMロールプレイMini-App（開発中）。
 
-## STEP D-2　操作権・返答待ち・指定話者の判定
+## STEP D-3　長い会話の文脈予算管理
+
+**[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-d-3/talking-novel-v2-d-3-layla.zip)** ・ [仕様と検証記録](docs/step-d-3.md)
+
+応答予約を含めて予算を超える場合だけ、古いターンから送信対象外にします。会話の表示・保存・バックアップは維持します。「チャットメニュー」→「生成の詳細設定」→「送信プレビュー」で、保存済み入力に対する使用量の概算と送信範囲を確認できます。
+
+## 旧版 STEP D-2　操作権・返答待ち・指定話者の判定
 
 **[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-d-2/talking-novel-v2-d-2-layla.zip)** ・ [変更点と回帰検査](docs/step-d-2.md)
 

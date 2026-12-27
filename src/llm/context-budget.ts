@@ -29,6 +29,26 @@ export function contextBudget(fixed: FixedSections, parts: PromptParts, limit: n
 
 export function budgetMessage(reason: ReturnType<typeof contextBudget>['reason']) {
   if (reason === 'fixed') return '固定設定と応答の余裕が文脈予算を超えています。Laylaの設定または新しいルームの固定設定を確認してください。';
-  if (reason === 'history') return '文脈予算を超えています。Laylaの設定を確認し、収まらない場合は履歴を保持したまま新しいルームで続けてください。';
+  if (reason === 'history') return '履歴をすべて除いても固定設定・今回の入力と指示・応答予約が文脈予算を超えています。入力の長さと文脈長を確認してください。';
   return '';
+}
+
+// History already excludes private thoughts and expired directions. The rest of
+// confirmed contains other inputs from THIS request and must never be evicted.
+export function selectHistory(fixed: FixedSections, parts: PromptParts, ends: readonly number[], limit: number, reserve: number) {
+  const full = contextBudget(fixed,parts,limit,reserve);
+  const fixedCost = messages(parts.fixed);
+  const count = ends[ends.length - 1] ?? 0;
+  const costs = ends.map((end,i)=>messages(parts.confirmed.slice(ends[i-1] ?? 0,end)));
+  const prior = costs.reduce((total,value)=>total+value,0);
+  const current = full.input - fixedCost - prior - 16;
+  let remaining = prior, omitted = 0;
+  while (omitted < costs.length && fixedCost + current + 16 + remaining + reserve > limit) {
+    remaining -= costs[omitted++]!;
+  }
+  const omittedMessages = ends[omitted-1] ?? 0;
+  const budget = omitted ? contextBudget(fixed,{...parts,confirmed:parts.confirmed.slice(omittedMessages)},limit,reserve) : full;
+  const usage = { limit,reserve,before:full.input,after:budget.input,fixed:fixedCost,history:remaining,current,
+    turns:ends.length,omitted,sentMessages:count-omittedMessages,omittedMessages };
+  return { ...budget, usage };
 }

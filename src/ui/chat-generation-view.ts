@@ -1,3 +1,4 @@
+import type { ContextUsage } from '../core/domain/conversation.ts';
 import { chatPrompts } from '../core/domain/catalog.ts';
 import { stopText } from '../core/domain/stop.ts';
 import { renderChatQuality } from './chat-quality.ts';
@@ -7,6 +8,16 @@ import type { Chat, ConversationScope } from '../application/chat.ts';
 import type { ChatGeneration } from '../application/chat-generation.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
 import { action, element, label } from './character-dom.ts';
+
+function usageText(u: ContextUsage) {
+  const range = u.sentMessages ? (u.omitted+1) + '〜' + u.turns + 'ターン目' : 'なし';
+  return '文脈使用量（概算・予約込み）' + (u.after+u.reserve) + ' / ' + u.limit +
+    ' ／ 送信量（概算）' + u.before + ' → ' + u.after +
+    '\n固定設定 ' + u.fixed + ' ／ 送信履歴 ' + u.history + ' ／ 今回の入力・指示 ' + u.current +
+    ' ／ 通信分 16 ／ 応答予約 ' + u.reserve +
+    '\n送信可能な履歴のうち ' + range + '（' + u.sentMessages + '件）を送信 ／ 古い履歴 ' +
+    u.omitted + 'ターン（' + u.omittedMessages + '件）を省略';
+}
 
 export function generationLabels(phase: 'preparing' | 'waiting' | 'streaming' | 'draining' | 'stopping' | 'saving' | undefined, blocked: boolean) {
   if (phase === 'preparing') return '送信準備中';
@@ -173,8 +184,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     element('small', '文脈量は推定です。Layla本体と同じ設定値を入力してください。'), warningBudget, action('保存済み入力からプレビュー', () => {
     try {
       const { request, count, budget, prefix, variableAt } = service.preview(scope);
-      const estimate = '推定入力 ' + budget.input + ' / ' + budget.limit + ' ＋ 応答余裕 ' + budget.reserve +
-        (budget.reason ? ' ／ 文脈予算超過。固定設定または履歴の見直しが必要です。' : '');
+      const estimate = usageText(budget.usage) + (budget.reason === 'fixed' ? ' ／ 固定設定と応答予約だけで予算超過' : budget.reason ? ' ／ 履歴を除いても今回の入力・指示が収まりません' : '');
       const changed = prefix ? '前回との共通先頭 ' + prefix.commonPrefixChars + '字。完全一致 ' + prefix.commonWholeMessages + '項目。' : '比較できる既存要求はありません。';
       preview.textContent = ['今回の対象入力 ' + count + '件', estimate,
         Object.entries(budget.sections).map(([key, value]) => key + ' ' + value).join(' ／ '),
@@ -278,6 +288,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
               }
             })();
           }));
+        if (item.turn?.usage) details.append(element('pre',usageText(item.turn.usage)));
         if (item.stop) {
           if (item.audit) {
             const a = item.audit;

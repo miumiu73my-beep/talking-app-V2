@@ -4,7 +4,7 @@ import { neutralContinuation, visibleToModel } from '../core/domain/thought-poli
 import type { ThoughtPolicy } from '../core/domain/thought-policy.ts';
 
 type Input = { message: Message; omit?: boolean; prior?: LlmMessage | undefined };
-export type TurnPlan = { history: LlmMessage[]; inputs: Input[]; targetId: string };
+export type TurnPlan = { historyEnds: number[]; history: LlmMessage[]; inputs: Input[]; targetId: string };
 
 export function sentInputRecords(attempts: readonly Generation[]) {
   const records = new Map<string, LlmMessage | null>();
@@ -33,11 +33,18 @@ export function planTurn(messages: readonly Message[], attempts: readonly Genera
     throw new Error('現在の分岐の末尾にある保存済み入力を選んでください。');
   }
   const attempted = sentInputRecords(attempts);
+  const groups = new Map<string,string>();
   let previous: Generation | undefined;
   let targetAttempt: Generation | undefined;
   for (const candidate of attempts) {
     const turn = candidate.turn;
     if (!turn) continue;
+    // A rejected attempt still delimits a user turn. Retries share the target.
+    const end = turn.inputs[turn.inputs.length - 1]?.messageId;
+    if (end && !candidate.deletedAt && turn.dispatch !== 'prepared') {
+      for (const link of turn.inputs) groups.set(link.messageId,end);
+      if (turn.acceptedId) groups.set(turn.acceptedId,end);
+    }
     if (candidate.id === retryId) previous = candidate;
     if (turn.inputs[turn.inputs.length - 1]?.messageId === targetId) {
       if (turn.resolution === 'accepted') throw new Error('この応答は採用済みです。');
@@ -55,6 +62,8 @@ export function planTurn(messages: readonly Message[], attempts: readonly Genera
   const replay = new Map(previous?.turn?.inputs.map(link => [link.messageId,
     link.requestIndex === null || previous?.turn?.dispatch === 'prepared' ? undefined : previous?.request[link.requestIndex]]));
   const history: LlmMessage[] = [];
+  const historyEnds: number[] = [];
+  let group: string | undefined;
   const inputs: Input[] = [];
   for (const message of messages) {
     const sent = attempted.get(message.id);
@@ -64,7 +73,14 @@ export function planTurn(messages: readonly Message[], attempts: readonly Genera
       const wire = message.sent ?? sent;
       // A dispatched direction belongs to its original turn only. Retries
       // above still replay its exact wire record, including on a mixed turn.
-      if (wire && visibleToModel(message, policy) && message.composition?.mode !== 'direction') history.push({ ...wire });
+      if (wire && visibleToModel(message, policy) && message.composition?.mode !== 'direction') {
+        const next = groups.get(message.id);
+        if (history.length && (history[history.length - 1]?.role === 'assistant' || (group && group !== next))) {
+          historyEnds.push(history.length);
+        }
+        history.push({ ...wire });
+        group = next;
+      }
     } else if (message.origin === 'user' && message.branchId === branchId) inputs.push({ message });
   }
   // Override cached wire text before serialization. A P1 retry may contain the full thought.
@@ -76,5 +92,6 @@ export function planTurn(messages: readonly Message[], attempts: readonly Genera
       row.prior = row.omit ? undefined : { role: 'user', content: neutralContinuation };
     }
   }
-  return { history, inputs, targetId };
+  if (history.length) historyEnds.push(history.length);
+  return { history, historyEnds, inputs, targetId };
 }

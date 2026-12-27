@@ -35,7 +35,7 @@ export function harborReport(room: HarborRun) {
         turn:index+1, attempt:attempt+1, input, messageId:message.id, generationId:g?.id ?? null,
         state:g?.state ?? 'input-only', error:g?.error ?? null, nativeEnd:g?.nativeEnd ?? null,
         dispatch:g?.turn?.dispatch ?? null, request:sent ? g!.request : null,
-        raw:g?.raw ?? null, stop:g?.stop ?? null, kept, corrected:audit?.corrected ?? kept,
+        ...(g?.turn?.usage && { contextUsage:g.turn.usage }), raw:g?.raw ?? null, stop:g?.stop ?? null, kept, corrected:audit?.corrected ?? kept,
         changes:audit?.changes ?? [], restored:audit?.restored ?? kept, final,
         evaluation, violations:audit?.violations ?? null, repeats:audit?.repeats ?? null,
         waiting:g?.stop?.decision === 'wait', continuedAfterQuestion:evaluation?.continued ?? null,
