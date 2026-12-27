@@ -6,6 +6,7 @@ import { ComparisonRuns } from '../src/application/comparison-runs.ts';
 import { HarborTrial, progressOf } from '../src/application/harbor-trial.ts';
 import { harborReport, harborFile, harborSummary } from '../src/application/harbor-report.ts';
 import { harborFixture } from '../src/application/harbor-fixture.ts';
+import { dailyFile, dailyReport, dailySummary } from '../src/application/daily-report.ts';
 
 async function setup(respond) {
   let head=null, fail=false;
@@ -149,4 +150,110 @@ test('D-2 preserves the A-5-3.1 export and replays the same raw text separately'
   assert.equal(row.original.version,'A-5-3.1');
   assert.ok(row.original.suspect && !row.replay.suspect);
   assert.deepEqual(legacy,before);
+});
+
+test('D-4: separate rooms, pause across phase boundary, reopen, compare and export exactly 13 requests',async()=>{
+  const env=await setup(n=>n===17?'海斗「藍さんが選んだ道は確かに安全そうだね。」':
+    n===18?'藍「決めました。」':n===20?'凪「藍さんは歩き出した。」':
+    n===21?'凪「石垣沿いの道ですよ。」':n===22?'海斗「青い封筒だよ。」':'凪「はい。」');
+  let baseline,id;
+  await env.trial.play(undefined,k=>{baseline=k;});
+  const prior=env.runs.harbor(baseline);
+  assert.equal(env.requests.length,10);
+  await env.trial.playDaily(undefined,k=>{id=k;if(env.requests.length===20)env.trial.pause();});
+  assert.equal(env.requests.length,20,env.runs.harbor(id).normal.reason);
+  assert.equal(env.runs.dailyHistory()[0].count,10);
+  assert.equal(env.runs.harborHistory().length,1);
+  assert.equal(JSON.parse(dailyFile(env.runs,id,'json').content).completed,10);
+  const a=await env.open();
+  await a.trial.playDaily(id,()=>{if(env.requests.length===21)a.trial.pause();});
+  assert.equal(env.requests.length,21);
+  assert.match(dailySummary(a.runs,id),/11 \/ 13/);
+  const b=await env.open();
+  await b.trial.playDaily(id,()=>{});
+  const {runs}=await env.open();
+  const report=dailyReport(runs,id);
+  assert.equal(report.completed,13,report.reason);
+  assert.equal(report.settings.preset,'standard');
+  assert.equal(report.settings.context,8192);
+  assert.equal(report.comparison.roomId,baseline);
+  assert.deepEqual(runs.harbor(baseline),prior);
+  assert.equal(report.comparison.trials.length,10);
+  assert.equal(report.history.synthetic.messages.length,81);
+  assert.equal(report.history.synthetic.source,'synthetic');
+  assert.equal(report.history.savedMessages,87);
+  assert.ok(report.history.allSaved);
+  const rows=report.conversation.trials;
+  assert.deepEqual(rows.map(t=>t.input.body),harborFixture.inputs.map(i=>i.body));
+  assert.deepEqual(rows.map(t=>t.input.mode),harborFixture.inputs.map(i=>i.mode));
+  assert.ok(rows.every(t=>t.automatic===(t.turn>=6)));
+  assert.equal(report.conversation.metrics.auto.total,5);
+  assert.equal(report.conversation.metrics.auto.passed,3);
+  assert.ok(rows[6].autoAccepted && !rows[6].suspect);
+  assert.ok(!rows[7].final && rows[7].confirmedControl.raw && rows[7].omitted);
+  assert.ok(rows[9].fallback && !rows[9].autoAccepted && rows[9].advisory.length);
+  for (const [i,t] of [...rows,...report.history.trials].entries()){
+    assert.equal(t.original.version,'D-2.1');
+    assert.equal(t.reevaluation.version,'D-2.1');
+    assert.equal(t.source,'trial');
+    assert.deepEqual(t.request,env.requests[10+i]);
+    assert.doesNotMatch(JSON.stringify(t.request),/翡翠の風見鶏|銀の羅針盤/);
+    assert.ok(t.ttftMs!==null && t.totalMs>=t.ttftMs);
+  }
+  for(const [i,t] of report.history.trials.entries()){
+    const c=t.checks;
+    assert.ok(c.budgetOK && c.fullBasis && c.fixedAndCast && c.latestInput && c.retainedHistory && c.seedIntact);
+    assert.ok(c.routeInHistory && c.eventInHistory && c.thoughtExcluded);
+    assert.equal(c.omittedTurns>0,i>0);
+    assert.equal(t.request.some(m=>m.content.includes('市場のそばの木箱')),i===0);
+  }
+  assert.ok(report.history.trials[0].checks.routeInReply && report.history.trials[1].checks.eventInReply);
+  assert.deepEqual(JSON.parse(dailyFile(runs,id,'json').content),JSON.parse(JSON.stringify(report)));
+  assert.ok(dailyFile(runs,id,'md').content.includes(dailyFile(runs,id,'json').content));
+  await b.trial.playDaily(id,()=>{});
+  assert.equal(env.requests.length,23);
+  assert.equal(b.saves.snapshot().rooms.length,0);
+});
+
+test('D-4: no baseline, no auto retry after storage failure, even empty retained candidates cross the limit',async()=>{
+  const env=await setup(n=>{if(n===11)env.fail();return n>=11?'藍「危険です。」':'凪「はい。」';});
+  let id;
+  await assert.rejects(env.trial.playDaily(undefined,k=>{id=k;}));
+  assert.equal(env.requests.length,11);
+  assert.ok(env.runs.needsRetry);
+  await env.runs.retry();
+  const next=await env.open();
+  await next.trial.playDaily(id,()=>{});
+  const r=dailyReport(next.runs,id);
+  assert.equal(env.requests.length,13,r.reason);
+  assert.equal(r.completed,13);
+  assert.equal(r.comparison,null);
+  assert.equal(r.history.metrics.accepted,0);
+  assert.ok(r.history.trials.every(t=>t.checks.budgetOK && t.checks.retainedHistory));
+  assert.equal(r.history.savedMessages,84);
+  assert.ok(r.history.allSaved);
+});
+
+test('D-4: unknown SDK end gates both stages until explicit restart, resume skips the interrupted input',async()=>{
+  const env=await setup(()=> '凪「承知しました。」');
+  let id,calls=0;
+  const trial=new HarborTrial(env.runs,{connection:()=> 'layla-bridge',stream:async()=>{
+    calls++;
+    return {content:'凪「未確認」',terminal:'unknown'};
+  }});
+  await trial.playDaily(undefined,key=>{id=key;});
+  assert.equal(calls,1);
+  assert.equal(env.runs.blocked,true);
+  assert.equal(dailyReport(env.runs,id).completed,0);
+  await assert.rejects(trial.playDaily(id,()=>{}));
+  assert.equal(calls,1);
+  const next=await env.open();
+  await next.runs.confirmHostRestart();
+  await next.trial.playDaily(id,()=>{});
+  assert.equal(env.requests.length,12);
+  const report=dailyReport(next.runs,id);
+  assert.equal(report.completed,13);
+  assert.equal(report.conversation.trials[0].omitted,true);
+  assert.equal(report.conversation.trials[0].original,null);
+  assert.ok(!JSON.stringify(env.requests).includes('未確認'));
 });

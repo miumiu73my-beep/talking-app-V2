@@ -1,5 +1,5 @@
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
-import { array, id, integer, nullable, object, string } from '../core/domain/schema.ts';
+import { array, boolean, oneOf, id, integer, nullable, object, string } from '../core/domain/schema.ts';
 import type { InputMode } from '../core/domain/conversation.ts';
 
 const script: [InputMode, string][] = [
@@ -27,8 +27,17 @@ const fields = {
 };
 const original = object(fields);
 const continuous = object({ ...fields, fallback: array(id) });
-export const trialRecord: Rule<Shape<typeof original> & { fallback?: string[] }> =
-  (value): value is Shape<typeof trialRecord> => original(value) || continuous(value);
+const verdict = object({
+  id, version:string, control:boolean, suspect:boolean, requiredSpeaker:nullable(boolean),
+  continued:boolean, obeyed:nullable(boolean), questions:integer, warning:boolean, blocked:boolean,
+});
+const integration = object({
+  group:id, stage:oneOf('conversation','history'), baseline:nullable(id), commit:nullable(string),
+  original:array(verdict),
+});
+const daily = object({ ...fields, fallback:array(id), integration });
+export const trialRecord: Rule<Shape<typeof original> & { fallback?: string[]; integration?: Shape<typeof integration> }> =
+  (value): value is Shape<typeof trialRecord> => original(value) || continuous(value) || daily(value);
 
 // Count each input once, including a rejected candidate. Never use rejection text as history.
 export function resolvedCount(data: Dataset) {

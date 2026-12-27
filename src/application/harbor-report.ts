@@ -3,13 +3,14 @@ import type { TextFile } from './ports/text-export.ts';
 import { inputNames } from './comparison-report.ts';
 import { normalOptions } from './chat-generation.ts';
 import { previousChatStop } from '../core/domain/stop.ts';
-import { chatEvaluation } from './chat-evaluation.ts';
+import { privateMarker } from './daily-fixture.ts';
 import { harborFixture } from './harbor-fixture.ts';
-import { assessment, progressOf, reasons } from './harbor-trial.ts';
+import { assessment, progressOf, reasons, measuredMessages, longStage, evaluateTrial } from './harbor-trial.ts';
 
 export function harborReport(room: HarborRun) {
   const { data, normal, inputs } = room;
-  const users = data.messages.filter(m => m.origin === 'user');
+  const measured = measuredMessages(room);
+  const users = measured.filter(m => m.origin === 'user');
   const scene = { ...harborFixture, snapshot: data.rooms[0]!.snapshot, inputs };
   const trials = users.flatMap((message,index) => {
     const input = inputs[index]!;
@@ -20,7 +21,7 @@ export function harborReport(room: HarborRun) {
       const audit = g?.audit;
       const kept = g?.stop?.kept ?? g?.raw ?? null;
       const timing = normal.timings.find(t => t.id === g?.id);
-      const automatic = index >= 5;
+      const automatic = longStage(room) || index >= 5;
       const reviewed = !!g && normal.reviewed.includes(g.id);
       const fallback = !!g && !!normal.fallback?.includes(g.id);
       const missingReplies = users.slice(0,index).flatMap((m,i) =>
@@ -30,7 +31,7 @@ export function harborReport(room: HarborRun) {
       const decision = omitted ? '採用拒否・応答を履歴から除外' : final ? fallback ? '参考警告・試験専用手動採用' : reviewed ? '警告確認後に手動採用' : automatic ? '自動採用' : '手動採用処理' :
         !g ? '入力のみ保存' : g.state !== 'completed' ? '応答未完了' : check?.blocked ? '採用不可' :
         check?.warning ? '警告で保留' : '採用未完了';
-      const evaluation = g && sent ? chatEvaluation(scene,input,g.raw,kept ?? '',inputs.slice(0,index),g.stop?.version === previousChatStop) : null;
+      const evaluation = g && sent ? evaluateTrial(room,index,g,g.stop?.version === previousChatStop) : null;
       return {
         turn:index+1, attempt:attempt+1, input, messageId:message.id, generationId:g?.id ?? null,
         state:g?.state ?? 'input-only', error:g?.error ?? null, nativeEnd:g?.nativeEnd ?? null,
@@ -44,7 +45,7 @@ export function harborReport(room: HarborRun) {
         control:check?.issues.some(i => i.kind === 'control') ?? null,
         suspect:check?.issues.some(i => i.kind === 'suspect') ?? null, blocked:check?.blocked ?? null,
         warnings:check?.issues.map(i => ({ ...i, reason:i.detail ?? reasons[i.kind] })) ?? [],
-        thoughtExcluded:sent && index >= 5 ? !g!.request.some(m => m.content.includes('翡翠の風見鶏')) : null,
+        thoughtExcluded:sent && automatic ? !g!.request.some(m => m.content.includes(longStage(room) ? privateMarker : '翡翠の風見鶏')) : null,
         decision, automatic, autoAccepted:automatic ? !!final && !reviewed && !fallback : null, reviewed, fallback,
         omitted, missingReplies,
         ttftMs:timing?.ttftMs ?? null, totalMs:timing?.totalMs ?? null,
@@ -55,7 +56,7 @@ export function harborReport(room: HarborRun) {
   const versions = new Set(data.generations.flatMap(g=>g.stop ? [g.stop.version] : []));
   return { title:'通常チャット総合試験 A-5-3', roomId:room.roomId, createdAt:data.rooms[0]!.createdAt,
     settings:{ ...normalOptions, stopVersion:[...versions].join(' / ') || normalOptions.stopVersion, thoughtPolicy:'P2', context:normal.context, preset:scene.snapshot.scenario.roleplay.preset },
-    completed:progressOf(room).done, accepted:data.messages.filter(m => m.origin === 'ai').length, reason:normal.reason, trials };
+    completed:progressOf(room).done, accepted:measured.filter(m => m.origin === 'ai').length, reason:normal.reason, trials };
 }
 
 export function harborFile(room: HarborRun, format: 'json' | 'md'): TextFile {

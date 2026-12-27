@@ -1,4 +1,6 @@
-import { resolvedCount } from './harbor-fixture.ts';
+import { seedCount } from './daily-fixture.ts';
+import type { Generation } from '../core/domain/conversation.ts';
+import { resolvedCount, harborFixture } from './harbor-fixture.ts';
 import { ChatGeneration, normalOptions } from './chat-generation.ts';
 import { Chat } from './chat.ts';
 import { Generate } from './generate.ts';
@@ -6,13 +8,35 @@ import type { ComparisonRuns, HarborRun } from './comparison-runs.ts';
 import type { LlmPort } from './ports/llm.ts';
 import type { Saves } from './saves.ts';
 import { previousChatStop } from '../core/domain/stop.ts';
-import { reviewContext } from './chat-evaluation.ts';
+import { chatEvaluation, reviewContext } from './chat-evaluation.ts';
 import { checkCandidate } from '../llm/chat-candidate.ts';
+
+export function longStage(room: HarborRun) {
+  return room.normal.integration?.stage === 'history';
+}
+
+export function measuredMessages(room: HarborRun) {
+  return room.data.messages.slice(longStage(room) ? seedCount : 0);
+}
+
+// Include public synthetic inputs only as evidence. They never become measured trials.
+function pastInputs(room: HarborRun,index:number) {
+  const earlier = room.inputs.slice(0,index);
+  if (!longStage(room)) return earlier;
+  return room.data.messages.slice(0,seedCount).flatMap(m=>
+    m.origin === 'user' && m.composition && m.composition.mode !== 'thought'
+      ? [{ id:m.id, ...m.composition, body:m.display[0]!.text }] : []).concat(earlier);
+}
+
+export function evaluateTrial(room: HarborRun,index:number,g:Generation,legacy=false) {
+  const scene = { ...harborFixture, snapshot:room.data.rooms[0]!.snapshot, inputs:room.inputs };
+  return chatEvaluation(scene,room.inputs[index]!,g.raw,g.stop?.kept ?? g.raw,pastInputs(room,index),legacy);
+}
 
 export function progressOf(room: HarborRun) {
   const done = resolvedCount(room.data);
   const input = room.inputs[done];
-  const message = room.data.messages.filter(m => m.origin === 'user')[done];
+  const message = measuredMessages(room).filter(m => m.origin === 'user')[done];
   const last = message && room.data.generations.filter(g =>
     g.turn?.inputs.some(link => link.messageId === message.id)).pop();
   return { done, input, message, last };
@@ -20,7 +44,11 @@ export function progressOf(room: HarborRun) {
 
 export function assessment(room: HarborRun, index: number, id: string) {
   const g = room.data.generations.find(row => row.id === id)!;
-  const context = reviewContext(room.inputs[index]!,room.inputs.slice(0,index),g.stop?.version === previousChatStop);
+  return checkTrial(room,index,g);
+}
+
+function checkTrial(room: HarborRun,index:number,g:Generation) {
+  const context = reviewContext(room.inputs[index]!,pastInputs(room,index),g.stop?.version === previousChatStop);
   const visible = context.evidence.map(i=>i.body);
   return checkCandidate(room.data.rooms[0]!.snapshot, g.audit?.restored ?? g.stop?.kept ?? g.raw,
     g.state === 'completed' && g.nativeEnd === 'confirmed', visible, 3, context);
@@ -36,26 +64,43 @@ export class HarborTrial {
   private readonly llm: LlmPort;
   private pausing = false;
   private active = false;
+  private daily = false;
+  get dailyRunning() { return this.active && this.daily; }
   get running() { return this.active; }
   constructor(runs: ComparisonRuns, llm: LlmPort) { this.runs = runs; this.llm = llm; }
   pause() { this.pausing = true; }
 
   async play(id: string | undefined, update: (id: string) => void, decision?: { id: string; action: 'retry' }) {
+    return this.start(false,id,update,decision);
+  }
+
+  playDaily(id:string | undefined, update:(id:string)=>void) {
+    return this.start(true,id,update);
+  }
+
+  private async start(daily:boolean,id:string | undefined,update:(id:string)=>void,decision?: {id:string; action:'retry'}) {
     if (this.active || this.llm.connection() !== 'layla-bridge') throw new Error('実行中またはLayla未接続です。');
     this.active = true;
+    this.daily = daily;
     this.pausing = false;
     try {
-      const key = id ?? await this.runs.createHarbor();
+      const key = id ?? await (daily ? this.runs.createDaily() : this.runs.createHarbor());
+      const stages = daily ? this.runs.dailyPair(key) : [this.runs.harbor(key)];
       update(key);
-      await this.runs.playHarbor(key, async (saves, room) => {
-        room.normal.reason = '';
-        try {
-          await this.execute(saves, room, update, decision);
-        } catch (error) {
-          if (saves.state !== 'saved') throw error;
-          room.normal.reason = error instanceof Error ? error.message : '試験を中断しました。';
-        }
-      });
+      for (const stage of stages) {
+        if (daily !== !!stage.normal.integration) throw new Error('試験形式が違います。');
+        if (!progressOf(stage).input) continue;
+        await this.runs.playHarbor(stage.roomId, async (saves, room) => {
+          room.normal.reason = '';
+          try {
+            await this.execute(saves, room, () => update(key), decision);
+          } catch (error) {
+            if (saves.state !== 'saved') throw error;
+            room.normal.reason = error instanceof Error ? error.message : '試験を中断しました。';
+          }
+        });
+        if (progressOf(this.runs.harbor(stage.roomId)).input) break;
+      }
     } finally { this.active = false; }
   }
 
@@ -67,6 +112,13 @@ export class HarborTrial {
       const { sentAt, firstTextAt, endedAt } = timing;
       const elapsed = (end: number | null) => sentAt === null || end === null ? null : Math.max(0, Math.round(end - sentAt));
       room.normal.timings.push({ id: generation.id, ttftMs: elapsed(firstTextAt), totalMs: elapsed(endedAt) });
+      const meta = room.normal.integration;
+      if (meta && generation.nativeEnd === 'confirmed') {
+        const index = resolvedCount(room.data);
+        const { version,control,suspect,requiredSpeaker,continued,obeyed,questions } = evaluateTrial(room,index,generation);
+        const { warning,blocked } = checkTrial(room,index,generation);
+        meta.original.push({id:generation.id,version,control,suspect,requiredSpeaker,continued,obeyed,questions,warning,blocked});
+      }
     } });
     const gen = new ChatGeneration(engine, saves, normalOptions);
     if (gen.thoughtPolicy(scope) !== 'P2') throw new Error('心の声の送信条件が一致しません。');
@@ -75,7 +127,7 @@ export class HarborTrial {
       const { done, input, message, last } = progressOf(room);
       if (!input) return;
       if (this.pausing) { room.normal.reason = '手動中断（保存済み）'; return; }
-      const automatic = done >= 5;
+      const automatic = longStage(room) || done >= 5;
       gen.setAutoAccept(scope, automatic);
       const target = message?.id ?? crypto.randomUUID();
       if (!message) await chat.confirm({ ...scope, id: target, text: input.body, mode: input.mode, actorId: input.actorId });
@@ -83,7 +135,17 @@ export class HarborTrial {
       const retry = decision?.action === 'retry';
       // A crash can leave a saved input, a prepared request, or a completed but unresolved candidate.
       const existing = last && !retry && last.state !== 'pending';
+      // Only an explicit resume after an interrupted attempt can skip it.
+      // Never retry an input that may have reached the SDK.
       const candidate = existing ? last : await gen.run(scope, true, target, retry ? last?.id : undefined);
+      // A protected first line can leave an empty candidate. The SDK has
+      // finished, so log the failed attempt and keep the original input.
+      if (this.daily && candidate.state !== 'completed' && ((candidate.nativeEnd === 'confirmed' && !candidate.stop?.sdkErrorAt) ||
+          (existing && candidate.nativeEnd !== 'unknown'))) {
+        await gen.discard(scope,candidate.id);
+        update(room.roomId);
+        continue;
+      }
       if (candidate.state !== 'completed' || candidate.nativeEnd !== 'confirmed') {
         room.normal.reason = '応答未完了　' + (candidate.error ?? candidate.state);
         return;

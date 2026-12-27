@@ -101,7 +101,8 @@ try {
     assert.equal(verified.result.value, true, verified.exceptionDetails?.exception?.description);
   }
   const roleplay = process.argv.includes('--roleplay');
-  const automated = process.argv.includes('--harbor-trial');
+  const integrated = process.argv.includes('--daily-trial');
+  const automated = integrated || process.argv.includes('--harbor-trial');
   const daily = process.argv.includes('--daily');
   const harbor = daily || automated || process.argv.includes('--harbor');
   const chats = harbor || roleplay || process.argv.includes('--chat');
@@ -147,6 +148,9 @@ try {
           8:['蓝「決めました。」'],
           9:['凪「出発してもよろしいでしょう', 'か。', '」', '\n海斗「では、出発しましょう。」'],
           10:['凪「藍さんがもう出発した。」'],
+          11:['凪「石垣沿いの道ですね。」'],
+          12:['海斗「青い封筒だよ。」'],
+          13:['凪「石垣沿いの道を通ります。」\n海斗「青い封筒は乾いてるよ。」'],
         };
         if (examples[index]) {
           for (const delta of examples[index]) await dispatch(id,{event:'on_message',data:{delta}});
@@ -1228,19 +1232,40 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       enableGeneration = true;
       const prior = dialogs.length;
       await evaluate('go("settings"); button("比較試験").click();');
-      const panel = 'const panel=document.getElementById("harbor-trial"); ';
-      await until(panel + 'return !button("通常チャット総合試験 A-5-3 を開始",panel).disabled;', 'harbor start');
-      await evaluate(panel + 'button("通常チャット総合試験 A-5-3 を開始",panel).click();');
-      await until(panel + 'return panel.innerText.includes("処理済み 10 / 10") && !button("A-5-3 JSONを保存",panel).disabled;', 'harbor complete', 800);
+      const panel = 'const panel=document.getElementById("'+(integrated?'daily':'harbor')+'-trial"); ';
+      const title = integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
+      const version = integrated ? 'D-4' : 'A-5-3';
+      const count = integrated ? 13 : 10;
+      await until(panel + 'return !button("'+title+' を開始",panel).disabled;', 'trial start');
+      await evaluate(panel + 'button("'+title+' を開始",panel).click();');
+      await until(panel + 'return panel.innerText.includes("処理済み '+count+' / '+count+'") && !button("'+version+' JSONを保存",panel).disabled;', 'trial complete', 800);
       assert.equal(dialogs.length,prior);
-      assert.equal(generationRequests.length,10);
-      assert.ok(!generationRequests.some(wire=>wire.data.includes('翡翠の風見鶏')));
+      assert.equal(generationRequests.length,count);
+      assert.ok(!generationRequests.some(wire=>/翡翠の風見鶏|銀の羅針盤と紫のリボン/.test(wire.data)));
       for (const format of ['Markdown','JSON']) {
-        await evaluate(panel + 'button("A-5-3 '+format+'を保存",panel).click();');
-        await until(panel + 'return panel.innerText.includes("共有画面で端末への保存") && !button("A-5-3 JSONを保存",panel).disabled;', 'share '+format,300);
+        await evaluate(panel + 'button("'+version+' '+format+'を保存",panel).click();');
+        await until(panel + 'return panel.innerText.includes("共有画面で端末への保存") && !button("'+version+' JSONを保存",panel).disabled;', 'share '+format,300);
       }
-      const read = ext => [...files].find(([name])=>name.includes('a-5-3-') && name.endsWith(ext))[1].toString('utf8');
-      const result = JSON.parse(read('.json'));
+      const read = ext => [...files].find(([name])=>name.includes(version.toLowerCase()+'-') && name.endsWith(ext))[1].toString('utf8');
+      const report = JSON.parse(read('.json'));
+      if (integrated) {
+        assert.equal(report.completed,13);
+        assert.equal(report.conversation.metrics.auto.total,5);
+        assert.equal(report.history.savedMessages,87);
+        assert.ok(report.history.allSaved);
+        assert.equal(report.history.trials.length,3);
+        assert.equal(report.history.synthetic.messages.length,81);
+        for (const [i,t] of report.history.trials.entries()) {
+          assert.deepEqual(JSON.parse(generationRequests[10+i].data).messages,t.request);
+          assert.equal(t.checks.omittedTurns>0,i>0);
+          assert.ok(t.checks.budgetOK && t.checks.fullBasis && t.checks.seedIntact && t.checks.retainedHistory &&
+            t.checks.latestInput && t.checks.fixedAndCast && t.checks.thoughtExcluded);
+          assert.equal(t.original.version,'D-2.1');
+        }
+        assert.ok(read('.md').includes(read('.json')));
+      }
+      const result = integrated ? {settings:report.settings,accepted:report.conversation.metrics.accepted,
+        trials:report.conversation.trials.map(t=>({...t,evaluation:t.reevaluation}))} : report;
       assert.equal(result.trials.length,10);
       assert.equal(result.trials[5].autoAccepted,true);
       assert.equal(result.accepted,9);
@@ -1267,7 +1292,7 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       await until(panel+'return panel.innerText.includes("コピー失敗");','clipboard fallback');
       assert.equal(await evaluate(panel+'return panel.querySelector("textarea").value;'),read('.json'));
       assert.match(read('.md'),/翡翠の風見鶏/);
-      console.log('A-5-3 one tap, 10 turns, P2, adoption, SQLite, Markdown and JSON verified.');
+      console.log(version+' one tap, '+count+' turns, P2, adoption, SQLite, Markdown, JSON and clipboard verified.');
     } else if (harbor) {
       enableGeneration = true;
       acceptDialog = true;

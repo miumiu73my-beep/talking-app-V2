@@ -1,4 +1,5 @@
 import { harborFixture, trialRecord, resolvedCount } from './harbor-fixture.ts';
+import { historyRoom, longFixture, seedCount } from './daily-fixture.ts';
 import { defaultContext } from '../llm/context-budget.ts';
 import { adjustedReview } from './comparison-adjustment.ts';
 import { generalSteps, conversation, followingLines, isFinalTrial, r11Trial } from './comparison-final.ts';
@@ -28,6 +29,7 @@ import type { ComparisonHead, ComparisonPort } from './ports/comparisons.ts';
 import { StorageConflict } from './ports/storage.ts';
 import { Saves } from './saves.ts';
 
+declare const __BUILD_SHA__: string | null;
 const progress = object({ inputId: id, repetition: integer, state: oneOf('ready', 'paused', 'completed') });
 const fields = { roomId: id, branchId: id, scenarioId: id, scenarioVersion: integer,
   inputs: array(comparisonInput), criteria: array(text), progress, data: dataset };
@@ -66,12 +68,16 @@ function decode(payload: string) {
   for (const item of value.runs) {
     const data = decodeDataset(item.data);
     const room = data.rooms[0];
+    const stage = item.normal?.integration?.stage;
+    const expected = stage === 'history' ? longFixture.inputs : harborFixture.inputs;
     const user = room?.snapshot.cast.find(member => member.control === 'user-only');
     if (rooms.has(item.roomId) || data.rooms.length !== 1 || room?.id !== item.roomId || room.activeBranchId !== item.branchId ||
         !user || item.scenarioVersion < 1 || !item.criteria.length || item.progress.repetition < 1 ||
         (item.normal ? item.scenarioId !== 'harbor' || room.defaultThought !== 'P2' ||
-          item.inputs.length !== harborFixture.inputs.length || item.inputs.some((input,i) =>
-            input.body !== harborFixture.inputs[i]?.body || input.mode !== harborFixture.inputs[i]?.mode) :
+          (stage && (item.normal.context !== defaultContext || room.snapshot.scenario.roleplay.preset !== 'standard' ||
+          (stage === 'history' && data.messages.length < seedCount))) ||
+          item.inputs.length !== expected.length || item.inputs.some((input,i) =>
+            input.body !== expected[i]?.body || input.mode !== expected[i]?.mode) :
           continuous.has(item.roomId) ? item.inputs.length !== conversation.inputs.length :
           item.inputs.length !== inputModes.length || new Set(item.inputs.map(row => row.mode)).size !== inputModes.length) ||
         !item.inputs.some(row => row.id === item.progress.inputId) ||
@@ -80,6 +86,13 @@ function decode(payload: string) {
       throw new Error('Invalid comparison run');
     }
     rooms.add(item.roomId);
+  }
+  for (const row of value.runs) {
+    const meta = row.normal?.integration;
+    if (!meta) continue;
+    const pair = value.runs.filter(r=>r.normal?.integration?.group === meta.group);
+    if (pair.length !== 2 || !pair.some(r=>r.roomId === meta.group && r.normal?.integration?.stage === 'conversation') ||
+        !pair.some(r=>r.normal?.integration?.stage === 'history')) throw new Error('Invalid D-4 room pair');
   }
   validatePlans(value.batches, value.runs);
   return value;
@@ -196,7 +209,7 @@ export class ComparisonRuns {
 
   harborHistory() {
     if (!this.loaded) return [];
-    return this.current().filter((r): r is HarborRun => !!r.normal).map(r => ({
+    return this.current().filter((r): r is HarborRun => !!r.normal && !r.normal.integration).map(r => ({
       id: r.roomId, date: r.data.rooms[0]!.createdAt, count: resolvedCount(r.data),
     })).reverse();
   }
@@ -205,6 +218,38 @@ export class ComparisonRuns {
     const row = this.read(id);
     if (!row.normal) throw new Error('通常チャット総合試験が見つかりません。');
     return { ...row, normal: row.normal };
+  }
+
+  dailyHistory() {
+    if (!this.loaded) return [];
+    const rows = this.current();
+    return rows.filter(r=>r.normal?.integration?.stage === 'conversation').map(r=>({
+      id:r.roomId, date:r.data.rooms[0]!.createdAt,
+      count:rows.filter(s=>s.normal?.integration?.group === r.roomId).reduce((sum,s)=>sum+resolvedCount(s.data),0),
+    })).reverse();
+  }
+
+  dailyPair(id:string): [HarborRun,HarborRun] {
+    const first = this.harbor(id);
+    const next = this.current().find(r=>r.normal?.integration?.group === id && r.normal.integration.stage === 'history');
+    if (!next || first.normal.integration?.stage !== 'conversation') throw new Error('D-4の記録がありません。');
+    return [first,this.harbor(next.roomId)];
+  }
+
+  createDaily() {
+    return this.exclusive(async () => {
+      const first = comparisonRoom(harborFixture,'natural');
+      const baseline = this.harborHistory().find(row=>row.count===10)?.id ?? null;
+      const rooms = [first,historyRoom()].map((room,index): HarborRun => {
+        room.data.rooms[0]!.defaultThought = 'P2';
+        return { ...room, progress:{inputId:room.inputs[0]!.id,repetition:1,state:'ready'},
+          normal:{context:defaultContext,reason:'',timings:[],reviewed:[],fallback:[],
+            integration:{group:first.roomId,stage:index ? 'history':'conversation',baseline,
+              commit:typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null,original:[]}} };
+      });
+      await this.save([...this.current(),...rooms]);
+      return first.roomId;
+    });
   }
 
   createHarbor() {
