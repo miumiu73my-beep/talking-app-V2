@@ -1,5 +1,5 @@
 import { castNotes, episodeDetails, roleplay, scenarioDisplay, scenarioListing, starting, storyDetails, worldDetails } from './scenario-settings.ts';
-import { id, instant, integer, boolean, object, string, text, oneOf, nullable, array } from './schema.ts';
+import { isRecord, id, instant, integer, boolean, object, string, text, oneOf, nullable, array } from './schema.ts';
 import type { Rule, Shape } from './schema.ts';
 import { appearance, appearanceOverrides, applyAppearance, applyProfile, legacyOverrides, legacyProfile, profile, profileOverrides } from './profile.ts';
 
@@ -61,8 +61,18 @@ const roomOptions = { roomId: id, format: oneOf('number', 'name', 'baseline', 'n
 };
 const originalOptions = object(roomOptions);
 const privateOptions = object({ ...roomOptions, thoughtPolicy: oneOf('P1','P2') });
-const optionRule: Rule<Shape<typeof originalOptions> & { thoughtPolicy?: 'P1' | 'P2' }> =
-  (value): value is Shape<typeof optionRule> => originalOptions(value) || privateOptions(value);
+export const chatPrompts = ['A-2-4.3', 'A-2-4.2', 'A-2-4.1'] as const;
+export type ChatPrompt = typeof chatPrompts[number];
+const promptRule = oneOf(...chatPrompts);
+const optionRule: Rule<Shape<typeof originalOptions> & {
+  thoughtPolicy?: 'P1' | 'P2'; autoAccept?: boolean; promptVersion?: ChatPrompt;
+}> = (value): value is Shape<typeof optionRule> => {
+  if (!isRecord(value)) return false;
+  const { autoAccept, promptVersion, ...prior } = value;
+  return (!('autoAccept' in value) || boolean(autoAccept)) &&
+    (!('promptVersion' in value) || promptRule(promptVersion)) &&
+    (originalOptions(prior) || privateOptions(prior));
+};
 const generationOptions = object({
   context: (value: unknown): value is number => integer(value) && value >= 256 && value <= 2097152,
   rooms: array(optionRule),

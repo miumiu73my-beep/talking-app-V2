@@ -241,6 +241,7 @@ main.chat-active > :is(.app-header, .mock-notice) { display: none; }
 .chat-generation-settings { padding: .5rem; background: var(--panel); border-radius: .75rem; }
 .chat-generation-settings summary { padding: .4rem; }
 .chat-generation-settings .character-field { margin-block: .4rem; }
+.chat-generation-settings .character-field[hidden], .chat-menu-content > .chat-generation-status[hidden] { display: none; }
 .chat-composer { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px; align-items: end; }
 .chat-composer > :not(.chat-input-tools,.chat-input-row) { grid-column: 1 / -1; }
 .chat-input-row { display: flex; align-items: end; gap: .5rem; }

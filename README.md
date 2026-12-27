@@ -2,7 +2,15 @@
 
 Layla用ローカルLLMロールプレイMini-App（開発中）。
 
-## STEP A-5-3　追加修正②　試験の継続と結果コピー
+## STEP D-1　日常会話の操作を減らす
+
+**[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-d-1/talking-novel-v2-d-1-layla.zip)** ・ [使い方と検証記録](docs/step-d-1.md)
+
+「チャットメニュー」で「警告のない候補を自動採用」をオンにすると、検査を通った応答を自動で採用・保存し、そのまま次の入力に進めます。オフで手動採用に戻ります。選択はルームごとに保存されます。
+
+「生成の詳細設定」の「自然文プロンプト」で A-2-4.3（既定）・A-2-4.2・A-2-4.1 を切り替えられます。STEP Aは条件付き完了とし、STEP B・Cは保留してLaylaを継続します。
+
+## 旧版 STEP A-5-3　追加修正②　試験の継続と結果コピー
 
 **[Layla用ZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-a-5-3-auto2/talking-novel-v2-a-5-3-auto2-layla.zip)** ・ [自動試験の手順と記録](docs/step-a-5-3.md)
 

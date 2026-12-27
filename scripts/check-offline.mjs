@@ -102,7 +102,8 @@ try {
   }
   const roleplay = process.argv.includes('--roleplay');
   const automated = process.argv.includes('--harbor-trial');
-  const harbor = automated || process.argv.includes('--harbor');
+  const daily = process.argv.includes('--daily');
+  const harbor = daily || automated || process.argv.includes('--harbor');
   const chats = harbor || roleplay || process.argv.includes('--chat');
   const scenarios = chats || process.argv.includes('--scenarios');
   if (chats) assert.doesNotMatch(html, /mock-other-room|開発用Mock。合成データ/u, 'mock fixtures leaked into the production bundle');
@@ -131,6 +132,11 @@ try {
       'window.dispatchEvent(new MessageEvent("message", {data:' +
       JSON.stringify(JSON.stringify({ id, ...reply })) + '}));' });
     const simulatedStream = async (id, index) => {
+      if (daily && [4,5].includes(index)) {
+        await dispatch(id, { event:'on_message', data:{delta:index===4?'凪「藍さんがもう出発した。」':'蓝「私が決めました。」'} });
+        await dispatch(id, { event:'on_message_end', data:{} });
+        return;
+      }
       if (automated && [7,8].includes(index)) {
         await dispatch(id, { event:'on_message', data:{delta:index===7?'凪「藍さんがもう出発した。」':'蓝「決めました。」'} });
         await dispatch(id, { event:'on_message_end', data:{} });
@@ -1259,6 +1265,67 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       assert.match(reply,/藍さん、霧ですね。/);
       assert.doesNotMatch(reply,/私が決めます/);
       console.log('A-5-3 harbor room, P2, user stop, correction, speaker recovery and auto adoption verified.');
+      if (daily) {
+        const ui = 'const c=screen("chat"), auto=field("警告のない候補を自動採用",c), prompt=field("自然文プロンプト",c); ';
+        const settled = () => until(ui+'return !auto.disabled && !prompt.disabled;', 'daily preferences not ready');
+        const send = text => evaluate(ui+'choose("入力モード","台詞",c); input("メッセージ入力",'+JSON.stringify(text)+',c); button("送信",c).click();');
+        const reload = async () => {
+          await evaluate('button("ホームへ戻る",screen("chat")).click();');
+          await call('Network.emulateNetworkConditions', { offline:false, latency:0, downloadThroughput:-1, uploadThroughput:-1 });
+          const nav = await call('Page.navigate', { url:loopbackOrigin+'/' });
+          await until('return location.origin !== "null" && document.readyState === "complete";', 'daily page reload');
+          await call('Network.emulateNetworkConditions', { offline:true, latency:0, downloadThroughput:0, uploadThroughput:0 });
+          await call('Page.setDocumentContent', { frameId:nav.frameId, html:html.replace('</head>',inject+'</head>') });
+          await until('return screen("home")?.innerText.includes("保存済み");', 'daily SQLite reopen');
+          await evaluate('button("前回のルームから再開",screen("home")).click();');
+          await until('return screen("chat").querySelector("h2")?.textContent === "港の会話 A-5-3";', 'daily resume');
+          await settled();
+        };
+        await settled();
+        const prior=dialogs.length;
+        assert.ok(await evaluate(ui+'return auto.checked && prompt.value==="A-2-4.3";'));
+        await evaluate(ui+'group("チャットメニュー",c).open=true; group("生成の詳細設定",c).open=true; choose("出力形式","人物番号",c);');
+        assert.equal(await evaluate(ui+'return prompt.getBoundingClientRect().height;'),0);
+        assert.ok(await evaluate(ui+'choose("出力形式","自然文",c); return prompt.getBoundingClientRect().height > 0;'));
+        await evaluate(ui+'choose("自然文プロンプト","A-2-4.1",c);');
+        await settled();
+        await reload();
+        assert.ok(await evaluate(ui+'return auto.checked && prompt.value==="A-2-4.1" && field("心の声の送信",c).value==="P2" && !field("Layla本体でローカル推論を選択しました",c).checked;'));
+        await send('地図はどこ？');
+        await until(ui+'return c.querySelectorAll(".chat-message").length===4;', 'daily auto after restart');
+        assert.deepEqual(dialogs.slice(prior).map(m=>m.includes('ローカルモデル')),[true]);
+        assert.match(JSON.parse(generationRequests[1].data).messages[0].content,/必要な人の台詞だけ/);
+        assert.ok(!generationRequests[1].data.includes('秘密の銀河鉄道'));
+        await settled();
+        await evaluate(ui+'choose("自然文プロンプト","A-2-4.2",c);');
+        await send('二人とも、ありがとう。');
+        await until(ui+'return c.querySelectorAll(".chat-message").length===6;', 'daily consecutive auto');
+        assert.match(JSON.parse(generationRequests[2].data).messages[0].content,/同じ行/);
+        await settled();
+        await evaluate(ui+'choose("自然文プロンプト","A-2-4.3",c);');
+        await send('まだ決めていません。');
+        await until(ui+'return c.querySelector(".candidate-review .review-notice")?.textContent.includes("代筆");', 'warning did not block auto adoption');
+        assert.match(JSON.parse(generationRequests[3].data).messages[0].content,/凪「おはよう。」/);
+        assert.equal(await evaluate(ui+'return c.querySelectorAll(".chat-message").length;'),7);
+        await evaluate(ui+'button("候補を破棄",c.querySelector(".chat-generation")).click();');
+        await until(ui+'return !c.querySelector(".candidate-review");', 'daily discard');
+        await send('少し待とう。');
+        await until(ui+'return c.querySelector(".candidate-review .review-notice")?.textContent.includes("採用できません");', 'control violation not blocked');
+        assert.equal(await evaluate(ui+'return c.querySelectorAll(".chat-message").length;'),8);
+        await evaluate(ui+'button("候補を破棄",c.querySelector(".chat-generation")).click();');
+        await until(ui+'return !c.querySelector(".candidate-review");', 'daily discard blocked');
+        await settled();
+        await evaluate(ui+'auto.click();');
+        await settled();
+        assert.equal(dialogs.length,prior+1);
+        await reload();
+        assert.ok(await evaluate(ui+'return !auto.checked && prompt.value==="A-2-4.3";'));
+        await send('海斗さんは？');
+        await until(ui+'return !!c.querySelector(".candidate-review .accept-reply:not([disabled])");', 'daily manual after restart');
+        assert.equal(dialogs.length,prior+2);
+        assert.equal(generationRequests.length,6);
+        console.log('D-1: SQLite restart twice, both adoption modes, three prompts, no repeat policy dialogs, warning and hard rejection verified.');
+      }
     } else if (roleplay) {
       await exerciseRoleplay();
       const requests = JSON.stringify(generationRequests.map(({ cmd, data }) => ({ cmd, data })));

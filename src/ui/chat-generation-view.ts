@@ -1,3 +1,4 @@
+import { chatPrompts } from '../core/domain/catalog.ts';
 import { stopText } from '../core/domain/stop.ts';
 import { renderChatQuality } from './chat-quality.ts';
 import type { BubbleView } from './roleplay-candidate.ts';
@@ -73,7 +74,24 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
 
   const local = element('input');
   local.checked = service.authorized;
-  const ready = () => {
+  const choiceStatus = element('small');
+  choiceStatus.setAttribute('role', 'status');
+  let writing: Promise<boolean> | undefined;
+  function persist(choice: Parameters<ChatGeneration['saveChoice']>[1]) {
+    choiceStatus.textContent = '設定を保存中…';
+    writing = service.saveChoice(scope, choice).then(() => {
+      choiceStatus.textContent = 'ルームに保存済み';
+      return true;
+    }, () => {
+      choiceStatus.textContent = warning.textContent = '設定の保存に失敗しました。保存を再試行してください。';
+      return false;
+    }).finally(() => { writing = undefined; refresh(); });
+    refresh();
+    return writing;
+  }
+  const ready = async () => {
+    if (writing && !await writing) return false;
+    if (disposed || pending) return false;
     if (service.state === 'failed' && !chat.pendingInput(scope)) {
       warning.textContent = '先に保存を再試行してください。';
       refresh();
@@ -91,8 +109,8 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
       local.checked = service.authorized;
     }
     if (!service.hasPolicy(scope)) {
-      auto.checked = window.confirm('このルームで検査を通過した警告のない応答を自動採用しますか？ キャンセルで毎回手動確認します。');
-      service.setAutoAccept(scope, auto.checked);
+      auto.checked = window.confirm('このルームで警告のない応答を自動採用しますか？ キャンセルで手動採用になります。選択は保存され、チャットメニューから変更できます。');
+      if (!await persist({ autoAccept: auto.checked }) || disposed) return false;
     }
     return service.authorized;
   };
@@ -109,25 +127,35 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     } catch (error) { warning.textContent = error instanceof Error ? error.message : '送信できません。'; }
   };
   local.type = 'checkbox';
-  const startLocal = action('ローカル生成を開始', () => {
-    if (ready()) send();
+  const startLocal = action('ローカル生成を開始', async () => {
+    if (await ready()) send();
   });
   local.onchange = () => { service.authorize(local.checked); refresh(); };
   const connection = element('div', undefined, 'chat-generation-status');
   const auto = element('input');
   auto.type = 'checkbox';
   auto.checked = service.autoAccept(scope);
-  auto.onchange = () => {
-    if (auto.checked && !window.confirm('このルームで、警告のない候補を自動採用しますか？ 実機で生成品質を確認した後に有効にしてください。')) auto.checked = false;
-    service.setAutoAccept(scope, auto.checked);
+  auto.onchange = () => { void persist({ autoAccept: auto.checked }); };
+  const adoption = element('div', undefined, 'chat-generation-status');
+  adoption.append(label('警告のない候補を自動採用', auto), choiceStatus);
+  adoption.hidden = !service.connected;
+  const prompt = element('select');
+  for (const version of chatPrompts) prompt.add(new Option(version === 'A-2-4.3' ? version + '（既定）' : version, version));
+  prompt.value = service.promptVersion(scope);
+  prompt.onchange = () => {
+    const promptVersion = chatPrompts.find(v => v === prompt.value);
+    if (promptVersion) {
+      preview.textContent = '';
+      void persist({ promptVersion });
+    }
   };
+  const promptField = label('自然文プロンプト', prompt);
   if (service.connected) connection.append(label('Layla本体でローカル推論を選択しました', local), startLocal,
-    label('警告のない候補を自動採用', auto),
-    element('small', '確認はこの起動中のみ。SDKはモデルの変更を検知できません。変更時はチェックを外して再確認してください。'));
+    element('small', 'ローカル推論の確認はこの起動中のみ。SDKはモデルの変更を検知できません。変更時はチェックを外して再確認してください。'));
   else if (!service.mock) connection.append(element('p', 'Layla未接続', 'character-muted'));
   const stop = action('停止要求', () => { service.stop(scope); refresh(); });
   const retry = action('候補の保存を再試行', () => void session.exclusive(() => chat.retry()).then(
-    () => { warning.textContent = ''; candidateVersion = -1; if (!disposed) historyChanged?.(); refresh(); },
+    () => { choiceStatus.textContent = warning.textContent = ''; candidateVersion = -1; if (!disposed) historyChanged?.(); refresh(); },
     () => { warning.textContent = '候補を保存できませんでした。'; }));
   const phaseText = element('div', undefined, 'chat-generation-status');
   phaseText.append(phase, stop, retry);
@@ -156,12 +184,17 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   }), preview);
   const settings = element('details', undefined, 'chat-generation-settings');
   const saved = element('small');
-  settings.append(element('summary', '生成の詳細設定'), connection, plan,
+  settings.onchange = () => {
+    promptField.hidden = service.mode(scope) !== 'natural';
+    preview.textContent = '';
+    saved.textContent = '';
+  };
+  settings.append(element('summary', '生成の詳細設定'), connection, promptField, plan,
     action('生成設定を保存', () => {
       if (!limit.checkValidity() || limit.valueAsNumber !== service.contextLength) { saved.textContent = 'コンテキスト長を確認してください。'; return; }
       void session.exclusive(() => service.saveOptions(scope)).then(() => { saved.textContent = '保存済み'; },
         () => { saved.textContent = '設定の保存に失敗しました。再試行してください。'; });
-    }), saved, element('p', '文脈長はアプリ共通、方式とプリセットはルーム別。Layla本体の設定は変わりません。', 'character-muted'));
+    }), saved, element('p', '自動採用とプロンプトは変更時にルームへ保存します。文脈長はアプリ共通、方式とプリセットはルーム別。Layla本体の設定は変わりません。', 'character-muted'));
   settings.append(archive);
   node.append(phaseText, start, stream, warning, candidates);
 
@@ -174,7 +207,10 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     phase.hidden = label === '待機中';
     local.checked = service.authorized;
     local.disabled = service.running || service.blocked;
-    auto.disabled = service.running;
+    auto.checked = service.autoAccept(scope);
+    prompt.value = service.promptVersion(scope);
+    promptField.hidden = service.mode(scope) !== 'natural';
+    auto.disabled = prompt.disabled = service.running || pending || !!writing;
     stop.hidden = !current;
     stop.disabled = !current || current.phase === 'stopping' || current.phase === 'saving';
     start.disabled = pending || service.blocked || service.running;
@@ -294,5 +330,5 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     timeout = setTimeout(() => { timeout = undefined; refresh(); }, 65);
   });
   refresh();
-  return { node, refresh, settings, thoughtPolicy: () => service.thoughtPolicy(scope), ready: () => !pending && ready(), send, connected: service.connected, dispose: () => { disposed = true; unsubscribe(); clearTimeout(timeout); } };
+  return { node, refresh, settings, adoption, thoughtPolicy: () => service.thoughtPolicy(scope), ready, send, connected: service.connected, dispose: () => { disposed = true; unsubscribe(); clearTimeout(timeout); } };
 }

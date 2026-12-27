@@ -95,7 +95,8 @@ test('session confirmation is revocable and never persisted with room generation
   await restarted.open();
   const restored = build(restarted);
   assert.equal(restored.authorized, false);
-  assert.equal(restored.hasPolicy(scope), false);
+  assert.equal(restored.hasPolicy(scope), true);
+  assert.equal(restored.autoAccept(scope), true);
   assert.equal(restored.contextLength, 16384);
   assert.equal(restored.mode(scope), 'name');
   assert.equal(restored.mode({ roomId: 'other-room', branchId: 'other-root' }), 'number');

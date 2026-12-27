@@ -14,7 +14,7 @@ export type ComposerEvents = { confirmed: () => void; changed: (value: ComposerV
 
 export function renderComposer(service: Chat, session: DiagnosticSession, scope: ConversationScope, drafts: ChatDrafts, actors: Speaker[],
   initial: ComposerValue, events: ComposerEvents, generation: {
-    thoughtPolicy: () => 'P1' | 'P2'; connected: boolean; ready: () => boolean; send: (id: string) => void;
+    thoughtPolicy: () => 'P1' | 'P2'; connected: boolean; ready: () => Promise<boolean>; send: (id: string) => void;
   }) {
   const node = element('form', undefined, 'chat-composer');
   const speaker = element('select');
@@ -75,7 +75,6 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
   let sendAfterSave = false;
   const submit = async (send: boolean) => {
     if (busy || composing || (!pending && confirm.disabled)) return;
-    if (send && !generation.ready()) return;
     sendAfterSave = send;
     const data = read();
     const request = pending ?? { ...scope, id: crypto.randomUUID(), text: data.input, mode: data.mode, actorId: data.actorId };
@@ -83,6 +82,7 @@ export function renderComposer(service: Chat, session: DiagnosticSession, scope:
     drafts.pause(scope);
     refresh();
     try {
+      if (send && !await generation.ready()) return;
       await drafts.settle(scope);
       await session.exclusive(() => service.confirm(request));
       pending = undefined;

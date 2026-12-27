@@ -23,7 +23,7 @@ export function summaryFor(result: Assessment, prohibited: boolean) {
 }
 
 export function candidateReview(service: ChatGeneration, scope: ConversationScope, id: string, raw: string,
-  localConfirmed: () => boolean, run: Run, bubbles: BubbleView, details: HTMLDetailsElement) {
+  localConfirmed: () => Promise<boolean>, run: Run, bubbles: BubbleView, details: HTMLDetailsElement) {
   const section = element('div', undefined, 'candidate-review');
   const result = element('div');
   const editor = element('textarea');
@@ -36,9 +36,9 @@ export function candidateReview(service: ChatGeneration, scope: ConversationScop
   const discard = action('候補を破棄', () => {
     if (!editing.open || editor.value === raw || window.confirm('修正中の内容を破棄しますか？')) run(() => service.discard(scope, id));
   });
-  const retry = action('同じ入力で再試行', () => {
+  const retry = action('同じ入力で再試行', async () => {
     if (editing.open && editor.value !== raw && !window.confirm('修正中の内容を閉じて再試行しますか？')) return;
-    if (!localConfirmed()) return;
+    if (!await localConfirmed()) return;
     run(() => service.run(scope, service.authorized, service.offer(scope, id).targetId, id));
   });
   const reasons = element('div');

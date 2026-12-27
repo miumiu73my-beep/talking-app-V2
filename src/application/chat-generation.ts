@@ -1,5 +1,6 @@
 export { trialPrompt, concisePrompt } from '../llm/natural-dialogue.ts';
-import { revisedPrompt, trialPrompt } from '../llm/natural-dialogue.ts';
+import type { ChatPrompt } from '../core/domain/catalog.ts';
+import { trialPrompt } from '../llm/natural-dialogue.ts';
 import type { DialoguePrompt } from '../llm/natural-dialogue.ts';
 import { currentStop, chatStop } from '../core/domain/stop.ts';
 import type { StopVersion } from '../core/domain/stop.ts';
@@ -46,6 +47,30 @@ export class ChatGeneration {
     this.fixed.delete(scope.roomId);
   }
   private readonly qualities = new Map<string, QualitySettings>();
+  private readonly prompts = new Map<string, ChatPrompt>();
+  promptVersion(scope: ConversationScope) {
+    this.syncEpoch();
+    return this.prompts.get(scope.roomId) ?? this.options.promptVersion ?? trialPrompt;
+  }
+
+  // Interactive choices are written immediately. Trials use the in-memory setters only.
+  async saveChoice(scope: ConversationScope, choice: { autoAccept: boolean } | { promptVersion: ChatPrompt }) {
+    this.syncEpoch();
+    const room = this.saves.roomRecord(scope.roomId);
+    if (!room) throw new Error('ルームが見つかりません。');
+    const prior = this.saves.generationOptions();
+    const saved = prior?.rooms.find(row => row.roomId === scope.roomId);
+    const base = saved ?? { roomId: scope.roomId, format: this.options.defaultMode ?? 'number',
+      quality: initialQuality(room.snapshot.scenario) };
+    this.stageOptions({ ...base, ...choice }, prior?.context ?? defaultContext);
+    if ('autoAccept' in choice) this.setAutoAccept(scope, choice.autoAccept);
+    else {
+      this.prompts.set(scope.roomId, choice.promptVersion);
+      this.fixed.delete(scope.roomId);
+    }
+    await this.saves.flush();
+  }
+
   private readonly auto = new Map<string, boolean>();
   private local = false;
   get authorized() { this.syncEpoch(); return this.connected && this.local; }
@@ -56,18 +81,25 @@ export class ChatGeneration {
   hasPolicy(scope: ConversationScope) { this.syncEpoch(); return this.auto.has(scope.roomId); }
 
   async saveOptions(scope: ConversationScope) {
-    const options = { roomId: scope.roomId, format: this.mode(scope), quality: this.quality(scope),
-      thoughtPolicy: this.thoughtPolicy(scope) };
+    this.syncEpoch();
+    const promptVersion = this.prompts.get(scope.roomId);
+    this.stageOptions({ roomId: scope.roomId, format: this.mode(scope), quality: this.quality(scope),
+      thoughtPolicy: this.thoughtPolicy(scope),
+      ...(this.hasPolicy(scope) ? { autoAccept: this.autoAccept(scope) } : {}),
+      ...(promptVersion ? { promptVersion } : {}) }, this.limit);
+    await this.saves.flush();
+  }
+
+  private stageOptions(options: NonNullable<ReturnType<Saves['generationOptions']>>['rooms'][number], context: number) {
     const now = new Date().toISOString();
     this.saves.edit(data => {
       const prior = data.preferences.find(row => !row.deletedAt);
-      const rooms = prior?.generation?.rooms.filter(row => row.roomId !== scope.roomId) ?? [];
+      const rooms = prior?.generation?.rooms.filter(row => row.roomId !== options.roomId) ?? [];
       rooms.push(options);
-      const generation = { context: this.limit, rooms };
+      const generation = { context, rooms };
       if (prior) Object.assign(prior, { generation, updatedAt: touch(prior.updatedAt, now) });
       else data.preferences.push({ ...recordMeta(crypto.randomUUID(), now), appearance: 'system', replyLength: 'standard', generation });
     });
-    await this.saves.flush();
   }
   private limit = defaultContext;
   private epoch = -1;
@@ -114,7 +146,7 @@ export class ChatGeneration {
     this.syncEpoch();
     let fixed = this.fixed.get(scope.roomId);
     if (!fixed) {
-      fixed = fixedRoleplay(room.snapshot, 'headings', this.mode(scope), this.options.promptVersion ?? revisedPrompt);
+      fixed = fixedRoleplay(room.snapshot, 'headings', this.mode(scope), this.promptVersion(scope));
       if (this.fixed.size >= 8) {
         const oldest = this.fixed.keys().next().value;
         if (oldest !== undefined) this.fixed.delete(oldest);
@@ -140,11 +172,14 @@ export class ChatGeneration {
       this.modes.clear();
       this.thoughtPolicies.clear();
       this.auto.clear();
+      this.prompts.clear();
       this.qualities.clear();
       this.local = false;
       const options = this.saves.generationOptions();
       this.limit = options?.context ?? defaultContext;
       for (const row of options?.rooms ?? []) {
+        if (row.autoAccept !== undefined) this.auto.set(row.roomId, row.autoAccept);
+        if (row.promptVersion) this.prompts.set(row.roomId, row.promptVersion);
         if (row.thoughtPolicy) this.thoughtPolicies.set(row.roomId, row.thoughtPolicy);
         this.modes.set(row.roomId, row.format);
         this.qualities.set(row.roomId, row.quality);

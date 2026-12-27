@@ -210,7 +210,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       const generation = renderChatGeneration(service, generator, session, scope,
         { render: (row, segments) => renderSegments(row, segments, speakers, asset), forget }, () =>
         after === null && nearBottom() ? () => { log.scrollTop = log.scrollHeight; } : undefined, historyChanged);
-      menuContent.prepend(generation.settings);
+      menuContent.prepend(generation.adoption, generation.settings);
       log.append(generation.node);
       dispose = () => { thumbs.reset(); generation.dispose(); };
 
