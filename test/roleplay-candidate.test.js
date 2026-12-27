@@ -113,6 +113,8 @@ test('schema 5 request records survive migration unchanged but reject later form
   await start();
   const { data } = await disk.load();
   const v5 = { ...data, schemaVersion: 5 };
+  // Schema 5 predates D-3 budget telemetry. Keep its strict input shape.
+  for (const row of v5.generations) delete row.turn.usage;
   const { upgradeDataset } = await import('../src/core/domain/upgrade.ts');
   const { decodeDataset } = await import('../src/core/domain/validate.ts');
   const before = structuredClone(v5);
