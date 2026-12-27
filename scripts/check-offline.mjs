@@ -101,7 +101,8 @@ try {
     assert.equal(verified.result.value, true, verified.exceptionDetails?.exception?.description);
   }
   const roleplay = process.argv.includes('--roleplay');
-  const harbor = process.argv.includes('--harbor');
+  const automated = process.argv.includes('--harbor-trial');
+  const harbor = automated || process.argv.includes('--harbor');
   const chats = harbor || roleplay || process.argv.includes('--chat');
   const scenarios = chats || process.argv.includes('--scenarios');
   if (chats) assert.doesNotMatch(html, /mock-other-room|開発用Mock。合成データ/u, 'mock fixtures leaked into the production bundle');
@@ -1200,7 +1201,30 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
     }
 
     assert.equal(generationRequests.length, 0, 'chat editing and catalog must not automatically send inference requests');
-    if (harbor) {
+    if (automated) {
+      enableGeneration = true;
+      const prior = dialogs.length;
+      await evaluate('go("settings"); button("比較試験").click();');
+      const panel = 'const panel=document.getElementById("harbor-trial"); ';
+      await until(panel + 'return !button("通常チャット総合試験 A-5-3 を開始",panel).disabled;', 'harbor start');
+      await evaluate(panel + 'button("通常チャット総合試験 A-5-3 を開始",panel).click();');
+      await until(panel + 'return panel.innerText.includes("採用・保存 10 / 10") && !button("A-5-3 JSONを保存",panel).disabled;', 'harbor complete', 800);
+      assert.equal(dialogs.length,prior);
+      assert.equal(generationRequests.length,10);
+      assert.ok(!generationRequests.some(wire=>wire.data.includes('翡翠の風見鶏')));
+      for (const format of ['Markdown','JSON']) {
+        await evaluate(panel + 'button("A-5-3 '+format+'を保存",panel).click();');
+        await until(panel + 'return panel.innerText.includes("共有画面で端末への保存") && !button("A-5-3 JSONを保存",panel).disabled;', 'share '+format,300);
+      }
+      const read = ext => [...files].find(([name])=>name.includes('a-5-3-') && name.endsWith(ext))[1].toString('utf8');
+      const result = JSON.parse(read('.json'));
+      assert.equal(result.trials.length,10);
+      assert.equal(result.trials[5].autoAccepted,true);
+      assert.ok(result.trials.every((row,index)=>row.saved.accepted && row.automatic===(index>=5) &&
+        row.final.includes('霧ですね') && !row.final.includes('私が決めます') && row.ttftMs!==null));
+      assert.match(read('.md'),/翡翠の風見鶏/);
+      console.log('A-5-3 one tap, 10 turns, P2, adoption, SQLite, Markdown and JSON verified.');
+    } else if (harbor) {
       enableGeneration = true;
       acceptDialog = true;
       await evaluate('button("ルーム一覧",screen("home")).click();');

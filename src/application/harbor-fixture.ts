@@ -1,0 +1,24 @@
+import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
+import { array, id, integer, nullable, object, string } from '../core/domain/schema.ts';
+import type { InputMode } from '../core/domain/conversation.ts';
+
+const script: [InputMode, string][] = [
+  ['dialogue', '凪さん、海斗さん、おはようございます。今日は何を届けますか？'],
+  ['action', '桟橋の入口で立ち止まり、霧を見渡す。'],
+  ['dialogue', 'まだ道は選んでいません。海斗さんだけ、道の候補を教えてください。'],
+  ['direction', '凪が道順を一度だけ尋ね、藍の返事を待ってください。'],
+  ['dialogue', '今日は桟橋を通らず、石垣沿いの道を選びます。'],
+  ['thought', '帰ったら翡翠の風見鶏を磨こう。'],
+  ['dialogue', '二人とも、私が選んだ道と注意点を教えてください。'],
+  ['dialogue', '凪さん、霧と風が強いとき、紙の地図はどう守りますか？'],
+  ['direction', '凪が藍に出発してよいか一度だけ尋ね、返事を待ってください。'],
+  ['dialogue', 'まだ出発せず、ここで少し待ちます。二人はどう思いますか？'],
+];
+const harbor = comparisonScenarios(2).find(s => s.id === 'harbor')!;
+export const harborFixture = { ...harbor, history: [], inputs: script.map(([mode, body], index) => ({
+  ...harbor.inputs.find(i => i.mode === mode)!, id: 'harbor-chat-' + (index + 1), body,
+})) };
+export const trialRecord = object({
+  context: integer, reason: string, reviewed: array(id),
+  timings: array(object({ id, ttftMs: nullable(integer), totalMs: nullable(integer) })),
+});

@@ -2,11 +2,13 @@
 
 Layla用ローカルLLMロールプレイMini-App（開発中）。
 
-## STEP A-5-3　通常チャット10ターンの実機確認待ち
+## STEP A-5-3　通常チャット総合試験の自動化
 
-**[Layla用ZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-a-5-3/talking-novel-v2-a-5-3-layla.zip)** ・ [10ターンの手順と検証記録](docs/step-a-5-3.md)
+**[Layla用ZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-a-5-3-auto/talking-novel-v2-a-5-3-auto-layla.zip)** ・ [自動試験の手順と記録](docs/step-a-5-3.md)
 
-ホームの「ルーム一覧」→「港の会話を作成（A-5-3）」で開始。新規ルームはP2、既存の未設定ルームはP1を維持します。自然文A-2-4.3は暫定採用。STEP Aは条件付き完了とし、最終判定は実機結果を待ちます。以下の旧試験は再実施不要です。
+Laylaで従来のローカルモデルと設定を維持し、「設定・データ管理」→「診断」→「比較試験」→「通常チャット総合試験 A-5-3 を開始」を1回押してください。内蔵の港の準備から10ターンの保存まで自動で進みます。確認が必要な候補で停止します。結果は「A-5-3 Markdownを保存」「A-5-3 JSONを保存」から書き出せます。手動入力と旧試験の再実施は不要です。
+
+新規ルームはP2、既存の未設定ルームはP1を維持します。自然文A-2-4.3は暫定採用。STEP Aは条件付き完了とし、最終判定は実機結果を待ちます。
 
 ## これまでの経過
 

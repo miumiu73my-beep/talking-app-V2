@@ -1,3 +1,5 @@
+import { harborPanel } from './harbor-panel.ts';
+import type { HarborTrial } from '../application/harbor-trial.ts';
 import { isFinalTrial } from '../application/comparison-final.ts';
 import { isQuantizationTrial, isModelTrial, modelFiles, thinkingLabels } from '../application/comparison-model.ts';
 import { conditions } from '../application/comparison-plan.ts';
@@ -33,7 +35,7 @@ function verdict(result: TrialResult) {
   return [outcomes[result.outcome], ...((result.dynamic ?? result.privacy ?? result.suite)?.unquotedLines.length ? ['括弧なし台詞の疑い'] : []), ...(result.speakerAnalysis?.recoveredLines.length ? ['原文の書式ずれ・話者復元'] : []), ...result.issues.map(issue => issues[issue] ?? issue)].join(' ／ ');
 }
 
-export function renderComparison(session: DiagnosticSession, runner: ComparisonRunner | undefined, back: () => void) {
+export function renderComparison(session: DiagnosticSession, runner: ComparisonRunner | undefined, back: () => void, trial?: HarborTrial) {
   const runs = session.comparisons;
   const catalog = session.comparisonScenarios();
   const node = element('section', undefined, 'comparison character-workspace');
@@ -188,7 +190,8 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   const previousFormats = element('details');
   previousFormats.append(element('summary', '旧生成形式比較（番号・自然文）'), contrast.node);
   const report = element('div');
-  node.append(header, element('p', '合成シナリオ専用。連続会話と心の声比較の2件目は履歴を引き継ぎます。失敗も記録します。', 'character-muted'),
+  const normalPanel = harborPanel(session,trial,perform);
+  node.append(header, normalPanel.node, element('p', '合成シナリオ専用。連続会話と心の声比較の2件目は履歴を引き継ぎます。失敗も記録します。', 'character-muted'),
     models.node, priorTemperature, priorRange, privacy.node, suite.node, revisions.node, priorPrompts, priorMethods, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
@@ -222,6 +225,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const running = !!runner?.running;
     const { blocked, comparisonReload, comparisonRetry, storage } = session.state();
     const disabled = busy || !runner || !runs?.loaded || blocked || storage !== 'saved';
+    normalPanel.refresh(disabled,busy);
     const finished = !batch || batch.state === 'completed' || batch.state === 'ended';
     const done = batch?.results.length ?? 0;
     const total = batch?.steps.length ?? 0;

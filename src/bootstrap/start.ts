@@ -1,4 +1,4 @@
-import { ChatGeneration } from '../application/chat-generation.ts';
+import { ChatGeneration, normalOptions } from '../application/chat-generation.ts';
 import { mockChatServices } from './chat-mock.ts';
 import { Chat } from '../application/chat.ts';
 import { renderChat } from '../ui/chat-view.ts';
@@ -6,8 +6,7 @@ import { renderHome } from '../ui/home-view.ts';
 import type { ScreenId } from '../ui/startup-view.ts';
 import { ScenarioTransfer } from '../application/scenario-transfer.ts';
 import { renderScenarioTransfer } from '../ui/scenario-transfer-view.ts';
-import { trialPrompt } from '../application/chat-generation.ts';
-import { chatStop } from '../core/domain/stop.ts';
+import { HarborTrial } from '../application/harbor-trial.ts';
 import { Rooms } from '../application/rooms.ts';
 import { renderRooms } from '../ui/rooms-view.ts';
 import { Episodes } from '../application/episodes.ts';
@@ -54,7 +53,8 @@ export function start(root: HTMLElement): void {
   const images = new CharacterImages(saves, services.images, resizeRaster);
   const characters = renderCharacterCatalog(catalog, session, new Variants(saves),
     images, new CharacterTransfer(saves, catalog));
-  const comparison = renderComparison(session, comparisons && new ComparisonRunner(comparisons, services.llm), () => go('settings'));
+  const comparison = renderComparison(session, comparisons && new ComparisonRunner(comparisons, services.llm), () => go('settings'),
+    comparisons && new HarborTrial(comparisons, services.llm));
   const diagnostics = renderDiagnostics(session, () => go('comparison'));
   diagnostics.id = 'diagnostics';
   const data = renderDataTransfer(new DataTransfer(saves), session);
@@ -63,7 +63,7 @@ export function start(root: HTMLElement): void {
   const episodes = new Episodes(saves);
   const scenarioService = new Scenarios(saves);
   const roomService = new Rooms(saves);
-  const chat = renderChat(new Chat(saves), images, session, new ChatGeneration(generation, saves, { defaultMode: 'natural', promptVersion: trialPrompt, stopVersion: chatStop }), roomService,
+  const chat = renderChat(new Chat(saves), images, session, new ChatGeneration(generation, saves, normalOptions), roomService,
     () => go('scenarios', () => showRooms()), () => go('home'), target => go('settings', () => document.getElementById(target)?.scrollIntoView()));
   const rooms = renderRooms(roomService, scenarioService, session, id => {
     go('chat', () => chat.open(id));

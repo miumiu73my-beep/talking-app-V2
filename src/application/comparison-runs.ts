@@ -1,3 +1,5 @@
+import { harborFixture, trialRecord } from './harbor-fixture.ts';
+import { defaultContext } from '../llm/context-budget.ts';
 import { adjustedReview } from './comparison-adjustment.ts';
 import { generalSteps, conversation, followingLines, isFinalTrial, r11Trial } from './comparison-final.ts';
 import { isModelTrial, modelCheck } from './comparison-model.ts';
@@ -15,7 +17,7 @@ import { encode, encodeJournal, JournalReplay } from '../core/domain/changes.ts'
 import { inputModes } from '../core/domain/conversation.ts';
 import { dataset } from '../core/domain/dataset.ts';
 import { array, id, integer, object, oneOf, text } from '../core/domain/schema.ts';
-import type { Shape } from '../core/domain/schema.ts';
+import type { Rule, Shape } from '../core/domain/schema.ts';
 import { decodeDataset } from '../core/domain/validate.ts';
 import { comparisonInput } from '../diagnostics/comparison-schema.ts';
 import { comparisonScenarios } from '../diagnostics/comparison-scenarios.ts';
@@ -27,14 +29,19 @@ import { StorageConflict } from './ports/storage.ts';
 import { Saves } from './saves.ts';
 
 const progress = object({ inputId: id, repetition: integer, state: oneOf('ready', 'paused', 'completed') });
-const run = object({ roomId: id, branchId: id, scenarioId: id, scenarioVersion: integer,
-  inputs: array(comparisonInput), criteria: array(text), progress, data: dataset });
+const fields = { roomId: id, branchId: id, scenarioId: id, scenarioVersion: integer,
+  inputs: array(comparisonInput), criteria: array(text), progress, data: dataset };
+const classic = object(fields);
+const automated = object({ ...fields, normal: trialRecord });
+const run: Rule<Shape<typeof classic> & { normal?: Shape<typeof trialRecord> }> =
+  (value): value is Shape<typeof run> => classic(value) || automated(value);
 const legacy = object({ version: oneOf(1), runs: array(run) });
 const previous = object({ version: oneOf(2), runs: array(run), batches: array(oldBatch) });
 const v3 = object({ version: oneOf(3), runs: array(run), batches: array(v3Batch), ratings: array(ratingRule) });
 const v4 = object({ version: oneOf(4), runs: array(run), batches: array(v4Batch), ratings: array(ratingRule) });
 const archive = object({ version: oneOf(5), runs: array(run), batches: array(batchRule), ratings: array(ratingRule) });
 type Run = Shape<typeof run>;
+export type HarborRun = Run & { normal: Shape<typeof trialRecord> };
 type Progress = Shape<typeof progress>;
 
 function decode(payload: string) {
@@ -62,7 +69,10 @@ function decode(payload: string) {
     const user = room?.snapshot.cast.find(member => member.control === 'user-only');
     if (rooms.has(item.roomId) || data.rooms.length !== 1 || room?.id !== item.roomId || room.activeBranchId !== item.branchId ||
         !user || item.scenarioVersion < 1 || !item.criteria.length || item.progress.repetition < 1 ||
-        (continuous.has(item.roomId) ? item.inputs.length !== conversation.inputs.length :
+        (item.normal ? item.scenarioId !== 'harbor' || room.defaultThought !== 'P2' ||
+          item.inputs.length !== harborFixture.inputs.length || item.inputs.some((input,i) =>
+            input.body !== harborFixture.inputs[i]?.body || input.mode !== harborFixture.inputs[i]?.mode) :
+          continuous.has(item.roomId) ? item.inputs.length !== conversation.inputs.length :
           item.inputs.length !== inputModes.length || new Set(item.inputs.map(row => row.mode)).size !== inputModes.length) ||
         !item.inputs.some(row => row.id === item.progress.inputId) ||
         new Set(item.inputs.map(row => row.id)).size !== item.inputs.length ||
@@ -182,6 +192,44 @@ export class ComparisonRuns {
     return this.exclusive(async () => {
       if (this.pending) await this.commitPending(decode(this.pending.payload));
     }, true);
+  }
+
+  harborHistory() {
+    if (!this.loaded) return [];
+    return this.current().filter((r): r is HarborRun => !!r.normal).map(r => ({
+      id: r.roomId, date: r.data.rooms[0]!.createdAt, count: r.data.messages.filter(m => m.origin === 'ai').length,
+    })).reverse();
+  }
+
+  harbor(id: string): HarborRun {
+    const row = this.read(id);
+    if (!row.normal) throw new Error('通常チャット総合試験が見つかりません。');
+    return { ...row, normal: row.normal };
+  }
+
+  createHarbor() {
+    return this.exclusive(async () => {
+      const room = comparisonRoom(harborFixture, 'natural');
+      room.data.rooms[0]!.defaultThought = 'P2';
+      const entry: HarborRun = { ...room,
+        normal: { context: this.normal.generationOptions()?.context ?? defaultContext, reason: '', timings: [], reviewed: [] },
+        progress: { inputId: room.inputs[0]!.id, repetition: 1, state: 'ready' } };
+      await this.save([...this.current(), entry]);
+      return room.roomId;
+    });
+  }
+
+  playHarbor(id: string, work: (saves: Saves, room: HarborRun) => Promise<void>) {
+    return this.exclusive(async () => {
+      const room = this.harbor(id);
+      await this.useRoom(id, async saves => {
+        await work(saves, room);
+      }, undefined, room);
+      // Accepted messages and timing are already durable in the same commit.
+      if (this.harbor(id).normal.reason !== room.normal.reason) {
+        await this.save(this.current().map(r => r.roomId === id ? room : r));
+      }
+    });
   }
 
   create(scenarioId: string) {
@@ -443,7 +491,7 @@ export class ComparisonRuns {
   }
 
   private standalone(roomId: string) {
-    if (this.batches.some(plan => plan.steps.some(step => step.roomId === roomId))) {
+    if (this.current().some(r => r.roomId === roomId && r.normal) || this.batches.some(plan => plan.steps.some(step => step.roomId === roomId))) {
       throw new Error('試験中の設定は変更できません。');
     }
   }
@@ -458,8 +506,8 @@ export class ComparisonRuns {
   }
 
   private async useRoom<T>(roomId: string,
-    use: (saves: Saves, scope: { roomId: string; branchId: string }) => Promise<T>, writes?: number[]) {
-    const item = this.read(roomId);
+    use: (saves: Saves, scope: { roomId: string; branchId: string }) => Promise<T>, writes?: number[], harbor?: HarborRun) {
+    const item = harbor ?? this.read(roomId);
     let live = true;
     const saves = new Saves({
       load: async () => ({ revision: this.revision, data: item.data }),
@@ -469,6 +517,12 @@ export class ComparisonRuns {
         const replay = new JournalReplay(item.data);
         replay.apply(JSON.parse(encodeJournal(batch.changes)));
         const next = replay.read();
+        if (harbor) {
+          const count = next.messages.filter(m => m.origin === 'ai').length;
+          const complete = count === harbor.inputs.length;
+          harbor.progress = { inputId: harbor.inputs[complete ? count - 1 : count]!.id,
+            repetition: 1, state: complete ? 'completed' : 'paused' };
+        }
         await this.save(this.current().map(row => row.roomId === roomId ? { ...item, data: next } : row), batch.operationId);
         writes?.push(performance.now() - started);
         item.data = next;

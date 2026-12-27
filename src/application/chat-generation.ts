@@ -1,7 +1,7 @@
 export { trialPrompt, concisePrompt } from '../llm/natural-dialogue.ts';
-import { revisedPrompt } from '../llm/natural-dialogue.ts';
+import { revisedPrompt, trialPrompt } from '../llm/natural-dialogue.ts';
 import type { DialoguePrompt } from '../llm/natural-dialogue.ts';
-import { currentStop } from '../core/domain/stop.ts';
+import { currentStop, chatStop } from '../core/domain/stop.ts';
 import type { StopVersion } from '../core/domain/stop.ts';
 import { replyTarget } from '../llm/turn-stop.ts';
 import { recordMeta, touch } from './catalog-record.ts';
@@ -25,6 +25,8 @@ import type { Saves } from './saves.ts';
 import type { ThoughtPolicy } from '../core/domain/thought-policy.ts';
 
 type GenerationOptions = { thoughtPolicy?: ThoughtPolicy; promptVersion?: DialoguePrompt; defaultMode?: PromptMode; inputVersion?: InputVersion; stopVersion?: StopVersion };
+
+export const normalOptions = { defaultMode: 'natural', promptVersion: trialPrompt, stopVersion: chatStop } as const;
 
 export class ChatGeneration {
   private readonly thoughtPolicies = new Map<string, ThoughtPolicy>();
@@ -186,11 +188,14 @@ export class ChatGeneration {
       thoughtPolicy: this.thoughtPolicy(scope), comparison: { variant: this.mode(scope), preset: this.quality(scope).preset },
       ...(plan.stop ? { stop: plan.stop } : {}), format: outputFormat(this.mode(scope)), links: plan.links, prompt: plan.parts, promptBuildMs, ...(retryId === undefined ? {} : { retryId }) });
     if (candidate.nativeEnd === 'unknown' || candidate.state === 'failed') this.local = false;
-    if (automatic && this.autoAccept(scope) && candidate.state === 'completed') {
-      const assessment = this.review(scope, candidate.id);
-      if (!assessment.blocked && !assessment.warning) await this.accept(scope, candidate.id);
-    }
+    if (automatic && candidate.state === 'completed') await this.tryAutoAccept(scope, candidate.id);
     return candidate;
+  }
+
+  async tryAutoAccept(scope: ConversationScope, id: string) {
+    if (!this.autoAccept(scope)) return;
+    const assessment = this.review(scope, id);
+    if (!assessment.blocked && !assessment.warning) await this.accept(scope, id);
   }
 
   autoAccept(scope: ConversationScope) { this.syncEpoch(); return this.auto.get(scope.roomId) ?? false; }
