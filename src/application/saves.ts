@@ -1,5 +1,6 @@
 import { validateTurnLinks } from '../core/domain/validate-conversation.ts';
 import { sameTurnBasis, sentInputRecords } from '../chat/turns.ts';
+import { previousChatStop } from '../core/domain/stop.ts';
 import { checkCandidate } from '../llm/chat-candidate.ts';
 import { prepareInput } from '../chat/composer.ts';
 import { draft as draftRule, generation as generationRule, message as messageRule } from '../core/domain/conversation.ts';
@@ -113,12 +114,20 @@ export class Saves {
       row.branchId === scope.branchId && row.deletedAt === null);
     if (!item?.turn) throw new Error('対象の生成候補がありません。');
     const ids = new Set(item.turn.inputs.map(input => input.messageId));
-    const basis = new Set(item.turn.basis);
-    const visible = this.current.messages.filter(m => basis.has(m.id) && m.origin === 'user' &&
-      m.composition?.mode !== 'thought' && m.composition?.mode !== 'direction');
+    const byId = new Map(this.current.messages.map(m=>[m.id,m]));
+    const publicInputs = item.turn.basis.map(key=>byId.get(key)).filter((m): m is Message =>
+      m?.origin === 'user' && m.composition?.mode !== 'thought');
+    const visible = publicInputs.filter(m=>m.composition?.mode !== 'direction');
     const publicText = (row: Message) => row.display.filter(p => p.kind !== 'thought').map(p => p.text);
     const current = visible.filter(m => ids.has(m.id) && m.composition?.mode !== 'action').flatMap(publicText);
-    return { item, userText: visible.flatMap(publicText), current };
+    const active = publicInputs.filter(m=>ids.has(m.id));
+    const context = {
+      legacy:item.stop?.version === previousChatStop,
+      evidence:visible.flatMap(m=>publicText(m).map(body=>({ actorId:m.composition?.actorId ?? null, body }))),
+      input:active.flatMap(publicText).join('\n'),
+      wait:active.some(m=>m.composition?.mode === 'direction' && publicText(m).some(t=>/(?:返事|返答|判断|選択|合図|反応)を待/u.test(t))),
+    };
+    return { item, userText: visible.flatMap(publicText), current, context };
   }
 
   uncommittedReplies(scope: ConversationScope): Set<string> {
@@ -163,7 +172,7 @@ export class Saves {
   }
 
   async resolveRoleplay(scope: ConversationScope, id: string, reply?: { revised?: string | undefined; confirmedWarning: boolean }) {
-    const { item, userText } = this.roleplayCandidate(scope, id);
+    const { item, userText, context: review } = this.roleplayCandidate(scope, id);
     const turn = item.turn;
     if (!turn || this.status !== 'saved' || this.generating || turn.resolution !== 'open' ||
         ['pending', 'streaming'].includes(item.state)) throw new Error('この候補は現在処理できません。');
@@ -179,12 +188,12 @@ export class Saves {
         throw new Error('会話の内容または末尾が変更されたか、候補を採用できない状態です。');
       }
       const room = this.requireChatTarget(scope);
-      const original = checkCandidate(room.snapshot, item.audit?.restored ?? item.stop?.kept ?? item.raw, true, userText, turn.format);
+      const original = checkCandidate(room.snapshot, item.audit?.restored ?? item.stop?.kept ?? item.raw, true, userText, turn.format, review);
       if (original.issues.some(issue => issue.kind === 'control')) {
         throw new Error('明確な操作権違反がある候補は採用できません。再試行または破棄してください。');
       }
       const content = reply.revised ?? item.audit?.restored ?? item.stop?.kept ?? item.raw;
-      const assessment = reply.revised === undefined ? original : checkCandidate(room.snapshot, content, true, userText, turn.format);
+      const assessment = reply.revised === undefined ? original : checkCandidate(room.snapshot, content, true, userText, turn.format, review);
       if (assessment.blocked || (assessment.warning && !reply.confirmedWarning)) {
         throw new Error('出力形式、操作権、警告の有無を確認してください。');
       }

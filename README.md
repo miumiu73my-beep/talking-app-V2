@@ -2,7 +2,13 @@
 
 Layla用ローカルLLMロールプレイMini-App（開発中）。
 
-## STEP D-1　日常会話の操作を減らす
+## STEP D-2　操作権・返答待ち・指定話者の判定
+
+**[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-d-2/talking-novel-v2-d-2-layla.zip)** ・ [変更点と回帰検査](docs/step-d-2.md)
+
+通常チャットで、公開入力で選んだ道への言及と新しい行動の代筆を区別します。疑問符がない質問や「海斗さんだけ」のような話者指定も検査します。警告がある候補は自動採用を保留し、明確な操作権違反は採用できません。実機原本は未照合で、抜粋と模擬Laylaで確認しました。
+
+## 旧版 STEP D-1　日常会話の操作を減らす
 
 **[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-d-1/talking-novel-v2-d-1-layla.zip)** ・ [使い方と検証記録](docs/step-d-1.md)
 

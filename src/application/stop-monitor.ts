@@ -1,5 +1,5 @@
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
-import { chatStop, focusStop } from '../core/domain/stop.ts';
+import { chatStop, previousChatStop, focusStop } from '../core/domain/stop.ts';
 import type { StopRecord, StopVersion } from '../core/domain/stop.ts';
 import { TurnStop } from '../llm/turn-stop.ts';
 import type { StreamResult } from './ports/llm.ts';
@@ -19,7 +19,8 @@ export class StopMonitor {
 
   constructor(snapshot: RoomSnapshot, options: StopOptions, date: () => string) {
     this.version = options.version;
-    this.policy = options.version === 'R11' ? null : new TurnStop(snapshot, options.target, options.wait, options.version === focusStop || options.version === chatStop, options.version === chatStop);
+    const chat = options.version === chatStop || options.version === previousChatStop;
+    this.policy = options.version === 'R11' ? null : new TurnStop(snapshot, options.target, options.wait, options.version === focusStop || chat, chat, options.version === chatStop);
     this.date = date;
   }
 

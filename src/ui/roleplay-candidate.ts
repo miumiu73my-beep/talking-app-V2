@@ -19,6 +19,8 @@ export function summaryFor(result: Assessment, prohibited: boolean) {
   if (result.issues.some(x => x.kind === 'language')) return '外国語の可能性があります。原文を確認してください。';
   if (result.blocked) return '形式や話者を特定できない箇所があります。';
   if (result.issues.some(x => x.kind === 'suspect')) return 'ユーザー担当などの反応を代筆した可能性があります。';
+  const detail = result.issues.find(x => x.detail)?.detail;
+  if (detail) return detail;
   return result.warning ? '反復や展開の長さを確認してください。' : '';
 }
 
@@ -69,7 +71,7 @@ export function candidateReview(service: ChatGeneration, scope: ConversationScop
         const more = action('次の判定を表示', () => page());
         function page() {
           for (const issue of value.issues.slice(index, index + 40)) {
-            list.append(element('li', issue.line + '行目 ／ ' + issueLabels[issue.kind] + ' ／ ' + issue.text, 'chat-text'));
+            list.append(element('li', issue.line + '行目 ／ ' + (issue.detail ?? issueLabels[issue.kind]) + ' ／ ' + issue.text, 'chat-text'));
           }
           index += 40;
           more.hidden = index >= value.issues.length;

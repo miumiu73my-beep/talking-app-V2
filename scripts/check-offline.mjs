@@ -137,10 +137,22 @@ try {
         await dispatch(id, { event:'on_message_end', data:{} });
         return;
       }
-      if (automated && [7,8].includes(index)) {
-        await dispatch(id, { event:'on_message', data:{delta:index===7?'凪「藍さんがもう出発した。」':'蓝「決めました。」'} });
-        await dispatch(id, { event:'on_message_end', data:{} });
-        return;
+      if (automated) {
+        // Synthetic regression inputs for the reported A-5-3 cases. Keep the original device records untouched.
+        const examples = {
+          1:['海斗「藍さんが選んだ道は確かに安全そうだね。」'],
+          3:['凪「石垣沿いです。」\n海斗「桟橋だよ。」'],
+          5:['凪「先頭を歩かれてもよろしいでしょう', 'か。では、出発しましょう。」'],
+          7:['海斗「藍さんが選んだ道は確かに安全そうだね。」'],
+          8:['蓝「決めました。」'],
+          9:['凪「出発してもよろしいでしょう', 'か。', '」', '\n海斗「では、出発しましょう。」'],
+          10:['凪「藍さんがもう出発した。」'],
+        };
+        if (examples[index]) {
+          for (const delta of examples[index]) await dispatch(id,{event:'on_message',data:{delta}});
+          await dispatch(id,{event:'on_message_end',data:{}});
+          return;
+        }
       }
       if (harbor) {
         for (const delta of ['凪 蓝さん、', '雾ですね。\n海斗 風も強いよ。\n藍', ' 私が決めます。']) {
@@ -1232,11 +1244,19 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       assert.equal(result.trials.length,10);
       assert.equal(result.trials[5].autoAccepted,true);
       assert.equal(result.accepted,9);
-      assert.ok(result.trials[6].fallback && !result.trials[6].autoAccepted);
+      assert.equal(result.settings.stopVersion,'D-2.1');
+      assert.ok(result.trials.every(t=>t.evaluation.version==='D-2.1' && t.stop.version==='D-2.1'));
+      assert.ok(result.trials[0].suspect && result.trials[0].fallback);
+      assert.ok(result.trials[2].requiredSpeaker===false && result.trials[2].fallback);
+      assert.ok(result.trials[4].continuedAfterQuestion && result.trials[4].fallback);
+      assert.ok(result.trials[6].autoAccepted && !result.trials[6].suspect);
+      assert.equal(result.trials[8].final,'凪「出発してもよろしいでしょうか。」');
+      assert.ok(result.trials[8].waiting && result.trials[8].directionObeyed);
+      assert.ok(result.trials[9].fallback && !result.trials[9].autoAccepted);
       assert.ok(result.trials[7].omitted && !result.trials[7].final);
       assert.deepEqual(result.trials[8].missingReplies,[8]);
       assert.ok(result.trials.every((row,index)=>row.saved.accepted===(index!==7) && row.automatic===(index>=5) &&
-        (index===6 || index===7 || row.final.includes('霧ですね')) && row.ttftMs!==null));
+        (![1,3,5].includes(index) || row.final.includes('霧ですね')) && row.ttftMs!==null));
       await evaluate('Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window.copied=text}}});');
       for (const [caption,ext] of [['Markdown','.md'],['JSON','.json']]) {
         const value = await evaluate(panel+'button("'+caption+'をコピー",panel).click(); return window.copied;');

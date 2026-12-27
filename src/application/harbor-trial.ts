@@ -5,6 +5,8 @@ import { Generate } from './generate.ts';
 import type { ComparisonRuns, HarborRun } from './comparison-runs.ts';
 import type { LlmPort } from './ports/llm.ts';
 import type { Saves } from './saves.ts';
+import { previousChatStop } from '../core/domain/stop.ts';
+import { reviewContext } from './chat-evaluation.ts';
 import { checkCandidate } from '../llm/chat-candidate.ts';
 
 export function progressOf(room: HarborRun) {
@@ -18,9 +20,10 @@ export function progressOf(room: HarborRun) {
 
 export function assessment(room: HarborRun, index: number, id: string) {
   const g = room.data.generations.find(row => row.id === id)!;
-  const visible = room.inputs.slice(0,index + 1).filter(i => i.mode !== 'direction' && i.mode !== 'thought').map(i => i.body);
+  const context = reviewContext(room.inputs[index]!,room.inputs.slice(0,index),g.stop?.version === previousChatStop);
+  const visible = context.evidence.map(i=>i.body);
   return checkCandidate(room.data.rooms[0]!.snapshot, g.audit?.restored ?? g.stop?.kept ?? g.raw,
-    g.state === 'completed' && g.nativeEnd === 'confirmed', visible, 3);
+    g.state === 'completed' && g.nativeEnd === 'confirmed', visible, 3, context);
 }
 
 export const reasons = {

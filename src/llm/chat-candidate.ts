@@ -6,6 +6,10 @@ import { parseRoleplay } from './roleplay-output.ts';
 import type { OutputFormat } from './roleplay-output.ts';
 import { labelledSpeech, speechLabels } from './speech-labels.ts';
 
+import { onlySpeaker, replyCheck } from './reply-check.ts';
+import type { Evidence } from './choice-evidence.ts';
+
+export type ReviewContext = { legacy?: boolean; evidence?: Evidence[]; input?: string; wait?: boolean };
 const replacements: Record<string,string> = { 蓝:'藍', 雾:'霧', 纸:'紙', 风:'風' };
 const foreign = /[语们吗这说话对为让过从]|中国語|中文|外国語|固有名詞|https?:/u;
 const compact = (s: string) => normalizeLabel(s).replace(/[\s「」『』。!?、…]/gu, '');
@@ -53,8 +57,23 @@ export function prepareCandidate(snapshot: RoomSnapshot, kept: string, raw: stri
     rawLanguage: /[蓝雾纸风语们吗这说话对为让过从]/u.test(raw) };
 }
 
-export function checkCandidate(snapshot: RoomSnapshot, text: string, complete: boolean, visible: string[], format: OutputFormat) {
-  const result = assessParsed(snapshot, parseRoleplay(snapshot,text,complete,format),visible,format,true);
+export function checkCandidate(snapshot: RoomSnapshot, text: string, complete: boolean, visible: string[], format: OutputFormat, context: ReviewContext = {}) {
+  const daily = !context.legacy && format === 3;
+  const evidence = daily ? context.evidence ?? visible.map(body=>({ actorId:null, body })) : undefined;
+  const result = assessParsed(snapshot, parseRoleplay(snapshot,text,complete,format),visible,format,true,evidence);
+  if (daily) {
+    const reply = replyCheck(snapshot,result.items,context.wait ?? false);
+    const requested = onlySpeaker(snapshot,context.input ?? '');
+    const wrong = requested && result.items.find(r=>r.part.kind === 'dialogue' && r.part.speakerId !== requested);
+    const warn = (line: number, detail: string) => {
+      result.issues.push({ kind:'pace', line, text:text.split('\n')[line-1] ?? text, detail });
+      result.warning = true;
+    };
+    if (reply.continued) warn(reply.line,'質問の後、返答を待たずに進んだ可能性があります。');
+    if (wrong || (requested && !result.items.some(r=>r.part.kind === 'dialogue'))) {
+      warn(wrong ? wrong.line : 1,'指定した人物だけが答えているか確認してください。');
+    }
+  }
   for (const row of labelledSpeech(speechLabels(snapshot),text,true,true)) {
     if (row.user && !result.issues.some(i => i.kind === 'control' && i.line === row.line)) {
       result.issues.push({ kind:'control', line:row.line, text:row.body });
@@ -79,9 +98,9 @@ export function checkCandidate(snapshot: RoomSnapshot, text: string, complete: b
   return result;
 }
 
-export function analyzeSource(snapshot: RoomSnapshot, raw: string, visible: string[]) {
+export function analyzeSource(snapshot: RoomSnapshot, raw: string, visible: string[], context: ReviewContext = {}) {
   const { rows, restored } = restoreSpeech(snapshot,raw);
-  const source = checkCandidate(snapshot,restored,true,visible,3);
+  const source = checkCandidate(snapshot,restored,true,visible,3,context);
   const analysis = speakerAnalysis(source);
   const bare = rows.filter(r => !r.quoted).map(r => r.line);
   const unknown = raw.split('\n').some((line,i) => !rows.some(r => r.line === i+1 || r.endLine === i+1) &&

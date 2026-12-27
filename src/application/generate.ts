@@ -1,5 +1,5 @@
 import { analyzeSource, prepareCandidate, checkCandidate } from '../llm/chat-candidate.ts';
-import { chatStop } from '../core/domain/stop.ts';
+import { chatStop, previousChatStop } from '../core/domain/stop.ts';
 import { StopMonitor } from './stop-monitor.ts';
 import type { StopOptions } from './stop-monitor.ts';
 import type { Comparison } from '../diagnostics/metrics.ts';
@@ -267,15 +267,15 @@ export class Generate {
       try {
         let comparison: Comparison | undefined;
         if (input.comparison && snapshot && active.parser && outcome === 'completed') {
-          const { userText, current } = this.saves.roleplayCandidate(input, generation.id);
-          if (generation.stop?.version === chatStop) {
+          const { userText, current, context } = this.saves.roleplayCandidate(input, generation.id);
+          if (generation.stop?.version === chatStop || generation.stop?.version === previousChatStop) {
             generation.audit = prepareCandidate(snapshot, generation.stop.kept, generation.raw, current);
           }
-          const result = generation.audit ? checkCandidate(snapshot, generation.audit.restored, true, userText, 3)
+          const result = generation.audit ? checkCandidate(snapshot, generation.audit.restored, true, userText, 3, context)
             : assessParsed(snapshot, active.parser.finish(true), userText, input.format ?? 1);
           if (generation.stop && input.format === 3) {
             // The streaming preview can be a shortened prefix. Score the received original separately.
-            generation.speakerAnalysis = generation.audit ? analyzeSource(snapshot,generation.raw,userText).analysis : speakerAnalysis(generation.stop.kept === generation.raw ? result :
+            generation.speakerAnalysis = generation.audit ? analyzeSource(snapshot,generation.raw,userText,context).analysis : speakerAnalysis(generation.stop.kept === generation.raw ? result :
               assessRoleplay(snapshot, generation.raw, true, userText, 3));
           }
           const kinds = new Set(result.issues.map(issue => issue.kind));

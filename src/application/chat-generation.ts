@@ -240,11 +240,11 @@ export class ChatGeneration {
   }
 
   review(scope: ConversationScope, id: string, revised?: string) {
-    const { item, userText } = this.saves.roleplayCandidate(scope, id);
+    const { item, userText, context } = this.saves.roleplayCandidate(scope, id);
     const room = this.saves.roomRecord(scope.roomId);
     if (!room || !item.turn) throw new Error('この候補の解析形式には対応していません。');
     const complete = item.state === 'completed' && item.nativeEnd === 'confirmed';
-    return checkCandidate(room.snapshot, revised ?? item.audit?.restored ?? item.stop?.kept ?? item.raw, complete, userText, item.turn.format);
+    return checkCandidate(room.snapshot, revised ?? item.audit?.restored ?? item.stop?.kept ?? item.raw, complete, userText, item.turn.format, context);
   }
 
   async accept(scope: ConversationScope, id: string, revised?: string, confirmedWarning = false) {

@@ -128,3 +128,25 @@ test('previous A-5-3 partial archive opens and replays without changing original
   assert.equal(harborFile(runs.harbor(id),'json').content,json);
   assert.equal(env.requests.length,2);
 });
+
+test('D-2 preserves the A-5-3.1 export and replays the same raw text separately',async()=>{
+  const env=await setup(n=>n===7?'海斗「藍さんが選んだ道は確かに安全そうだね。」':'凪「霧が濃いです。」');
+  let id;
+  await env.trial.play(undefined,key=>{id=key;});
+  const legacy=structuredClone(env.runs.harbor(id));
+  // Emulate the old record format only for rows without a stop or any discarded suffix.
+  for(const g of legacy.data.generations){
+    assert.equal(g.stop.decision,null);
+    g.stop.version='A-5-3.1';
+  }
+  legacy.normal.fallback=[legacy.data.generations[6].id];
+  const before=structuredClone(legacy);
+  const report=JSON.parse(harborFile(legacy,'json').content);
+  assert.equal(report.settings.stopVersion,'A-5-3.1');
+  assert.equal(report.trials[6].suspect,true);
+  const {replayHarbor}=await import('../scripts/replay-harbor.mjs');
+  const row=replayHarbor(report)[6];
+  assert.equal(row.original.version,'A-5-3.1');
+  assert.ok(row.original.suspect && !row.replay.suspect);
+  assert.deepEqual(legacy,before);
+});

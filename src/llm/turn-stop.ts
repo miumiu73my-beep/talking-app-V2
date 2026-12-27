@@ -1,8 +1,7 @@
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
-import { aiCanControl } from '../core/domain/cast-rules.ts';
 import { normalizeLabel } from '../core/domain/speaker-codes.ts';
 import { labelledSpeech, speechLabels } from './speech-labels.ts';
-import { dialogueNames } from './natural-dialogue.ts';
+import { inspectSpeech, audience } from './reply-check.ts';
 import type { QualitySettings } from './quality-preset.ts';
 import type { PromptInput } from './roleplay-prompt.ts';
 
@@ -41,12 +40,13 @@ function wantsReply(speech: string, users: string[], actors: string[], direct: b
 
 // Consume each code point once. Offsets for slicing are UTF-16 offsets, budgets count code points.
 export class TurnStop {
-  private readonly users: string[] = [];
-  private readonly actors: string[] = [];
+  private readonly users: string[];
+  private readonly actors: string[];
   private readonly target: number | null;
   private readonly direct: boolean;
   private readonly labels?: ReturnType<typeof speechLabels>;
   private readonly modern: boolean;
+  private readonly daily: boolean;
   private labelStart = 0;
   private lineStart = 0;
   private offset = 0;
@@ -59,16 +59,21 @@ export class TurnStop {
   private lastBoundary = 0;
   cut: Cut | null = null;
 
-  constructor(snapshot: RoomSnapshot, target: number | null, waitInstruction = false, focus = false, modern = false) {
+  constructor(snapshot: RoomSnapshot, target: number | null, waitInstruction = false, focus = false, modern = false, daily = modern) {
+    this.daily = daily;
     this.modern = modern;
     if (focus) this.labels = speechLabels(snapshot);
     this.target = target;
-    this.direct = waitInstruction || snapshot.cast.filter(m => aiCanControl(m.control)).length === 1;
-    for (const [name, id] of dialogueNames(snapshot).speakers) {
-      const role = snapshot.cast.find(row => row.characterId === id)?.control;
-      if (role === 'user-only') this.users.push(name);
-      if (aiCanControl(role)) this.actors.push(name);
-    }
+    const cast = audience(snapshot,waitInstruction);
+    this.users = cast.users;
+    this.actors = cast.actors;
+    this.direct = cast.direct;
+  }
+
+  private wantsReply(body: string) {
+    if (!this.daily) return wantsReply(body, this.users, this.actors, this.direct, this.modern);
+    const reply = inspectSpeech(body,{ users:this.users, actors:this.actors, direct:this.direct });
+    return reply.waiting;
   }
 
   private checkLine(raw: string, end: number) {
@@ -77,7 +82,7 @@ export class TurnStop {
       const row = labelledSpeech(this.labels, raw.slice(this.labelStart, end), true, true).pop();
       if (!row || this.labelStart + row.start < this.lineStart && row.endLine !== raw.slice(this.labelStart, end).split('\n').length) return false;
       if (row.user) this.cut = { reason: 'user-line', end: raw.slice(0, this.labelStart + row.start).trimEnd().length };
-      else if (!row.quoted && wantsReply(row.body, this.users, this.actors, this.direct, true))
+      else if (!row.quoted && this.wantsReply(row.body))
         this.cut = { reason: 'wait', end };
       return !!this.cut;
     }
@@ -118,7 +123,7 @@ export class TurnStop {
         }
       }
       const closed = (ch === '」' || ch === '』') && this.depth > 0 && --this.depth === 0;
-      if (closed && this.actor && wantsReply(raw.slice(this.open, this.offset - 1), this.users, this.actors, this.direct, this.modern)) {
+      if (closed && this.actor && this.wantsReply(raw.slice(this.open, this.offset - 1))) {
         this.cut = { reason: 'wait', end: this.offset };
         break;
       }

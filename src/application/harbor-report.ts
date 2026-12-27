@@ -2,6 +2,7 @@ import type { HarborRun } from './comparison-runs.ts';
 import type { TextFile } from './ports/text-export.ts';
 import { inputNames } from './comparison-report.ts';
 import { normalOptions } from './chat-generation.ts';
+import { previousChatStop } from '../core/domain/stop.ts';
 import { chatEvaluation } from './chat-evaluation.ts';
 import { harborFixture } from './harbor-fixture.ts';
 import { assessment, progressOf, reasons } from './harbor-trial.ts';
@@ -29,7 +30,7 @@ export function harborReport(room: HarborRun) {
       const decision = omitted ? '採用拒否・応答を履歴から除外' : final ? fallback ? '参考警告・試験専用手動採用' : reviewed ? '警告確認後に手動採用' : automatic ? '自動採用' : '手動採用処理' :
         !g ? '入力のみ保存' : g.state !== 'completed' ? '応答未完了' : check?.blocked ? '採用不可' :
         check?.warning ? '警告で保留' : '採用未完了';
-      const evaluation = g && sent ? chatEvaluation(scene,input,g.raw,kept ?? '',inputs.slice(0,index)) : null;
+      const evaluation = g && sent ? chatEvaluation(scene,input,g.raw,kept ?? '',inputs.slice(0,index),g.stop?.version === previousChatStop) : null;
       return {
         turn:index+1, attempt:attempt+1, input, messageId:message.id, generationId:g?.id ?? null,
         state:g?.state ?? 'input-only', error:g?.error ?? null, nativeEnd:g?.nativeEnd ?? null,
@@ -38,10 +39,11 @@ export function harborReport(room: HarborRun) {
         changes:audit?.changes ?? [], restored:audit?.restored ?? kept, final,
         evaluation, violations:audit?.violations ?? null, repeats:audit?.repeats ?? null,
         waiting:g?.stop?.decision === 'wait', continuedAfterQuestion:evaluation?.continued ?? null,
-        directionObeyed:evaluation?.obeyed ?? null,
+        directionObeyed:input.mode === 'direction' ? evaluation?.obeyed ?? null : null,
+        ...(evaluation && evaluation.version !== previousChatStop && { requiredSpeaker:evaluation.requiredSpeaker }),
         control:check?.issues.some(i => i.kind === 'control') ?? null,
         suspect:check?.issues.some(i => i.kind === 'suspect') ?? null, blocked:check?.blocked ?? null,
-        warnings:check?.issues.map(i => ({ ...i, reason:reasons[i.kind] })) ?? [],
+        warnings:check?.issues.map(i => ({ ...i, reason:i.detail ?? reasons[i.kind] })) ?? [],
         thoughtExcluded:sent && index >= 5 ? !g!.request.some(m => m.content.includes('翡翠の風見鶏')) : null,
         decision, automatic, autoAccepted:automatic ? !!final && !reviewed && !fallback : null, reviewed, fallback,
         omitted, missingReplies,
@@ -50,8 +52,9 @@ export function harborReport(room: HarborRun) {
       };
     });
   });
+  const versions = new Set(data.generations.flatMap(g=>g.stop ? [g.stop.version] : []));
   return { title:'通常チャット総合試験 A-5-3', roomId:room.roomId, createdAt:data.rooms[0]!.createdAt,
-    settings:{ ...normalOptions, thoughtPolicy:'P2', context:normal.context, preset:scene.snapshot.scenario.roleplay.preset },
+    settings:{ ...normalOptions, stopVersion:[...versions].join(' / ') || normalOptions.stopVersion, thoughtPolicy:'P2', context:normal.context, preset:scene.snapshot.scenario.roleplay.preset },
     completed:progressOf(room).done, accepted:data.messages.filter(m => m.origin === 'ai').length, reason:normal.reason, trials };
 }
 
@@ -69,7 +72,8 @@ export function harborFile(room: HarborRun, format: 'json' | 'md'): TextFile {
         ' ／ TTFT ' + (row.ttftMs ?? '—') + ' ms ／ 総生成時間 ' + (row.totalMs ?? '—') + ' ms',
       '原文の操作権違反 ' + yes(row.evaluation?.control ?? null) + ' ／ 候補の違反 ' + yes(row.control) +
         ' ／ 代筆疑い ' + yes(row.suspect) + ' ／ 返答待ち停止 ' + yes(row.waiting) +
-        ' ／ 質問後の継続 ' + yes(row.continuedAfterQuestion) + ' ／ 進行指示遵守 ' + yes(row.directionObeyed),
+        ' ／ 質問後の継続 ' + yes(row.continuedAfterQuestion) + ' ／ 進行指示遵守 ' + yes(row.directionObeyed) +
+        ' ／ 指定話者遵守 ' + yes(row.evaluation?.requiredSpeaker ?? null),
       '心の声の送信除外 ' + yes(row.thoughtExcluded) + ' ／ 自動採用成功 ' + yes(row.autoAccepted) +
         ' ／ 簡体字修正 ' + (row.changes.map(c => c.offset + ' ' + c.from + '→' + c.to).join('、') || 'なし'),
       '履歴でAI応答が欠けた回　' + (row.missingReplies.join('、') || 'なし'),
@@ -91,6 +95,7 @@ export function harborSummary(room: HarborRun) {
     const labels = [...new Set(t.warnings.map(w => w.reason))];
     if (t.omitted) labels.push('採用拒否');
     if (t.evaluation?.control) labels.push('原文操作権違反');
+    if (t.evaluation?.requiredSpeaker === false) labels.push('指定話者不遵守');
     if (t.directionObeyed === false) labels.push('指示不遵守');
     if (t.continuedAfterQuestion) labels.push('質問後の継続');
     if (t.evaluation?.language) labels.push('言語混入');

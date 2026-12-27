@@ -6,6 +6,8 @@ import type { SpeakerAnalysis } from '../core/domain/conversation.ts';
 import { parseRoleplay } from './roleplay-output.ts';
 import type { OutputIssue, OutputFormat } from './roleplay-output.ts';
 
+import { choices } from './choice-evidence.ts';
+import type { Evidence } from './choice-evidence.ts';
 import { reactionCheck } from './reaction-check.ts';
 
 const voiced = /^[「『"].{1,200}[」』"](?:$|と(?:声|言|叫|話|答|告|口))/u;
@@ -17,7 +19,7 @@ export function assessRoleplay(snapshot: RoomSnapshot, raw: string, complete: bo
   return assessParsed(snapshot, parsed, userText, format);
 }
 
-export function assessParsed(snapshot: RoomSnapshot, parsed: ReturnType<typeof parseRoleplay>, userText: readonly string[], format: OutputFormat, modern = false) {
+export function assessParsed(snapshot: RoomSnapshot, parsed: ReturnType<typeof parseRoleplay>, userText: readonly string[], format: OutputFormat, modern = false, evidence?: readonly Evidence[]) {
   const roles = new Map(snapshot.cast.map(member => [member.characterId, member.control]));
   const protectedNames = new Set(['あなた', '君', 'ユーザー']);
   const owners = new Map<string, Set<string>>();
@@ -27,8 +29,17 @@ export function assessParsed(snapshot: RoomSnapshot, parsed: ReturnType<typeof p
       owners.set(name, (owners.get(name) ?? new Set<string>()).add(member.characterId));
     }
   }
+  const users = snapshot.cast.filter(m => m.control === 'user-only');
+  const facts = evidence && choices(evidence.map(input => input.actorId === null && users.length === 1
+    ? { ...input, actorId:users[0]!.characterId } : input));
+  const forName = (name: string) => {
+    const ids = owners.get(name);
+    const id = ids?.size === 1 ? [...ids][0] : !ids && users.length === 1 ? users[0]!.characterId : undefined;
+    if (!id || roles.get(id) !== 'user-only') return undefined;
+    return facts?.get(id);
+  };
   const questionable = reactionCheck(protectedNames, userText.map(normalize),
-    snapshot.cast.some(member => member.control === 'user-only'), format === 3, modern);
+    snapshot.cast.some(member => member.control === 'user-only'), format === 3, modern, facts ? forName : undefined);
   const issues: OutputIssue[] = [...parsed.issues];
   // A wrong format must not disguise an explicit protected speaker on edit.
   const alternative = parsed.issues.filter(issue => issue.kind === 'format' &&
