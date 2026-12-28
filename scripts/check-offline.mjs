@@ -299,6 +299,27 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
       const image = await call('Page.captureScreenshot', { format: 'png' });
       await writeFile(join(directory, name + '.png'), Buffer.from(image.data, 'base64'));
     }
+    // An optional D-4 build creates the initial SQLite records before the new editor opens them.
+    const previous = process.env.TNV_PREVIOUS_HTML && await readFile(resolve(process.env.TNV_PREVIOUS_HTML), 'utf8');
+    let savedProfile;
+    async function profilePreview() {
+      await evaluate('group("詳細設定",form()).open=true; group("LLM送信用の人物設定",form()).open=true;');
+      await until('return group("LLM送信用の人物設定",form()).querySelector("pre").textContent.includes("穏やかな敬語");', 'updated profile preview');
+      return evaluate('return group("LLM送信用の人物設定",form()).querySelector("pre").textContent;');
+    }
+    async function checkBasic() {
+      assert.deepEqual(await evaluate(`const editor=form(), basic=editor.querySelector(".character-basic");
+const fields=[...basic.querySelectorAll("input,textarea")];
+const extra=group("詳細設定",editor);
+return [extra.open, fields.map(f=>f.closest("label").firstElementChild.textContent),
+  fields.filter(f=>f.required).length, fields[0].required, fields[1].type,
+  fields.every(f=>f.getBoundingClientRect().height>=44 && parseFloat(getComputedStyle(f).fontSize)>=16),
+  extra.querySelectorAll(":scope > .character-edit-group > label > textarea").length,
+  ["一人称","口調","台詞サンプル","自由記述・キャラブック"].some(key=>
+    [...extra.querySelectorAll(":scope > .character-edit-group > label > span")].some(s=>s.textContent===key))];`),
+        [false, ['キャラクター名（必須）', 'アイコン画像（任意）', 'キャラクター設定（自由記述）','口調','一人称','台詞例'],
+          1,true,'file',true,18,false]);
+    }
     for (const [width, height, theme] of [[390, 844, 'light'], [834, 1194, 'dark'], [1194, 834, 'light'], [620, 820, 'dark']]) {
       await call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
       await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
@@ -307,7 +328,10 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
       assert.equal(nav.errorText, undefined);
       await until('return location.origin !== "null" && document.readyState === "complete";', 'loopback page did not load');
       await call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
-      await call('Page.setDocumentContent', { frameId: nav.frameId, html: html.replace('</head>', inject + '</head>') });
+      const legacy = (width === 390 || width === 834) && previous;
+      const book = legacy ? 'キャラクターブック（任意）' : 'キャラクター設定（自由記述）';
+      const dialogue = legacy ? '台詞サンプル' : '台詞例';
+      await call('Page.setDocumentContent', { frameId: nav.frameId, html: (legacy || html).replace('</head>', inject + '</head>') });
       await until('return screen("home").innerText.includes("保存済み");', 'home did not display connected storage');
       await evaluate('go("characters");');
       await until('return button("＋ 新規作成")?.disabled === false;',  'SQLite-backed catalog did not load');
@@ -319,21 +343,26 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
         assert.match(dialogs.at(-1), /未保存/);
         assert.equal(await evaluate('return !!form() && getComputedStyle(document.querySelector(".character-catalog")).display === "none";'), true);
         assert.equal(await evaluate('return group("詳細設定", form()).open;'),false);
-        await evaluate('input("キャラクターブック（任意）","港町の灯台守。\\n穏やかで聞き上手。古い地図を集めている。\\n\\n「今夜は星がよく見えそうだね」",form());');
+        if (!legacy) await checkBasic();
+        const editBook = code => evaluate('const book='+JSON.stringify(book)+';'+code);
+        await editBook('input(book,"港町の灯台守。\\n穏やかで聞き上手。古い地図を集めている。\\n\\n「今夜は星がよく見えそうだね」",form());');
         await captureEditor('simple-book','field("キャラクター名（必須）",form()).blur(); window.scrollTo(0,0);');
-        assert.equal(await evaluate(`const editor=form();
+        assert.equal(await editBook(`const editor=form();
 const text="≡灯台🌙".repeat(4000);
-input("キャラクターブック（任意）",text,editor);
+input(book,text,editor);
 const details=group("詳細設定",editor);
 details.open=true;
 input("口調","穏やか",editor);
+input("一人称","僕",editor);
+input("${dialogue}","「星が見えるよ」",editor);
+input("行動原則","灯台を守る",editor);
 input("紹介・従来の説明","海辺の町の灯台守",editor);
 details.open=false;
-return field("キャラクターブック（任意）",editor).value === text;`),true);
-        await evaluate('input("キャラクターブック（任意）","<em>文章</em>",form()); group("詳細設定",form()).open=true; group("LLM送信用の人物設定",form()).open=true;');
+return field(book,editor).value === text;`),true);
+        await editBook('input(book,"<em>文章</em>",form()); group("詳細設定",form()).open=true; group("LLM送信用の人物設定",form()).open=true;');
         await until('return group("LLM送信用の人物設定",form()).textContent.includes("<em>文章</em>");', 'raw preview missing');
         assert.equal(await evaluate('return !form().querySelector("em");'),true);
-        await evaluate('group("詳細設定",form()).open=false; input("キャラクターブック（任意）","## 灯台守\\n古い地図を集めている。\\n≡🌙",form());');
+        await editBook('group("詳細設定",form()).open=false; input(book,"## 灯台守\\n古い地図を集めている。\\n≡🌙",form());');
         failSave = true;
         await evaluate('button("保存",form()).click();');
         await until('return form()?.innerText.includes("保存失敗");', 'save error did not appear');
@@ -354,10 +383,12 @@ return field("キャラクターブック（任意）",editor).value === text;`)
         await evaluate('const first = [...document.querySelectorAll(".character-card")].find(c=>c.querySelector("h3").textContent==="冬🌙"); first.querySelector("details").open = true; button("編集", first).click(); first.querySelector("details").open=false;');
         await until('return !!form();', 'saved catalog did not reopen editor');
         assert.equal(await evaluate('return getComputedStyle(document.querySelector(".character-catalog")).display === "none";'), width < 760);
-        assert.deepEqual(await evaluate('return [group("詳細設定",form()).open,field("口調",form()).value,field("紹介・従来の説明",form()).value,field("キャラクターブック（任意）",form()).value];'),
-          [false, '穏やか', '海辺の町の灯台守', '## 灯台守\n古い地図を集めている。\n≡🌙']);
+        assert.deepEqual(await evaluate(`return [group("詳細設定",form()).open,
+          ...["口調","紹介・従来の説明","${book}","一人称","${dialogue}","行動原則"].map(title=>field(title,form()).value)];`),
+          [false, width===834?'穏やか':'穏やかな敬語', '海辺の町の灯台守', '## 灯台守\n古い地図を集めている。\n≡🌙','僕','「星が見えるよ」','灯台を守る']);
         assert.equal(await evaluate('return document.documentElement.scrollWidth <= innerWidth;'),true);
         if (width === 834) {
+          await captureEditor('tablet-book', 'form().scrollIntoView();');
           await captureEditor('details', 'group("詳細設定",form()).open=true; group("詳細設定",form()).scrollIntoView();');
           await evaluate(`group("詳細設定", form()).open = true; const section = group("画像・カラー", form()); section.open = true;
 const canvas = document.createElement("canvas"); canvas.width = 800; canvas.height = 400;
@@ -394,7 +425,19 @@ input("年齢","何百年も前から",section); button("AU差分を保存",sect
           await until('return field("編集する差分",form()).options.length === 2;', 'variant did not save');
         }
         acceptDialog = true;
-        await evaluate('button("閉じる",form()).click();');
+        if (width === 834) {
+          await evaluate('group("詳細設定",form()).open=false; input("口調","穏やかな敬語",form());');
+          savedProfile = await profilePreview();
+          await evaluate('group("詳細設定",form()).open=false; button("保存",form()).click();');
+          await until('return !form();', 'profile save after AU edit');
+        } else {
+          assert.equal(await profilePreview(), savedProfile);
+          assert.equal(await evaluate('return field("編集する差分",form()).options.length;'),2);
+          await evaluate('choose("編集する差分","雪の町",form());');
+          await until('return field("年齢",group("AU設定",form())).value==="何百年も前から";','AU override after edit');
+          assert.match(await evaluate('return field("AU固有の設定",form()).value;'), /山小屋/);
+          await evaluate('button("閉じる",form()).click();');
+        }
         if (width === 1194) {
           await evaluate(`const section = group("キャラクター設定のインポート・エクスポート"); section.open = true;
 input("名前","旅人",section); input("原文（ファイルが未選択の場合）","≡ <em>文字のまま</em> 🌿",section);

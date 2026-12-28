@@ -2,11 +2,19 @@
 
 Layla用ローカルLLMロールプレイMini-App（開発中）。
 
-## STEP D-4　日常会話・履歴管理の実機統合検証
+## STEP E-1　キャラクターブックの簡素化
+
+**[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-e-1/talking-novel-v2-e-1-layla.zip)** ・ [変更点と互換性](docs/step-e-1.md)
+
+「キャラクター」→「＋ 新規作成」から名前だけで保存できます。アイコン、キャラクター設定（自由記述）、口調、一人称、台詞例は任意です。必要に応じて「詳細設定」を開いてください。既存の設定はそのまま使えます。
+
+[STEP Dは条件付き完了](docs/step-d-4.md)。今後の本体開発の基準モデルは HauhauCS版 Qwen3.5-9B Q4_K_M です。
+
+## 旧版 STEP D-4　日常会話・履歴管理の実機統合検証
 
 **[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-d-4/talking-novel-v2-d-4-layla.zip)** ・ [試験手順と結果の読み方](docs/step-d-4.md)
 
-「設定・データ管理」→「診断」→「比較試験」で「日常会話総合試験 D-4 を開始」を1回押します。港の会話10回、合成履歴を使う3回を自動実行します。完了後は「D-4 JSONを保存」または「JSONをコピー」で全記録を取り出せます。A-5-3の再実行は不要です。
+実機試験13件の生成・最終採用と長期履歴の自動省略、87/87件の保存保持を確認しました。再生成は不要です。
 
 ## 旧版 STEP D-3　長い会話の文脈予算管理
 

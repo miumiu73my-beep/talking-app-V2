@@ -294,7 +294,19 @@ main.chat-active > :is(.app-header, .mock-notice) { display: none; }
 .chat-generation-status > button { min-height: 44px; border: 1px solid var(--stroke); border-radius: 12px; color: var(--accent); background: var(--panel); }
 
 .character-editor .character-book { min-height: clamp(10rem, 26dvh, 22rem); resize: vertical; line-height: 1.65; }
-.character-advanced > summary { color: var(--accent); padding-block: 10px; }
+/* Common profile fields fit the editor column, including in iPad split view. */
+.character-basic-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12px; margin-bottom: 10px; }
+.character-basic-heading strong { color: var(--accent); }
+.character-basic .character-field { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
+.character-basic .character-field > small { grid-area: 1 / 2; font-size: .78rem; }
+.character-basic .character-field :is(input, textarea) { grid-column: 1 / -1; width: 100%; min-height: 44px; font-size: 16px; }
+.character-basic textarea { line-height: 1.5; resize: vertical; }
+.character-basic .character-setting textarea { min-height: 9rem; }
+.character-speech { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.character-speech > label { flex: 2 1 10.25rem; }
+.character-speech > label + label { flex: 1 1 7.5rem; }
+.character-advanced > summary { color: var(--accent); border-top: 1px solid var(--stroke); }
+.character-editor .character-advanced summary { min-height: 44px; }
 .character-editor input[type=file]::file-selector-button { font: inherit; border: none; border-radius: 6px; padding: 6px 10px; background: var(--panel); color: var(--accent); }
 .character-advanced > label textarea { min-height: 3.4rem; }
 .character-advanced summary { padding-block: 6px; }

@@ -84,12 +84,14 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
     changed(key, textarea.value !== initial.profile[key]);
   };
 
-  const book = element('textarea', undefined, 'character-book');
-  book.placeholder = '性格や口調、人物関係、台詞の例などを自由に記入できます。';
-  book.value = profile.notes;
-  const bookLength = element('small', charCount(book.value) + '文字');
-  book.oninput = () => assign('notes', book, bookLength);
-  inputs.append(label('キャラクター名（必須）', name), label('キャラクターブック（任意）', book));
+  // The editor order is independent of detailGroups, which also defines the LLM format.
+  const basic = element('div', undefined, 'character-basic');
+  const heading = element('div', undefined, 'character-basic-heading');
+  heading.append(element('strong', '基本設定'), element('span', '名前だけで保存できます', 'character-muted'));
+  const nameField = label('キャラクター名（必須）', name);
+  const nameLength = element('small', charCount(name.value) + '文字', 'character-muted');
+  nameField.append(nameLength);
+  basic.append(heading, nameField);
   if (!base) {
     const clear = action('選択を解除', () => { icon.value = ''; changed('icon', false); clear.hidden = true; });
     clear.hidden = true;
@@ -97,32 +99,53 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
       clear.hidden = !icon.files?.length;
       changed('icon', !clear.hidden);
     };
-    inputs.append(label('アイコン画像（任意）', icon), clear);
+    basic.append(label('アイコン画像（任意）', icon), clear);
   } else {
-    for (const extra of extras) if (extra.quick) inputs.append(extra.quick);
-    inputs.append(element('p', '紹介・口調などの詳細設定も保持されます。', 'character-muted'));
+    for (const extra of extras) if (extra.quick) basic.append(extra.quick);
   }
-  const nameLength = element('small', charCount(name.value) + '文字');
-  const metrics = element('p', undefined, 'character-muted');
-  metrics.append('名前 ', nameLength, ' ／ ブック ', bookLength);
+  const textField = (key: keyof Profile, title: string, placeholder = '', rows = 2) => {
+    const field = element('textarea');
+    field.rows = rows;
+    field.value = profile[key];
+    field.placeholder = placeholder;
+    const metric = element('small', charCount(field.value) + '文字', 'character-muted');
+    const titled = label(title, field);
+    titled.append(metric);
+    field.oninput = () => assign(key, field, metric);
+    return { titled, field };
+  };
+  const basicKeys = new Set<keyof Profile>();
+  const basicText = (key: keyof Profile, title: string, placeholder: string, rows = 2) => {
+    basicKeys.add(key);
+    return textField(key, title, placeholder, rows).titled;
+  };
+  const book = basicText('notes', 'キャラクター設定（自由記述）', '性格や背景、人物関係など。ここに書いた内容はほかの欄に繰り返す必要はありません。', 5);
+  book.classList.add('character-setting');
+  basic.append(book);
+  if (profile.description.trim() && !profile.notes.trim()) {
+    basic.append(element('p', '登録済みの説明は「詳細設定」の「紹介」で編集できます。', 'character-muted'));
+  }
+  const speech = element('div', undefined, 'character-speech');
+  speech.append(basicText('voice', '口調', '例：穏やかな敬語'),
+    basicText('firstPerson', '一人称', '例：わたし'));
+  basic.append(speech, basicText('dialogueSamples', '台詞例', '「雨が上がったら、港まで歩きませんか？」'));
+  inputs.append(basic);
+  const groupTitles: Record<string, string> = {
+    '基本情報': 'プロフィール', '性格・口調': '性格・二人称・好み', '台詞・描写サンプル': '行動・描写', '自由記述': '紹介',
+  };
   for (const [title, fields] of detailGroups) {
     const part = element('details', undefined, 'character-edit-group');
-    part.append(element('summary', title === '自由記述' ? '紹介' : title));
+    part.append(element('summary', groupTitles[title] ?? title));
     for (const [key, title] of fields) {
-      if (key === 'notes') continue;
-      const field = element('textarea');
-      field.value = profile[key];
-      const metric = element('small', charCount(field.value) + '文字', 'character-muted');
-      const titled = label(title, field);
-      titled.append(metric);
+      if (basicKeys.has(key)) continue;
+      const { titled, field } = textField(key, title);
       if (key === 'aliases') {
         field.rows = 1;
         field.placeholder = '読点で区切って入力。代筆の検出にも使います。';
         advanced.append(titled, label('タグ（読点・カンマで区切る）', tags), label('お気に入り', favorite));
       } else part.append(titled);
-      field.oninput = () => assign(key, field, metric);
     }
-    advanced.append(part);
+    if (part.childElementCount > 1) advanced.append(part);
   }
   name.oninput = () => {
     nameLength.textContent = charCount(name.value) + '文字';
@@ -189,7 +212,7 @@ export function renderCharacterEditor(base: Character | undefined, events: Edito
   toolbar.append(save, retry, cancel);
   const tools = element('div', undefined, 'actions');
   tools.append(copy, rescue);
-  advanced.append(metrics, preview, tools, copyArea);
+  advanced.append(preview, tools, copyArea);
   inputs.append(advanced);
 
   async function submit(isRetry: boolean) {

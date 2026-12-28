@@ -82,3 +82,46 @@ test('simple book keeps free text, detailed settings and old rooms independently
   assert.ok(fixedRoleplay(createRoomSnapshot(saves.snapshot(), 'story', null)).cast.includes(JSON.stringify(notes)));
   await assert.rejects(service.create(info('   ')), /キャラクター名/);
 });
+
+test('E-1: basic edits and backup restore preserve detailed profiles, AU inheritance and existing room prompts', async () => {
+  const { decodeBackup, exportBackup } = await import('../src/core/domain/backup.ts');
+  const { buildRoleplay, fixedRoleplay } = await import('../src/llm/roleplay-prompt.ts');
+  const { assembleRequest } = await import('../src/llm/request.ts');
+  const data = story();
+  const original = data.characters[0];
+  for (const key of Object.keys(original.profile)) {
+    if (key !== 'name') original.profile[key] = key + 'の旧設定';
+  }
+  original.tags = ['港'];
+  original.favorite = true;
+  original.appearance.bubbleColor = '#123abc';
+  Object.assign(data.variants[0].overrides, { firstPerson: 'おれ', voice: '', notes: null });
+  for (const room of data.rooms) room.snapshot = createRoomSnapshot(data, 'story', null);
+  const request = snapshot => {
+    const fixed = fixedRoleplay(snapshot, 'headings', 'natural', 'A-2-4.3');
+    return assembleRequest(buildRoleplay(snapshot, [], [{ message: data.messages[0] }], [], fixed, 'A-2-2.1').parts);
+  };
+  const before = request(data.rooms[0].snapshot);
+  const saves = new Saves(new MemoryStorage());
+  await saves.open();
+  const backup = await decodeBackup(await exportBackup(data, now));
+  await saves.restore(backup.dataset, saves.revision, 'checkpoint', now);
+  const chars = new Characters(saves);
+  const hero = chars.detail('hero');
+  assert.deepEqual(hero, original);
+  await chars.update(hero.id, hero.updatedAt, hero);
+  assert.deepEqual(request(createRoomSnapshot(saves.snapshot(), 'story', null)), before);
+  const current = chars.detail('hero');
+  const profile = { ...original.profile, notes: '港の灯台守。', firstPerson: '私', voice: '丁寧', dialogueSamples: '「お帰りなさい」' };
+  await chars.update(hero.id, current.updatedAt, { profile, tags: current.tags, favorite: current.favorite });
+  const { dataset } = await decodeBackup(await exportBackup(saves.snapshot(), now));
+  assert.deepEqual(dataset.characters[0], { ...original, profile, updatedAt: chars.detail('hero').updatedAt });
+  assert.deepEqual(dataset.variants, data.variants);
+  assert.deepEqual(dataset.rooms, data.rooms);
+  assert.deepEqual(request(dataset.rooms[0].snapshot), before);
+  const next = createRoomSnapshot(dataset, 'story', null);
+  assert.deepEqual(next.cast[0].profile, { ...profile, firstPerson: 'おれ', voice: '', description: '別世界' });
+  const prompt = request(next)[0].content;
+  assert.ok(!prompt.includes('丁寧'));
+  for (const value of ['おれ', profile.notes, profile.dialogueSamples]) assert.equal(prompt.split(value).length, 2);
+});

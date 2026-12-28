@@ -28,8 +28,9 @@ export function renderCard(row: CharacterRow, dispatch: (kind: ReturnType<typeof
   toolbar.append(favorite, menu);
   const tags = element('div', undefined, 'character-tags');
   tags.append(...row.tags.map(tag => element('span', tag)));
-  body.append(title, element('p', row.intro || '紹介は未入力です。', 'character-intro'),
-    tags, element('p', 'AU ' + row.variants + '件', 'character-muted'), toolbar);
+  body.append(title);
+  if (row.intro) body.append(element('p', row.intro, 'character-intro'));
+  body.append(tags, element('p', 'AU ' + row.variants + '件', 'character-muted'), toolbar);
   card.append(visual, body);
   card.dataset.characterId = row.id;
   return card;
