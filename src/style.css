@@ -103,6 +103,10 @@ section { border-color: var(--stroke); background: var(--surface); }
 .scenario-avatars { display: flex; gap: 5px; margin: 5px 0; }
 .scenario-avatars .character-visual { width: 28px; height: 28px; border-radius: 50%; font-size: 1rem; }
 .scenario-form textarea { white-space: pre-wrap; }
+.story-basic .character-field select { grid-column: 1 / -1; width: 100%; min-height: 44px; font-size: 16px; }
+.story-basic + .character-advanced { margin-top: 12px; }
+.story-basic + .character-advanced > summary { padding-block: 10px; }
+.story-basic ~ .character-edit-group > summary { min-height: 44px; margin: 0; padding-block: 9px; }
 .room-list { display: grid; gap: 8px; margin-top: 10px; }
 .app-content > [hidden], .home-group[hidden] { display: none; }
 .app-navigation { gap: 5px; }
@@ -301,6 +305,8 @@ main.chat-active > :is(.app-header, .mock-notice) { display: none; }
 .character-basic .character-field > small { grid-area: 1 / 2; font-size: .78rem; }
 .character-basic .character-field :is(input, textarea) { grid-column: 1 / -1; width: 100%; min-height: 44px; font-size: 16px; }
 .character-basic textarea { line-height: 1.5; resize: vertical; }
+.story-basic .character-field textarea { min-height: clamp(5.5rem, 11dvh, 8rem); }
+#worlds .story-basic textarea { min-height: 9rem; }
 .character-basic .character-setting textarea { min-height: 9rem; }
 .character-speech { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .character-speech > label { flex: 2 1 10.25rem; }

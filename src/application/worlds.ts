@@ -95,6 +95,6 @@ export class Worlds {
   }
 }
 function requireName(name: string): string {
-  if (!name.trim()) throw new Error('AU名を入力してください。');
+  if (!name.trim()) throw new Error('世界観の名前を入力してください。');
   return name.trim();
 }

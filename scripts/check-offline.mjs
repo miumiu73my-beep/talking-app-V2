@@ -106,7 +106,8 @@ try {
   const daily = process.argv.includes('--daily');
   const harbor = daily || automated || process.argv.includes('--harbor');
   const chats = harbor || roleplay || process.argv.includes('--chat');
-  const scenarios = chats || process.argv.includes('--scenarios');
+  const settingsTrial = process.argv.includes('--settings');
+  const scenarios = settingsTrial || chats || process.argv.includes('--scenarios');
   if (chats) assert.doesNotMatch(html, /mock-other-room|開発用Mock。合成データ/u, 'mock fixtures leaked into the production bundle');
   if (process.argv.includes('--characters') || scenarios) {
     await checkCharacters();
@@ -301,7 +302,10 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
     }
     // An optional D-4 build creates the initial SQLite records before the new editor opens them.
     const previous = process.env.TNV_PREVIOUS_HTML && await readFile(resolve(process.env.TNV_PREVIOUS_HTML), 'utf8');
-    let savedProfile;
+    const e1 = settingsTrial && process.env.TNV_E1_HTML && await readFile(resolve(process.env.TNV_E1_HTML), 'utf8');
+    const worldForm = 'screen("worlds").querySelector(".character-editor")';
+    const scenarioForm = 'screen("scenarios").querySelector(".scenario-form")';
+    let savedProfile, originalPreview;
     async function profilePreview() {
       await evaluate('group("詳細設定",form()).open=true; group("LLM送信用の人物設定",form()).open=true;');
       await until('return group("LLM送信用の人物設定",form()).querySelector("pre").textContent.includes("穏やかな敬語");', 'updated profile preview');
@@ -331,7 +335,7 @@ return [extra.open, fields.map(f=>f.closest("label").firstElementChild.textConte
       const legacy = (width === 390 || width === 834) && previous;
       const book = legacy ? 'キャラクターブック（任意）' : 'キャラクター設定（自由記述）';
       const dialogue = legacy ? '台詞サンプル' : '台詞例';
-      await call('Page.setDocumentContent', { frameId: nav.frameId, html: (legacy || html).replace('</head>', inject + '</head>') });
+      await call('Page.setDocumentContent', { frameId: nav.frameId, html: (legacy || (width === 390 && e1) || html).replace('</head>', inject + '</head>') });
       await until('return screen("home").innerText.includes("保存済み");', 'home did not display connected storage');
       await evaluate('go("characters");');
       await until('return button("＋ 新規作成")?.disabled === false;',  'SQLite-backed catalog did not load');
@@ -377,7 +381,7 @@ return field(book,editor).value === text;`),true);
         await until('return cards().length === 1 && cards()[0] === "冬🌙";', 'search did not filter the catalog');
         await evaluate('input("検索",""); const sort = field("並べ替え"); sort.value = "recent"; sort.dispatchEvent(new Event("change"));');
         await until('return cards()[0] === "春🌸";', 'recent sort did not update');
-        if (scenarios) await exerciseScenarios();
+        if (scenarios) await exerciseScenarios(Boolean(legacy || e1));
         await evaluate('go("characters");');
       } else {
         await evaluate('const first = [...document.querySelectorAll(".character-card")].find(c=>c.querySelector("h3").textContent==="冬🌙"); first.querySelector("details").open = true; button("編集", first).click(); first.querySelector("details").open=false;');
@@ -449,9 +453,11 @@ button("取り込みを確認",section).click();`);
         }
       }
       if (width !== 390 && scenarios) {
+        if (settingsTrial && !legacy) await checkSavedSettings(width);
         await evaluate('go("home"); button("前回のルームから再開",screen("home")).click();');
         await until('return !screen("chat").hidden && screen("chat").querySelector("h2")?.textContent === "灯台の物語🌊";',
           'home failed to resume the previously persisted room');
+        if (settingsTrial) assert.equal(await readPreview(), originalPreview, 'request changed after reload');
         if (chats) {
           assert.equal(await evaluate('return field("メッセージ入力",screen("chat")).value;'), '翌日の原稿🌙');
           assert.equal(await evaluate('return field("入力モード",screen("chat")).value;'), 'thought');
@@ -462,23 +468,127 @@ button("取り込みを確認",section).click();`);
       assert.equal(await evaluate('return document.documentElement.scrollWidth <= innerWidth;'), true);
     }
 
-    async function exerciseScenarios() {
+    if (settingsTrial) {
+      assert.equal(generationRequests.length, 0);
+      console.log('E-2 settings, defaults, episode, detail round-trip and full request preview verified without inference.',
+        e1 ? 'Upgraded from E-1.' : 'New catalog.');
+    }
+
+    async function readPreview() {
+      const value = await evaluate(`const c=screen("chat");
+group("チャットメニュー",c).open=true;
+group("生成の詳細設定",c).open=true;
+const plan=group("送信プレビュー",c);
+plan.open=true;
+button("保存済み入力からプレビュー",plan).click();
+return plan.querySelector("pre").textContent;`);
+      for (const text of ['灯台の島','古い港','見張り台','島の補足','船の行方','霧の朝','背景資料','嵐の前の島','海に灯がともった','船を探す']) {
+        assert.equal(value.split(text).length, 2, 'expected once in request: '+text);
+      }
+      return value;
+    }
+
+    async function checkFields(root, width) {
+      const world = root===worldForm;
+      const expected = world ? ['世界観の名前（必須）','世界観の説明・自由記述'] :
+        ['シナリオ名（必須）','所属する世界観（必須）','シナリオの概要','開始場面'];
+      assert.deepEqual(await evaluate(`const rootForm=${root};
+const controls=[...rootForm.querySelectorAll("input,select,textarea")].filter(f=>!f.closest("details:not([open])") && f.getClientRects().length);
+return [group("詳細設定",rootForm).open,controls.map(c=>c.closest("label").firstElementChild.textContent),
+  controls.filter(c=>c.required).length,controls.every(c=>c.getBoundingClientRect().height>=44 && parseFloat(getComputedStyle(c).fontSize)>=16),
+  group("詳細設定",rootForm).querySelectorAll(":required").length];`),[false,expected,world?1:2,true,0]);
+      await captureEditor((world?'world-':'scenario-')+width,`${root}.scrollIntoView();`);
+    }
+
+    async function openScenario() {
+      await evaluate(`go("scenarios"); button("シナリオ設定",screen("scenarios")).click();
+const card=screen("scenarios").querySelector(".scenario-card");
+card.querySelector("details").open=true;
+button("編集",card).click();`);
+      await until(`return !!${scenarioForm};`, 'scenario editor did not reopen');
+    }
+
+    async function checkSavedSettings(width) {
+      await evaluate(`go("worlds");
+const card=[...screen("worlds").querySelectorAll("article")].find(c=>c.querySelector("h3").textContent==="灯台の島");
+button("詳細・編集",card).click();`);
+      await checkFields(worldForm,width);
+      assert.deepEqual(await evaluate(`const f=${worldForm};
+return ["世界観の説明・自由記述","舞台","世界観の補足（旧・自由記述）","禁止事項"].map(k=>field(k,f).value);`),
+        ['古い港','見張り台','島の補足','夜間の渡航']);
+      await evaluate(`button("世界観を保存",${worldForm}).click();`);
+      await until(`return !${worldForm};`, 'world re-save');
+      await openScenario();
+      await checkFields(scenarioForm,width);
+      assert.deepEqual(await evaluate(`const f=${scenarioForm};
+return [field("所属する世界観（必須）",f).disabled,
+  ...["シナリオの概要","開始場面","背景","自由記述","開始時の補足設定","視点","時制","文章スタイル","展開速度","台詞・行動・心理の割合"].map(k=>field(k,f).value),
+  field("既定エピソード",f).selectedOptions[0].textContent];`),
+        [true,'船の行方','霧の朝','背景資料','≡ 嵐の前の島。','手紙を持っている','third','past','novel','slow','会話を多めに','夕方の船']);
+      await evaluate(`const f=${scenarioForm}; group("詳細設定",f).open=true; group("文章スタイル",f).open=true;`);
+      await captureEditor('style-'+width,`group("文章スタイル",${scenarioForm}).scrollIntoView();`);
+      await evaluate(`button("シナリオを保存",${scenarioForm}).click();`);
+      await until(`return !${scenarioForm};`, 'scenario re-save');
+    }
+
+    async function exerciseScenarios(old) {
       await evaluate(`go("worlds");
 const view = screen("worlds");
 button("＋ 新規世界観", view).click();
-input("AU名（必須）","灯台の島",view);
-button("世界観を保存", view).click();`);
+input("${old?'AU名（必須）':'世界観の名前（必須）'}","灯台の島",view);`);
+      if (settingsTrial && !old) await checkFields(worldForm,390);
+      await evaluate('button("世界観を保存", screen("worlds")).click();');
       await until('return screen("worlds").querySelector("article h3")?.textContent === "灯台の島";', 'world did not persist');
+      if (settingsTrial) {
+        await evaluate(`button("詳細・編集",screen("worlds")).click();
+const f=${worldForm};
+input("${old?'世界観の説明':'世界観の説明・自由記述'}","古い港",f);
+group("${old?'世界観の詳細':'詳細設定'}",f).open=true;
+input("舞台","見張り台",f);
+input("${old?'自由記述':'世界観の補足（旧・自由記述）'}","島の補足",f);
+input("禁止事項","夜間の渡航",f);
+button("世界観を保存",f).click();`);
+        await until(`return !${worldForm};`, 'world details did not save');
+      }
 
       await evaluate(`go("home"); button("＋ 新規シナリオ", screen("home")).click();
-const edit = screen("scenarios").querySelector(".scenario-form");
+const edit = ${scenarioForm};
 input("シナリオ名（必須）","潮騒の道🌊",edit);
-choose("世界観（必須）","灯台の島",edit);
-input("自由記述","≡ 嵐の前の島。",edit); go("home");`);
+choose("${old?'世界観（必須）':'所属する世界観（必須）'}","灯台の島",edit);
+go("home");`);
       assert.match(dialogs.at(-1), /未保存/);
       assert.equal(await evaluate('return !screen("scenarios").hidden;'), true);
+      if (settingsTrial && !old) await checkFields(scenarioForm,390);
+      if (!settingsTrial) await evaluate(`input("自由記述","≡ 嵐の前の島。",${scenarioForm});`);
       await evaluate('button("シナリオを保存", screen("scenarios")).click();');
       await until('return screen("scenarios").querySelector(".scenario-form h3")?.textContent === "シナリオを編集";', 'scenario did not persist');
+      if (settingsTrial) {
+        assert.deepEqual(await evaluate(`const f=${scenarioForm};
+return ["視点","時制","文章スタイル","展開速度","返信の方針","AIの進行の積極性","台詞・行動・心理の割合",
+  "${old?'あらすじ':'シナリオの概要'}","${old?'初期状態':'開始場面'}"].map(k=>field(k,f).value);`),
+          ['unspecified','unspecified','balanced','normal','standard','medium','','','']);
+        if (!old) await evaluate(`const f=${scenarioForm};
+group("詳細設定",f).open=true;
+for (const title of ["背景・ゴール","自由記述・補足設定","開始時の詳細","文章スタイル","展開速度・返信量"]) {
+  group(title,f).open=true;
+}`);
+        await evaluate(`const f=${scenarioForm};
+input("${old?'あらすじ':'シナリオの概要'}","船の行方",f);
+input("${old?'初期状態':'開始場面'}","霧の朝",f);
+for (const [k,v] of [["背景","背景資料"],["自由記述","≡ 嵐の前の島。"],["開始時の補足設定","手紙を持っている"],["台詞・行動・心理の割合","会話を多めに"]]) input(k,v,f);
+for (const [k,v] of [["視点","三人称"],["時制","過去形"],["文章スタイル","小説型"],["展開速度","ゆっくり"]]) choose(k,v,f);
+if (group("詳細設定",f)) group("詳細設定",f).open=false;`);
+        failSave = !old;
+        await evaluate(`button("シナリオを保存",${scenarioForm}).click();`);
+        if (!old) {
+          await until(`return ${scenarioForm}?.innerText.includes("保存失敗");`, 'scenario save failure');
+          assert.equal(await evaluate(`return button("入力をコピー",${scenarioForm}).matches(":enabled") &&
+            button("未保存入力を退避",${scenarioForm}).getBoundingClientRect().width>0;`),true);
+          await evaluate(`button("保存を再試行",${scenarioForm}).click();`);
+        }
+        await until(`return !${scenarioForm};`, 'scenario detail save');
+        await openScenario();
+      }
 
       await evaluate(`const edit = screen("scenarios").querySelector(".scenario-form");
 const cast = group("登場人物",edit); cast.open = true;
@@ -510,6 +620,11 @@ input("ルーム名（必須）","灯台の物語🌊",document.querySelector("#
       await until('return !screen("chat").hidden && screen("chat").querySelector("h2")?.textContent === "灯台の物語🌊";', 'room was not created on retry');
       assert.match(await evaluate('return screen("chat").querySelector(".chat-opening").innerText;'), /海に灯がともった/);
       assert.equal(await evaluate('return screen("chat").querySelectorAll(".chat-message").length;'), 0);
+      if (settingsTrial) {
+        await evaluate('const c=screen("chat"); input("メッセージ入力","船を探す",c); button("入力を確定",c).click();');
+        await until('return screen("chat").querySelectorAll(".chat-message").length===1;', 'saved input');
+        originalPreview = await readPreview();
+      }
       if (chats) await exerciseChat();
       await evaluate('button("ホームへ戻る",screen("chat")).click();');
       assert.equal(await evaluate('return button("前回のルームから再開",screen("home")).disabled;'), false);

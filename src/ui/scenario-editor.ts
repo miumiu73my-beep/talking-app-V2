@@ -1,4 +1,4 @@
-import type { Scenarios, ScenarioInput } from '../application/scenarios.ts';
+import type { Scenarios } from '../application/scenarios.ts';
 import { blankScenario } from '../application/scenarios.ts';
 import type { CharacterImages } from '../application/character-images.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
@@ -6,7 +6,7 @@ import type { Scenario } from '../core/domain/catalog.ts';
 import { styleOptions } from '../core/domain/scenario-settings.ts';
 import { charCount } from '../core/domain/profile-preview.ts';
 import { scenarioSettingPreview } from '../core/domain/scenario-preview.ts';
-import { action, element, label } from './character-dom.ts';
+import { action, element, label, settingSections } from './character-dom.ts';
 import { thumbnailView } from './character-thumbnails.ts';
 
 export type ScenarioSection = { title: string; node: HTMLElement; dirty?: () => boolean; dispose?: () => void; refresh?: () => void };
@@ -28,10 +28,8 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
   let pending = false;
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   const thumbs = thumbnailView(id => session.background(() => images.display(id)));
-  const sections: HTMLDetailsElement[] = [];
-  const mode = element('select');
-  mode.add(new Option('詳細入力', 'detail'));
-  mode.add(new Option('自由記述', 'free'));
+  const { basic, advanced } = settingSections('名前と世界観だけで保存できます');
+  mainFields.append(basic, advanced);
 
   const changed = () => {
     dirty = true;
@@ -59,9 +57,10 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
   function section(title: string, ...children: HTMLElement[]) {
     const block = element('details', undefined, 'character-edit-group');
     block.append(element('summary', title), ...children);
-    mainFields.append(block);
-    sections.push(block);
     return block;
+  }
+  function detail(title: string, ...children: HTMLElement[]) {
+    advanced.append(section(title, ...children));
   }
   const select = <T extends string>(title: string, values: readonly T[], names: string[], initial: T, set: (value: T) => void) => {
     const control = element('select');
@@ -89,18 +88,28 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
     return content;
   }
   const name = field('シナリオ名（必須）', draft.name, value => { draft.name = value; }, true, true);
-  section('基本情報', name,
+  detail('一覧の表示・分類',
     field('短い紹介', draft.listing.intro, value => { draft.listing.intro = value; }),
     field('ジャンル', draft.listing.genre, value => { draft.listing.genre = value; }, true),
     field('タグ（読点・カンマ区切り）', draft.listing.tags.join('、'), value => { draft.listing.tags = value.split(/[、,\n]/).map(tag => tag.trim()).filter(Boolean); }, true),
     checked('お気に入り', draft.listing.favorite, value => { draft.listing.favorite = value; }),
-    imageField('登録済みカバー画像', draft.listing.coverId, value => { draft.listing.coverId = value; })).open = true;
+    imageField('登録済みカバー画像', draft.listing.coverId, value => { draft.listing.coverId = value; }));
   const world = element('select');
   world.required = true;
   world.add(new Option('選択してください', ''));
   for (const item of service.worlds()) world.add(new Option(item.name, item.id));
   world.value = draft.worldId;
   world.disabled = !!base;
+  // Keep the shared starting state separate from the optional episode opening.
+  basic.append(name, label('所属する世界観（必須）', world),
+    field('シナリオの概要', draft.premise, value => { draft.premise = value; }),
+    field('開始場面', draft.starting.state, value => { draft.starting.state = value; }));
+  if (draft.story.notes.trim() && !draft.premise.trim()) {
+    basic.append(element('p', '以前の自由記述は「詳細設定」の「自由記述・補足設定」にあります。', 'character-muted'));
+  }
+  basic.append(element('p', base
+    ? '開始場面は全エピソード共通です。個別のイントロは「開始エピソード」で設定できます。'
+    : '開始場面は全エピソード共通です。配役や個別のイントロは保存後に設定できます。', 'character-muted'));
   const lore = element('div');
   const loreInputs = () => {
     lore.replaceChildren(...service.relatedLore(draft.worldId).map(book => checked('参照するロア　' + book.name,
@@ -110,55 +119,53 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
   };
   world.onchange = () => { draft.worldId = world.value; draft.loreIds = []; loreInputs(); changed(); };
   loreInputs();
-  section('世界観・AU', label('世界観（必須）', world), lore).open = !base;
-  const extra = (title: string, note: string) => section(title,
-    extras.find(item => item.title === title)?.node ?? element('p', note, 'character-muted'));
-  extra('登場人物', '保存後に登場人物を設定します。');
-  section('人物関係', field('人物関係', draft.story.relationships, value => { draft.story.relationships = value; }),
+  advanced.append(lore);
+  detail('人物関係', field('人物関係', draft.story.relationships, value => { draft.story.relationships = value; }),
     field('固定する人物関係・展開', draft.story.fixedRelationships, value => { draft.story.fixedRelationships = value; }));
-  section('あらすじ・ゴール', field('あらすじ', draft.premise, value => { draft.premise = value; }),
+  detail('背景・ゴール',
     field('シチュエーション', draft.story.situation, value => { draft.story.situation = value; }),
     field('背景', draft.story.background, value => { draft.story.background = value; }),
     field('物語の方向性', draft.story.direction, value => { draft.story.direction = value; }),
     field('ゴール', draft.goal, value => { draft.goal = value; }));
-  section('固定ルール・禁止事項', field('固定ルール', draft.rules, value => { draft.rules = value; }),
+  detail('固定ルール・禁止事項', field('固定ルール', draft.rules, value => { draft.rules = value; }),
     field('禁止事項', draft.story.prohibitions, value => { draft.story.prohibitions = value; }));
   const style = draft.roleplay;
-  section('文章スタイル',
+  detail('文章スタイル',
     select('視点', styleOptions.viewpoint, ['指定なし', '一人称', '二人称', '三人称'], style.viewpoint, value => { style.viewpoint = value; }),
     select('時制', styleOptions.tense, ['指定なし', '現在形', '過去形'], style.tense, value => { style.tense = value; }),
     select('文章スタイル', styleOptions.style, ['バランス型', '台詞中心', '小説型', '自由指定'], style.style, value => { style.style = value; }),
     field('スタイルの補足', style.styleText, value => { style.styleText = value; }),
     field('台詞・行動・心理の割合', style.proportions, value => { style.proportions = value; }));
-  section('展開速度・返信量',
+  detail('展開速度・返信量',
     select('展開速度', styleOptions.pace, ['普通', 'ゆっくり', '速い'], style.pace, value => { style.pace = value; }),
     select('返信の方針', styleOptions.preset, ['標準', '高速', '品質重視'], style.preset, value => { style.preset = value; }),
     select('AIの進行の積極性', styleOptions.initiative, ['普通', '控えめ', '積極的'], style.initiative, value => { style.initiative = value; }),
     field('返信量の目安', style.replySize, value => { style.replySize = value; }, true),
     checked('モブの作成を許可', style.allowExtras, value => { style.allowExtras = value; }),
     checked('選択肢表示を希望', style.choices, value => { style.choices = value; }),
-    element('p', '将来のロールプレイに使う設定です。Layla本体の推論設定は変わりません。', 'character-muted'));
-  const start = section('開始エピソード');
-  for (const [key, title] of [['time', '開始時刻'], ['place', '開始場所'], ['state', '初期状態'], ['relationships', '初期の人物関係'], ['notes', '開始時の補足設定']] as const) {
+    element('p', '新しく作るルームに適用します。Layla本体の推論設定は変わりません。', 'character-muted'));
+  const start = section('開始時の詳細');
+  for (const [key, title] of [['time', '開始時刻'], ['place', '開始場所'], ['relationships', '初期の人物関係'], ['notes', '開始時の補足設定']] as const) {
     start.append(field(title, draft.starting[key], value => { draft.starting[key] = value; }));
   }
-  const episodeEditor = extras.find(item => item.title === '開始エピソード');
-  start.append(episodeEditor?.node ?? element('p', '保存後に開始エピソードを追加できます。', 'character-muted'));
-  start.ontoggle = () => { if (start.open) episodeEditor?.refresh?.(); };
-  section('背景・表示設定',
+  advanced.append(start);
+  detail('背景・表示設定',
     imageField('登録済み背景画像', draft.display.backgroundId, value => { draft.display.backgroundId = value; }),
     field('チャット表示形式の希望', draft.display.chatStyle, value => { draft.display.chatStyle = value; }, true),
     field('キャラクターの表示設定', draft.display.characters, value => { draft.display.characters = value; }),
     checked('インフォボックスを希望', draft.display.infobox, value => { draft.display.infobox = value; }),
     element('p', '表示設定は保存されます。画像付き完全復元は未対応です。', 'character-muted'));
-  const free = section('自由記述・補足設定', field('自由記述', draft.story.notes, value => { draft.story.notes = value; }),
+  detail('自由記述・補足設定', field('自由記述', draft.story.notes, value => { draft.story.notes = value; }),
     field('シナリオ固有の補足', draft.story.supplement, value => { draft.story.supplement = value; }));
-  free.open = true;
+  for (const extra of extras) {
+    const panel = section(extra.title, extra.node);
+    panel.ontoggle = () => { if (panel.open) extra.refresh?.(); };
+    mainFields.append(panel);
+  }
   const check = section('設定確認', count, preview);
   const readiness = element('p', undefined, 'character-muted');
   if (base) check.append(readiness);
-  mode.onchange = () => { for (const item of sections) item.hidden = mode.value === 'free' &&
-    !['基本情報', '世界観・AU', '自由記述・補足設定', '設定確認'].includes(item.firstElementChild?.textContent ?? ''); };
+  advanced.append(check);
   function refreshPreview() {
     const value = scenarioSettingPreview(service.world(draft.worldId), draft);
     count.textContent = value.chars + '文字・推定 ' + value.tokens + 'トークン（UTF-8バイト数÷4）';
@@ -185,7 +192,10 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
   const retry = action('保存を再試行', () => void submit(true));
   retry.hidden = true;
   const archive = () => JSON.stringify({ format: 'talking-novel-v2-scenario-draft', input: draft }, null, 2);
-  commands.append(save, retry, action('閉じる', () => { if (allowed()) close(); }), action('入力をコピー', () => {
+  commands.append(save, retry, action('閉じる', () => { if (allowed()) close(); }));
+  const tools = element('div', undefined, 'actions');
+  advanced.append(tools);
+  tools.append(action('入力をコピー', () => {
     fallback.value = archive();
     void navigator.clipboard?.writeText(fallback.value).then(() => { status.textContent = '入力をコピーしました。'; },
       () => { fallback.hidden = false; fallback.focus(); fallback.select(); });
@@ -212,6 +222,7 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
     } catch (error) {
       pending = service.state === 'failed' && (pending || version !== service.version);
       retry.hidden = !pending;
+      if (pending) commands.before(tools);
       status.textContent = (pending ? '保存失敗。入力を保持しています。 ' : '') + (error instanceof Error ? error.message : '保存できませんでした。');
     } finally {
       busy = false;
@@ -220,6 +231,6 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
     }
   }
   form.onsubmit = event => { event.preventDefault(); void submit(false); };
-  form.append(element('h3', base ? 'シナリオを編集' : 'シナリオを作成'), label('入力モード', mode), mainFields, status, fallback, commands);
+  form.append(element('h3', base ? 'シナリオを編集' : 'シナリオを作成'), mainFields, status, fallback, commands);
   return { form, allowed, dispose };
 }

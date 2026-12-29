@@ -2,7 +2,13 @@
 
 Layla用ローカルLLMロールプレイMini-App（開発中）。
 
-## STEP E-1　キャラクターブックの簡素化
+## STEP E-2　世界観・シナリオ設定の簡素化
+
+**[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-e-2/talking-novel-v2-e-2-layla.zip)** ・ [使い方と旧版の項目対応](docs/step-e-2.md)
+
+世界観は名前だけ、シナリオは名前と所属する世界観だけで保存できます。世界観の説明、シナリオの概要、全エピソード共通の開始場面は任意です。従来の細かな設定は「詳細設定」に残っています。エピソードごとのイントロは「開始エピソード」で編集できます。
+
+## 旧版 STEP E-1　キャラクターブックの簡素化
 
 **[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-e-1/talking-novel-v2-e-1-layla.zip)** ・ [変更点と互換性](docs/step-e-1.md)
 

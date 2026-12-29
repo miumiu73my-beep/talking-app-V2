@@ -77,6 +77,7 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
     editor.hidden = false;
     layout.classList.add('editing-character');
     current.form.querySelector('input')?.focus({ preventScroll: true });
+    if (matchMedia('(max-width: 759px)').matches) editor.scrollIntoView({ block: 'start' });
   }
 
   async function run(operation: () => Promise<unknown>) {

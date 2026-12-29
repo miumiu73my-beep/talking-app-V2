@@ -1,11 +1,11 @@
 import { blankWorld } from '../application/worlds.ts';
 import type { Worlds, WorldInput } from '../application/worlds.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
-import { action, element, label } from './character-dom.ts';
+import { action, element, label, settingSections } from './character-dom.ts';
 
 const worldFields = [
   ['intro', '短い紹介'], ['era', '時代'], ['setting', '舞台'], ['society', '社会制度'], ['organizations', '組織・職業'],
-  ['powers', '異能・魔法'], ['rules', 'ルール'], ['prohibitions', '禁止事項'], ['glossary', '用語'], ['notes', '自由記述'],
+  ['powers', '異能・魔法'], ['rules', 'ルール'], ['prohibitions', '禁止事項'], ['glossary', '用語'], ['notes', '世界観の補足（旧・自由記述）'],
 ] as const;
 
 export function renderWorlds(service: Worlds, session: DiagnosticSession) {
@@ -63,7 +63,7 @@ export function renderWorlds(service: Worlds, session: DiagnosticSession) {
     close();
     const base = id ? service.detail(id) : undefined;
     if (id && !base) return;
-    const draft: WorldInput = base ? { name: base.name, description: base.description, details: base.details } : blankWorld();
+    const draft: WorldInput = base ? { name: base.name, description: base.description, details: structuredClone(base.details) } : blankWorld();
     const form = element('form', undefined, 'character-editor');
     const name = element('input');
     name.required = true;
@@ -77,11 +77,15 @@ export function renderWorlds(service: Worlds, session: DiagnosticSession) {
     };
     name.readOnly = Boolean(base?.deletedAt);
     name.oninput = () => { draft.name = name.value; dirty = true; status.textContent = '未保存の変更があります。'; };
-    const detail = element('details', undefined, 'character-edit-group');
-    detail.append(element('summary', '世界観の詳細'), ...worldFields.map(([key, title]) =>
+    const { basic, advanced } = settingSections('名前だけで保存できます');
+    basic.append(label('世界観の名前（必須）', name),
+      field('世界観の説明・自由記述', draft.description, value => { draft.description = value; }));
+    if (draft.details.notes.trim() && !draft.description.trim()) {
+      basic.append(element('p', '以前の自由記述は「詳細設定」の「世界観の補足」にあります。', 'character-muted'));
+    }
+    advanced.append(...worldFields.map(([key, title]) =>
       field(title, draft.details[key], value => { draft.details[key] = value; })));
-    form.append(element('h3', base ? base.name : '世界観を作成'), label('AU名（必須）', name),
-      field('世界観の説明', draft.description, value => { draft.description = value; }), detail);
+    form.append(element('h3', base ? base.name : '世界観を作成'), basic, advanced);
     if (base) {
       const links = service.links(base.id);
       const related = element('details', undefined, 'character-edit-group');
@@ -101,7 +105,7 @@ export function renderWorlds(service: Worlds, session: DiagnosticSession) {
         };
         related.append(label(book.name, checked));
       }
-      form.append(related);
+      advanced.append(related);
       if (base.deletedAt) form.append(action('世界観を復元', () => void run(() => service.restore(base), close)));
       else {
         const variants = element('input');
@@ -112,7 +116,7 @@ export function renderWorlds(service: Worlds, session: DiagnosticSession) {
         copy.append(element('summary', '世界観を複製'), label('人物差分を含める', variants), label('シナリオを含める', scenarios),
           element('p', '差分を含めない場合は共通プロフィールを参照します。ロアとルームは複製対象外です。', 'character-muted'),
           action('複製を作成', () => { if (allowed()) void run(() => service.duplicate(base, { variants: variants.checked, scenarios: scenarios.checked }), close); }));
-        form.append(copy, action('世界観を削除', () => {
+        advanced.append(copy, action('世界観を削除', () => {
           if (allowed() && window.confirm('使用されていない世界観を削除済みに移しますか？')) void run(() => service.remove(base), close);
         }));
       }
@@ -133,6 +137,7 @@ export function renderWorlds(service: Worlds, session: DiagnosticSession) {
     editor.hidden = false;
     layout.classList.add('editing-character');
     name.focus({ preventScroll: true });
+    if (matchMedia('(max-width: 759px)').matches) editor.scrollIntoView({ block: 'start' });
   }
   const filters = element('div', undefined, 'character-filters');
   filters.append(label('世界観を検索', search), label('削除済み', deleted), retry);
