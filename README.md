@@ -6,7 +6,7 @@ Layla用ローカルLLMロールプレイMini-App（開発中）。
 
 **[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-e-4/talking-novel-v2-e-4-layla.zip)** ・ [実機試験の手順と結果の読み方](docs/step-e-4.md)
 
-LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選び、「設定・データ管理」→「診断」→「比較試験」から「設定機能総合試験 E-4 を開始」を押してください。試験専用の2ルームで名前のみの設定を1回、AU付きの設定を2回試します。処理済み 3 / 3 になったら「E-4 JSONを保存」で全記録を取り出せます。
+**STEP Eは条件付き完了です。** E-4の実機試験では3/3件の生成が完了し、2/3件を採用しました。登録・配役・AU・設定と履歴の送信検査は全件成功しました。通常設定の2回目に残った応答品質の課題を[開発記録](docs/step-e-4.md)にまとめました。
 
 ## 旧版 STEP E-3　配役・ルーム作成手順の簡素化
 
