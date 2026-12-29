@@ -106,7 +106,8 @@ try {
   const daily = process.argv.includes('--daily');
   const harbor = daily || automated || process.argv.includes('--harbor');
   const chats = harbor || roleplay || process.argv.includes('--chat');
-  const settingsTrial = process.argv.includes('--settings');
+  const castTrial = process.argv.includes('--cast-start');
+  const settingsTrial = castTrial || process.argv.includes('--settings');
   const scenarios = settingsTrial || chats || process.argv.includes('--scenarios');
   if (chats) assert.doesNotMatch(html, /mock-other-room|開発用Mock。合成データ/u, 'mock fixtures leaked into the production bundle');
   if (process.argv.includes('--characters') || scenarios) {
@@ -302,6 +303,7 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
     }
     // An optional D-4 build creates the initial SQLite records before the new editor opens them.
     const previous = process.env.TNV_PREVIOUS_HTML && await readFile(resolve(process.env.TNV_PREVIOUS_HTML), 'utf8');
+    const e2 = castTrial && process.env.TNV_E2_HTML && await readFile(resolve(process.env.TNV_E2_HTML),'utf8');
     const e1 = settingsTrial && process.env.TNV_E1_HTML && await readFile(resolve(process.env.TNV_E1_HTML), 'utf8');
     const worldForm = 'screen("worlds").querySelector(".character-editor")';
     const scenarioForm = 'screen("scenarios").querySelector(".scenario-form")';
@@ -335,7 +337,7 @@ return [extra.open, fields.map(f=>f.closest("label").firstElementChild.textConte
       const legacy = (width === 390 || width === 834) && previous;
       const book = legacy ? 'キャラクターブック（任意）' : 'キャラクター設定（自由記述）';
       const dialogue = legacy ? '台詞サンプル' : '台詞例';
-      await call('Page.setDocumentContent', { frameId: nav.frameId, html: (legacy || (width === 390 && e1) || html).replace('</head>', inject + '</head>') });
+      await call('Page.setDocumentContent', { frameId: nav.frameId, html: (legacy || (width === 390 && (e2 || e1)) || html).replace('</head>', inject + '</head>') });
       await until('return screen("home").innerText.includes("保存済み");', 'home did not display connected storage');
       await evaluate('go("characters");');
       await until('return button("＋ 新規作成")?.disabled === false;',  'SQLite-backed catalog did not load');
@@ -381,7 +383,7 @@ return field(book,editor).value === text;`),true);
         await until('return cards().length === 1 && cards()[0] === "冬🌙";', 'search did not filter the catalog');
         await evaluate('input("検索",""); const sort = field("並べ替え"); sort.value = "recent"; sort.dispatchEvent(new Event("change"));');
         await until('return cards()[0] === "春🌸";', 'recent sort did not update');
-        if (scenarios) await exerciseScenarios(Boolean(legacy || e1));
+        if (scenarios) await exerciseScenarios(Boolean(legacy || e1),Boolean(legacy || e1 || e2));
         await evaluate('go("characters");');
       } else {
         await evaluate('const first = [...document.querySelectorAll(".character-card")].find(c=>c.querySelector("h3").textContent==="冬🌙"); first.querySelector("details").open = true; button("編集", first).click(); first.querySelector("details").open=false;');
@@ -468,10 +470,93 @@ button("取り込みを確認",section).click();`);
       assert.equal(await evaluate('return document.documentElement.scrollWidth <= innerWidth;'), true);
     }
 
+    if (castTrial) await exerciseCastStart();
     if (settingsTrial) {
       assert.equal(generationRequests.length, 0);
-      console.log('E-2 settings, defaults, episode, detail round-trip and full request preview verified without inference.',
-        e1 ? 'Upgraded from E-1.' : 'New catalog.');
+      console.log('Settings, defaults, episode, detail round-trip and full request preview verified without inference.',
+        e2 ? 'Upgraded from E-2.' : e1 ? 'Upgraded from E-1.' : 'New catalog.');
+    }
+
+    async function measureStart(oldCast) {
+      const before = dialogs.length;
+      const taps = await evaluate(`const card=screen("scenarios").querySelector(".scenario-card");
+const actions=[];
+const tap=node=>{actions.push(node.textContent);node.click();};
+if (${oldCast}) {
+  card.querySelector("details").open=false;
+  tap(card.querySelector("summary"));
+  tap(button("新規ルーム",card));
+  tap(button("ルームを作成",document.querySelector("#rooms")));
+} else tap(button("会話を始める",card));
+return actions;`);
+      await until('return !screen("chat").hidden && screen("chat").querySelector("h2")?.textContent==="潮騒の道🌊";','default room start');
+      assert.match(await evaluate('return screen("chat").querySelector(".chat-opening").textContent;'),/海に灯がともった/);
+      assert.equal(dialogs.length,before);
+      assert.equal(taps.length,oldCast?3:1);
+      console.log('Saved scenario card to chat:',taps);
+      await evaluate('button("ホームへ戻る",screen("chat")).click();');
+    }
+
+    async function exerciseCastStart() {
+      const page='const view=screen("scenarios"), f=view.querySelector(".scenario-form"); ';
+      const row='const assign=(name,role)=>button(role,[...f.querySelectorAll(".cast-option,.cast-member")].find(n=>n.querySelector("strong").textContent.includes(name))).click(); ';
+      const ready='return !screen("chat").hidden && screen("chat").querySelector("h2")?.textContent==="新しい海";';
+      const home='button("ホームへ戻る",screen("chat")).click();';
+      const listing='go("scenarios"); button("シナリオ設定",screen("scenarios")).click();';
+      const startCard='const card=[...screen("scenarios").querySelectorAll(".scenario-card")].find(c=>c.querySelector("h3").textContent==="新しい海"); const start=button("会話を始める",card); start.click();';
+      const count=()=>evaluate('return [...document.querySelectorAll("#rooms [data-room-id] h3")].filter(n=>n.textContent==="新しい海").length;');
+      await evaluate(`go("home"); button("＋ 新規シナリオ", screen("home")).click();
+const f=${scenarioForm};
+input("シナリオ名（必須）","新しい海",f);
+choose("所属する世界観（必須）","灯台の島",f);
+button("シナリオを保存",f).click();`);
+      await until(page+'return f?.querySelector("h3").textContent==="シナリオを編集";','new scenario');
+      await evaluate(page+'button("閉じる",f).click(); button("物語のルーム",view).click();'+
+        'const r=document.querySelector("#rooms");button("＋ 新規ルーム",r).click();choose("シナリオ","新しい海",r);button("配役を設定",r).click();');
+      await until(page+'return f && group("登場人物",f).open;','room form missing cast link');
+      await evaluate(page+'button("閉じる",f).click();'+startCard);
+      await until(page+'return f && group("登場人物",f).open && f.innerText.includes("「自分」") && f.innerText.includes("「AI」");','missing roles guidance');
+      const prior=dialogs.length;
+      await evaluate(page+row+'assign("春","自分");button("会話を始める",f).click();');
+      await until(page+'return f.innerText.includes("「AI」") && !f.innerText.includes("「自分」");','missing AI');
+      failSave=true;
+      await evaluate(page+row+'assign("冬","AI");assign("旅人","AI"); const start=button("会話を始める",f);start.click();start.click();');
+      await until(page+'return f.innerText.includes("配役の保存を再試行");','cast save retry');
+      assert.equal(await evaluate(page+'return f.querySelectorAll(".cast-member").length;'),3);
+      await evaluate(page+'button("会話を始める",f).click();');
+      await until(ready,'begin with cast retry');
+      assert.equal(await evaluate('const c=screen("chat");return !field("Layla本体でローカル推論を選択しました",c).checked && button("ローカル生成を開始",c).disabled;'),true);
+      await evaluate(home+listing+'button("物語のルーム",screen("scenarios")).click();');
+      assert.equal(await count(),1);
+      failSave=true;
+      await evaluate(listing+startCard+'start.click();');
+      await until(page+'return view.innerText.includes("作成の保存を再試行");','room retry');
+      await evaluate(page+'const b=button("作成の保存を再試行",view);b.click();b.click();');
+      await until(ready,'room retry did not open chat');
+      await evaluate(home+listing+'button("物語のルーム",screen("scenarios")).click();');
+      assert.equal(await count(),2);
+      await evaluate(listing+`const card=[...screen("scenarios").querySelectorAll(".scenario-card")].find(c=>c.querySelector("h3").textContent==="新しい海");
+card.querySelector("details").open=true;button("編集",card).click();`);
+      assert.deepEqual(await evaluate(page+row+`
+group("登場人物",f).open=true;
+const roles=()=>[...f.querySelectorAll(".cast-member strong")].map(n=>n.textContent);
+const initial=roles();
+assign("旅人","操作禁止");
+const forbidden=roles();
+assign("旅人","自分");
+return [initial,forbidden,roles()];`),[
+        ["春🌸 ／ ユーザー専用","冬🌙 ／ AIメイン","旅人 ／ AIメイン"],
+        ["春🌸 ／ ユーザー専用","冬🌙 ／ AIメイン","旅人 ／ 操作禁止"],
+        ["春🌸 ／ ユーザー専用","冬🌙 ／ AIメイン","旅人 ／ ユーザー専用"]]);
+      await evaluate(page+'input("シナリオの概要","二人で旅をする",f); button("会話を始める",f).click();');
+      await until(ready,'multiple user actors');
+      assert.deepEqual(await evaluate(`const c=screen("chat"), actors=field("ユーザー担当",c);
+return [actors.value, ...[...actors.options].slice(1).map(o=>o.textContent),field("心の声の送信",c).value];`),
+        ["","春🌸","旅人","P2"]);
+      await evaluate(home+listing+'button("物語のルーム",screen("scenarios")).click();');
+      assert.equal(await count(),3);
+      assert.equal(dialogs.length,prior);
+      console.log('Explicit cast, multiple AI, episode-free start, consent gate, double taps and both storage retries verified.');
     }
 
     async function readPreview() {
@@ -520,6 +605,17 @@ return ["世界観の説明・自由記述","舞台","世界観の補足（旧�
       await until(`return !${worldForm};`, 'world re-save');
       await openScenario();
       await checkFields(scenarioForm,width);
+      if (castTrial) {
+        assert.deepEqual(await evaluate(`const f=${scenarioForm}, cast=group("登場人物",f);
+cast.open=true;
+const [ai,user]=cast.querySelectorAll(".cast-member");
+return [ai.querySelector("details").open, ai.querySelector("strong").textContent,
+  button("AI",ai).getAttribute("aria-pressed"),button("自分",user).getAttribute("aria-pressed"),
+  field("関係",ai).value,field("お互いの呼び方",ai).value,
+  cast.querySelectorAll(".cast-option").length];`),[false,"冬🌙 ／ AIサブ","true","true","幼なじみ","春ちゃん",width===834?0:1]);
+        await captureEditor("cast-"+width,`group("登場人物",${scenarioForm}).scrollIntoView();`);
+        await evaluate(`group("登場人物",${scenarioForm}).open=false;`);
+      }
       assert.deepEqual(await evaluate(`const f=${scenarioForm};
 return [field("所属する世界観（必須）",f).disabled,
   ...["シナリオの概要","開始場面","背景","自由記述","開始時の補足設定","視点","時制","文章スタイル","展開速度","台詞・行動・心理の割合"].map(k=>field(k,f).value),
@@ -531,7 +627,7 @@ return [field("所属する世界観（必須）",f).disabled,
       await until(`return !${scenarioForm};`, 'scenario re-save');
     }
 
-    async function exerciseScenarios(old) {
+    async function exerciseScenarios(old, oldCast) {
       await evaluate(`go("worlds");
 const view = screen("worlds");
 button("＋ 新規世界観", view).click();
@@ -592,11 +688,27 @@ if (group("詳細設定",f)) group("詳細設定",f).open=false;`);
 
       await evaluate(`const edit = screen("scenarios").querySelector(".scenario-form");
 const cast = group("登場人物",edit); cast.open = true;
+if (cast.querySelector('.cast-options')) {
+  if (cast.querySelector('.cast-member')) throw Error("unexpected automatic role");
+  for(const [name,role] of [["冬🌙","AI"],["春🌸","自分"]]) {
+    const row=[...cast.querySelectorAll(".cast-option")].find(n=>n.textContent.includes(name));
+    button(role,row).click();
+  }
+} else {
 choose("登場人物","冬🌙",cast); button("登場人物を追加",cast).click();
 choose("登場人物","春🌸",cast); button("登場人物を追加",cast).click();
 const second = cast.querySelector(".scenario-cast-list").children[1];
 choose("操作権","ユーザー専用",second);
+}
+if (${castTrial}) {
+  const first=cast.querySelector(".scenario-cast-list").firstElementChild;
+  (first.querySelector(":scope > details") || first).open=true;
+  choose("${oldCast?'操作権':'AIの担当区分'}","AIサブ",first);
+  input("関係","幼なじみ",first);
+  input("お互いの呼び方","春ちゃん",first);
+}
 button("配役を保存",cast).click();`);
+      if (castTrial && !oldCast) await captureEditor("cast-390", 'group("登場人物",screen("scenarios")).scrollIntoView();');
       await until('return screen("scenarios").innerText.includes("配役を保存しました");', 'cast did not persist');
       await evaluate(`const edit = screen("scenarios").querySelector(".scenario-form");
 const ep = group("開始エピソード",edit); ep.open = true;
@@ -608,10 +720,18 @@ button("エピソードを保存",ep).click();`);
 const ep = group("開始エピソード",edit);
 choose("既定エピソード","夕方の船",ep); button("既定を保存",ep).click();`);
       await until('return field("既定エピソード", screen("scenarios")).selectedOptions[0]?.textContent === "夕方の船" && screen("scenarios").innerText.includes("開始設定を保存しました");', 'default episode did not save');
+      if (castTrial) {
+        await evaluate(`button("閉じる",${scenarioForm}).click();`);
+        await measureStart(oldCast);
+        await openScenario();
+      }
       await evaluate(`button("閉じる",screen("scenarios").querySelector(".scenario-form")).click();
 const card = screen("scenarios").querySelector(".scenario-card"); card.querySelector("details").open = true;
 button("新規ルーム", card).click();
-input("ルーム名（必須）","灯台の物語🌊",document.querySelector("#rooms"));`);
+const rooms=document.querySelector("#rooms");
+const title="${oldCast?'ルーム名（必須）':'ルーム名（変更は任意）'}";
+if(field(title,rooms).value!=="潮騒の道🌊") throw Error("wrong room name default");
+input(title,"灯台の物語🌊",rooms);`);
       assert.equal(await evaluate('return field("開始エピソード",document.querySelector("#rooms")).selectedOptions[0].textContent;'), '夕方の船');
       failSave = true;
       await evaluate('button("ルームを作成",document.querySelector("#rooms")).click();');

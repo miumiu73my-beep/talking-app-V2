@@ -2,7 +2,13 @@
 
 Layla用ローカルLLMロールプレイMini-App（開発中）。
 
-## STEP E-2　世界観・シナリオ設定の簡素化
+## STEP E-3　配役・ルーム作成手順の簡素化
+
+**[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-e-3/talking-novel-v2-e-3-layla.zip)** ・ [使い方と操作数の比較](docs/step-e-3.md)
+
+シナリオの「会話を始める」から、新しいルームを開けます。配役が足りない場合は「登場人物」で各人物の「自分」「AI」「操作禁止」を選んでください。自分もAIも複数人を担当できます。名前やエピソードを変えて始めるには「操作」→「新規ルーム」、既存の会話には「再開」を使います。
+
+## 旧版 STEP E-2　世界観・シナリオ設定の簡素化
 
 **[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-e-2/talking-novel-v2-e-2-layla.zip)** ・ [使い方と旧版の項目対応](docs/step-e-2.md)
 

@@ -74,6 +74,12 @@ export class Rooms {
     await this.retry();
   }
 
+  defaultRequest(scenarioId: string): RoomRequest {
+    const scenario = this.scenario(scenarioId);
+    if (!scenario || scenario.deletedAt) throw new Error('開始できるシナリオがありません。');
+    return { id: crypto.randomUUID(), scenarioId, name:scenario.name, episodeId:scenario.defaultEpisodeId };
+  }
+
   create(request: RoomRequest): Promise<string> {
     const active = this.creating.get(request.id);
     if (active) {

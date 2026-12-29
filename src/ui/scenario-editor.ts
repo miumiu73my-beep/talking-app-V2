@@ -9,9 +9,9 @@ import { scenarioSettingPreview } from '../core/domain/scenario-preview.ts';
 import { action, element, label, settingSections } from './character-dom.ts';
 import { thumbnailView } from './character-thumbnails.ts';
 
-export type ScenarioSection = { title: string; node: HTMLElement; dirty?: () => boolean; dispose?: () => void; refresh?: () => void };
+export type ScenarioSection = { title: string; node: HTMLElement; saveCast?: () => Promise<boolean>; dirty?: () => boolean; dispose?: () => void; refresh?: () => void };
 export function renderScenarioEditor(service: Scenarios, session: DiagnosticSession, images: CharacterImages, base: Scenario | undefined,
-  extras: ScenarioSection[], close: (id?: string) => void) {
+  extras: ScenarioSection[], close: (id?: string) => void, launch: (id:string) => void) {
   const draft = base ? structuredClone(base) : blankScenario();
   const form = element('form', undefined, 'character-editor scenario-form');
   const mainFields = element('fieldset', undefined, 'character-edit-inputs');
@@ -33,7 +33,7 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
 
   const changed = () => {
     dirty = true;
-    status.textContent = '未保存の変更があります。';
+    status.textContent = base ? '「会話を始める」とシナリオと配役の変更も保存されます。' : '未保存の変更があります。';
     clearTimeout(previewTimer);
     previewTimer = setTimeout(refreshPreview, 130);
   };
@@ -157,9 +157,12 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
     element('p', '表示設定は保存されます。画像付き完全復元は未対応です。', 'character-muted'));
   detail('自由記述・補足設定', field('自由記述', draft.story.notes, value => { draft.story.notes = value; }),
     field('シナリオ固有の補足', draft.story.supplement, value => { draft.story.supplement = value; }));
+  const cast = extras.find(extra => extra.saveCast);
+  let castPanel: HTMLDetailsElement | undefined;
   for (const extra of extras) {
     const panel = section(extra.title, extra.node);
     panel.ontoggle = () => { if (panel.open) extra.refresh?.(); };
+    if (extra === cast) castPanel = panel;
     mainFields.append(panel);
   }
   const check = section('設定確認', count, preview);
@@ -192,6 +195,20 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
   const retry = action('保存を再試行', () => void submit(true));
   retry.hidden = true;
   const archive = () => JSON.stringify({ format: 'talking-novel-v2-scenario-draft', input: draft }, null, 2);
+  function showCast(issues: string[] = []) {
+    if (!castPanel) return;
+    castPanel.open = true;
+    status.textContent = issues.join(' ');
+    castPanel.scrollIntoView({ block:'start' });
+  }
+  let resumeStart = false;
+  const begin = () => submit(false,true);
+  if (base && cast) {
+    const beginButton = action('会話を始める', () => void begin(), 'character-primary');
+    beginButton.title = 'シナリオと配役を保存し、既定の開始設定で新しいルームを作ります。';
+    commands.append(beginButton);
+    save.classList.remove('character-primary');
+  }
   commands.append(save, retry, action('閉じる', () => { if (allowed()) close(); }));
   const tools = element('div', undefined, 'actions');
   advanced.append(tools);
@@ -204,33 +221,56 @@ export function renderScenarioEditor(service: Scenarios, session: DiagnosticSess
     name: 'talking-novel-v2-scenario-draft.json', mime: 'application/json', content: archive(),
   })).then(() => { status.textContent = '共有先で原稿を確認してください。'; },
     () => { status.textContent = '共有できませんでした。入力のコピーを試してください。'; })));
-  async function submit(isRetry: boolean) {
+  async function submit(isRetry: boolean, starting = false) {
     if (busy || (pending && !isRetry)) return;
-    if (extras.some(item => item.dirty?.())) { status.textContent = '配役・エピソードの編集中の入力を先に保存または取り消してください。'; return; }
+    if (isRetry) starting = resumeStart;
+    if (extras.some(item => item.dirty?.() && (!starting || item !== cast))) {
+      status.textContent = starting ? '開始エピソードを保存または取り消してください。' : '配役・エピソードの編集中の入力を先に保存または取り消してください。';
+      return;
+    }
+    if (!isRetry && !draft.name.trim()) {
+      status.textContent = 'シナリオ名を入力してください。';
+      name.querySelector('input')?.focus();
+      return;
+    }
     busy = true;
     mainFields.disabled = save.disabled = retry.disabled = true;
     status.textContent = '保存中…';
-    const version = service.version;
+    let version = service.version;
     let id = base?.id;
     try {
-      await session.exclusive(async () => {
-        if (isRetry) await service.retry();
-        else if (base) await service.update(base, draft);
-        else id = await service.create(draft);
-      });
-      close(id);
+      if (starting && base && cast?.saveCast) {
+        if (!await cast.saveCast()) { showCast(); return; }
+        const issues = service.readiness(base.id,base.defaultEpisodeId);
+        if (issues.length) { showCast(issues); return; }
+        version = service.version;
+      }
+      if (!starting || dirty || isRetry) {
+        await session.exclusive(async () => {
+          if (isRetry) await service.retry();
+          else if (base) await service.update(base, draft);
+          else id = await service.create(draft);
+        });
+      }
+      dirty = pending = false;
+      status.textContent = '';
+      if (!starting) { close(id); return; }
+      if (base) Object.assign(base,service.detail(base.id));
     } catch (error) {
       pending = service.state === 'failed' && (pending || version !== service.version);
+      resumeStart = starting;
       retry.hidden = !pending;
       if (pending) commands.before(tools);
       status.textContent = (pending ? '保存失敗。入力を保持しています。 ' : '') + (error instanceof Error ? error.message : '保存できませんでした。');
+      return;
     } finally {
       busy = false;
       mainFields.disabled = save.disabled = pending;
       retry.disabled = false;
     }
+    if (id) launch(id);
   }
   form.onsubmit = event => { event.preventDefault(); void submit(false); };
   form.append(element('h3', base ? 'シナリオを編集' : 'シナリオを作成'), mainFields, status, fallback, commands);
-  return { form, allowed, dispose };
+  return { form, allowed, dispose, showCast, begin, id:base?.id };
 }

@@ -65,10 +65,11 @@ export function start(root: HTMLElement): void {
   const roomService = new Rooms(saves);
   const chat = renderChat(new Chat(saves), images, session, new ChatGeneration(generation, saves, normalOptions), roomService,
     () => go('scenarios', () => showRooms()), () => go('home'), target => go('settings', () => document.getElementById(target)?.scrollIntoView()));
-  const rooms = renderRooms(roomService, scenarioService, session, id => {
-    go('chat', () => chat.open(id));
-  });
+  const openChat = (id:string) => go('chat', () => chat.open(id));
+  const rooms = renderRooms(roomService, scenarioService, session, openChat,
+    (id, issues) => showScenarios(() => scenarios.editCast(id,issues)));
   const scenarios = renderScenarios(scenarioService, session, images, {
+    rooms: roomService, openChat,
     transfer: renderScenarioTransfer(new ScenarioTransfer(saves, scenarioService, catalog), session),
     start: id => go('scenarios', () => showRooms(() => rooms.openCreate(id))),
     sections: (base, rebase) => [renderScenarioCast(casts, base, session, rebase), renderEpisodes(episodes, base, session, rebase)],

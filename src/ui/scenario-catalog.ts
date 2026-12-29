@@ -1,3 +1,4 @@
+import type { Rooms, RoomRequest } from '../application/rooms.ts';
 import type { Scenarios, ScenarioRow } from '../application/scenarios.ts';
 import type { CharacterImages } from '../application/character-images.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
@@ -10,11 +11,13 @@ import type { ScenarioSection } from './scenario-editor.ts';
 
 type Options = {
   sections?: (base: Scenario, rebase: () => void) => ScenarioSection[];
-  start?: (id: string, target: HTMLElement) => void;
+  start: (id: string) => void;
+  rooms: Rooms;
+  openChat: (id: string) => void;
   transfer?: HTMLElement;
 };
 
-export function renderScenarios(service: Scenarios, session: DiagnosticSession, images: CharacterImages, options: Options = {}) {
+export function renderScenarios(service: Scenarios, session: DiagnosticSession, images: CharacterImages, options: Options) {
   const panel = element('section', undefined, 'character-workspace');
   panel.id = 'scenarios';
   const heading = element('div', undefined, 'character-heading');
@@ -40,7 +43,8 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
   const editor = element('aside');
   editor.hidden = true;
   const thumbs = thumbnailView(id => session.background(() => images.display(id)));
-  const retry = action('保存を再試行', () => void run(() => service.retry()));
+  let staged: RoomRequest | undefined;
+  const retry = action('保存を再試行', () => staged ? void launch(staged.scenarioId) : void run(() => service.retry()));
   const display = action('リスト表示', () => {
     const on = list.classList.toggle('character-list');
     display.textContent = on ? 'カード表示' : 'リスト表示';
@@ -60,8 +64,41 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
     editor.hidden = true;
     layout.classList.remove('editing-character');
   }
-  function open(id?: string) {
-    if (!canLeave()) return;
+  async function launch(id: string) {
+    if (busy || panel.closest('[hidden]') || (staged && staged.scenarioId !== id)) return;
+    if (!staged) {
+      const scenario = service.detail(id);
+      if (!scenario || scenario.deletedAt) return;
+      const issues = service.readiness(id,scenario.defaultEpisodeId);
+      if (issues.length) { editCast(id,issues); return; }
+    }
+    const request = staged ?? options.rooms.defaultRequest(id);
+    busy = true;
+    layout.inert = retry.disabled = true;
+    status.textContent = '新しいルームを保存中…';
+    try {
+      await session.exclusive(async () => { await options.rooms.create(request); });
+      staged = undefined;
+      status.textContent = '';
+    } catch (error) {
+      if (options.rooms.detail(request.id)) staged = request;
+      status.textContent = (staged ? '作成したルームを保持しています。保存を再試行してください。' : '') +
+        (error instanceof Error ? error.message : 'ルーム作成に失敗しました。');
+      status.scrollIntoView({ block:'center' });
+      return;
+    } finally {
+      busy = retry.disabled = false;
+      layout.inert = !!staged;
+      draw();
+    }
+    options.openChat(request.id);
+  }
+  function editCast(id: string, issues: string[]) {
+    if (current?.id !== id) open(id,true);
+    if (current?.id === id) current.showCast(issues);
+  }
+  function open(id?: string, forCast=false) {
+    if (staged || !canLeave()) return;
     close();
     const base = id ? service.detail(id) : undefined;
     if (id && (!base || base.deletedAt)) return;
@@ -71,12 +108,12 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
     }) : [];
     current = renderScenarioEditor(service, session, images, base, extras, saved => {
       close();
-      if (saved && !base) open(saved);
-    });
+      if (saved && !base) editCast(saved, []);
+    }, id => void launch(id));
     editor.replaceChildren(current.form);
     editor.hidden = false;
     layout.classList.add('editing-character');
-    current.form.querySelector('input')?.focus({ preventScroll: true });
+    if (!forCast) current.form.querySelector('input')?.focus({ preventScroll: true });
     if (matchMedia('(max-width: 759px)').matches) editor.scrollIntoView({ block: 'start' });
   }
 
@@ -135,14 +172,18 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
       menu.append(action('編集', () => open(row.id)), star, copy, action('削除', () => {
         if (window.confirm('シナリオを削除済みに移しますか？ 作成済みのルームは保持されます。')) use(base => service.remove(base));
       }));
-      if (options.start) {
-        const target = element('div');
-        menu.append(action('新規ルーム', () => options.start?.(row.id, target)), target);
-      }
+      menu.append(action('新規ルーム', () => options.start(row.id)));
     }
     body.append(element('h3', row.name), element('p', row.world, 'character-muted'), element('p', row.intro, 'character-intro'),
       avatars, tags, element('p', 'エピソード ' + row.episodes + ' ・ ルーム ' + row.rooms, 'character-muted'),
       element('time', new Intl.DateTimeFormat('ja', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(row.updatedAt)), 'character-muted'), menu);
+    if (!row.deletedAt) body.append(action('会話を始める', () => {
+      if (!article.isConnected || busy || staged || panel.closest('[hidden]')) return;
+      if (current?.id === row.id) { void current.begin(); return; }
+      if (!canLeave()) return;
+      close();
+      void launch(row.id);
+    }, 'character-primary'));
     article.append(cover, body);
     return article;
   }
@@ -157,10 +198,17 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
   }
   function draw() {
     if (panel.closest('[hidden]')) return;
+    // A save from another screen (or a restore) can resolve the shared pending write.
+    if (!busy && staged && service.state === 'saved') {
+      staged = undefined;
+      layout.inert = false;
+      status.textContent = '';
+    }
     const unavailable = service.state === 'unloaded';
-    create.disabled = unavailable || !service.worlds().length || busy;
+    create.disabled = unavailable || !service.worlds().length || busy || !!staged;
     create.title = unavailable ? 'Laylaの保存先への接続が必要です。' : create.disabled ? '世界観の登録または処理の完了が必要です。' : '';
-    retry.hidden = service.state !== 'failed';
+    retry.hidden = !staged && service.state !== 'failed';
+    retry.textContent = staged ? '作成の保存を再試行' : '保存を再試行';
     filters.hidden = unavailable;
     selectValues(au, service.worlds());
     const tags = [...new Set(service.list({ deleted: deleted.checked }).flatMap(item => item.tags))].sort();
@@ -206,5 +254,5 @@ export function renderScenarios(service: Scenarios, session: DiagnosticSession, 
   if (options.transfer) panel.append(options.transfer);
   session.onChange(draw);
   draw();
-  return { panel, open, close, canLeave, refresh: draw };
+  return { panel, open, editCast, close, canLeave, refresh: draw };
 }

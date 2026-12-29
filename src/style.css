@@ -323,3 +323,15 @@ main.chat-active > :is(.app-header, .mock-notice) { display: none; }
 @media (max-width: 759px) {
   .character-workspace:has(.editing-character) .character-heading { display: none; }
 }
+
+.cast-option, .cast-member { padding: 10px 0; border-block-start: 1px solid var(--stroke); overflow-wrap: anywhere; }
+.cast-roles { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 5px; }
+.cast-roles button { flex: 1 0 auto; padding-inline: 8px; }
+.cast-roles [aria-pressed=true] { background: var(--accent); color: var(--on-accent); font-weight: 650; }
+.cast-member summary { min-height: 44px; padding-block: 9px; color: var(--accent); }
+.cast-member > details > summary { margin: 0; }
+.cast-options { max-height: 42dvh; overflow-y: auto; }
+.scenario-card .character-primary { width: 100%; margin-top: 8px; }
+.scenario-form .character-editor-actions button { padding-inline: 6px; font-size: .9rem; white-space: nowrap; }
+.scenario-form .character-editor-actions .character-primary { flex: 1 0 auto; }
+.cast-options .cast-option:first-child { border: none; }

@@ -5,7 +5,7 @@ import { scenarioSettingText } from '../core/domain/scenario-preview.ts';
 import { action, element, label } from './character-dom.ts';
 import { castRoleLabel } from './cast-chooser.ts';
 
-export function renderRooms(service: Rooms, scenarios: Scenarios, session: DiagnosticSession, openChat: (id: string) => void) {
+export function renderRooms(service: Rooms, scenarios: Scenarios, session: DiagnosticSession, openChat: (id: string) => void, editCast: (id:string, issues:string[]) => void) {
   const panel = element('section', undefined, 'character-workspace');
   panel.id = 'rooms';
   const title = element('div', undefined, 'character-heading');
@@ -63,8 +63,12 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
     names.value = initial ?? '';
     const episode = element('select');
     const name = element('input');
-    name.required = true;
+    name.placeholder = '空欄ならシナリオ名を使用';
     const note = element('p', undefined, 'character-muted');
+    const edit = action('配役を設定', () => {
+      if (busy || !names.value) return;
+      editCast(names.value,service.readiness(names.value, episode.value || null));
+    });
     const requestId = crypto.randomUUID();
     const begin = action('ルームを作成', () => form.requestSubmit(), 'character-primary');
     const again = action('作成の保存を再試行', () => form.requestSubmit());
@@ -73,7 +77,8 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
     const validate = () => {
       const issues = service.readiness(names.value, episode.value || null);
       note.textContent = issues.join(' ') || '選んだ設定を新しいルームに保存します。';
-      begin.disabled = !name.value.trim() || issues.length > 0;
+      edit.hidden = !names.value || !issues.length;
+      begin.disabled = !names.value || issues.length > 0;
     };
     const pick = () => {
       const scenario = service.scenario(names.value);
@@ -82,12 +87,13 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
       name.value = scenario?.name ?? '';
       validate();
     };
-    names.onchange = () => { formDirty = true; pick(); };
+    names.onchange = () => { formDirty = false; pick(); };
     episode.onchange = () => { formDirty = true; validate(); };
     name.oninput = () => { formDirty = true; validate(); };
     const submit = async () => {
       if (busy) return;
-      const request = staged ?? { id: requestId, scenarioId: names.value, episodeId: episode.value || null, name: name.value };
+      const request = staged ?? { id: requestId, scenarioId: names.value, episodeId: episode.value || null,
+        name: name.value.trim() || service.scenario(names.value)?.name || '' };
       await run(async () => {
         const before = service.version;
         try { await service.create(request); } catch (error) {
@@ -102,8 +108,8 @@ export function renderRooms(service: Rooms, scenarios: Scenarios, session: Diagn
       }, () => { close(); openChat(request.id); });
     };
     form.onsubmit = event => { event.preventDefault(); void submit(); };
-    form.append(element('h3', '新しいルーム'), label('シナリオ', names), label('開始エピソード', episode), label('ルーム名（必須）', name),
-      note, begin, again, action('閉じる', () => { if (allows()) close(); }));
+    form.append(element('h3', '新しいルーム'), label('シナリオ', names), label('開始エピソード', episode), label('ルーム名（変更は任意）', name),
+      note, edit, begin, again, action('閉じる', () => { if (allows()) close(); }));
     attach(form);
     pick();
   }
