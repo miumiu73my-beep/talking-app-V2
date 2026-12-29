@@ -32,7 +32,7 @@ const verdict = object({
   continued:boolean, obeyed:nullable(boolean), questions:integer, warning:boolean, blocked:boolean,
 });
 const integration = object({
-  group:id, stage:oneOf('conversation','history'), baseline:nullable(id), commit:nullable(string),
+  group:id, stage:oneOf('conversation','history','minimal','standard'), baseline:nullable(id), commit:nullable(string),
   original:array(verdict),
 });
 const daily = object({ ...fields, fallback:array(id), integration });

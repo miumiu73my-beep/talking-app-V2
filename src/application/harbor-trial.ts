@@ -1,3 +1,4 @@
+import { isSettingsStage } from './settings-fixture.ts';
 import { seedCount } from './daily-fixture.ts';
 import type { Generation } from '../core/domain/conversation.ts';
 import { resolvedCount, harborFixture } from './harbor-fixture.ts';
@@ -13,6 +14,10 @@ import { checkCandidate } from '../llm/chat-candidate.ts';
 
 export function longStage(room: HarborRun) {
   return room.normal.integration?.stage === 'history';
+}
+
+export function automaticTurn(room:HarborRun,index:number) {
+  return isSettingsStage(room.normal.integration?.stage) || longStage(room) || index >= 5;
 }
 
 export function measuredMessages(room: HarborRun) {
@@ -59,36 +64,43 @@ export const reasons = {
   kind: '種類不一致', format: '形式不正', speaker: '話者不明', incomplete: '応答未完了',
 };
 
+export type TrialVersion = 'A-5-3' | 'D-4' | 'E-4';
 export class HarborTrial {
   private readonly runs: ComparisonRuns;
   private readonly llm: LlmPort;
   private pausing = false;
   private active = false;
-  private daily = false;
-  get dailyRunning() { return this.active && this.daily; }
+  private version:TrialVersion = 'A-5-3';
+  get activeVersion() { return this.active ? this.version : null; }
   get running() { return this.active; }
   constructor(runs: ComparisonRuns, llm: LlmPort) { this.runs = runs; this.llm = llm; }
   pause() { this.pausing = true; }
 
   async play(id: string | undefined, update: (id: string) => void, decision?: { id: string; action: 'retry' }) {
-    return this.start(false,id,update,decision);
+    return this.start('A-5-3',id,update,decision);
   }
 
   playDaily(id:string | undefined, update:(id:string)=>void) {
-    return this.start(true,id,update);
+    return this.start('D-4',id,update);
   }
 
-  private async start(daily:boolean,id:string | undefined,update:(id:string)=>void,decision?: {id:string; action:'retry'}) {
+  playSettings(id:string | undefined, update:(id:string)=>void) {
+    return this.start('E-4',id,update);
+  }
+
+  private async start(version:TrialVersion,id:string | undefined,update:(id:string)=>void,decision?: {id:string; action:'retry'}) {
     if (this.active || this.llm.connection() !== 'layla-bridge') throw new Error('実行中またはLayla未接続です。');
     this.active = true;
-    this.daily = daily;
+    this.version = version;
+    const paired = version !== 'A-5-3';
+    const settings = version === 'E-4';
     this.pausing = false;
     try {
-      const key = id ?? await (daily ? this.runs.createDaily() : this.runs.createHarbor());
-      const stages = daily ? this.runs.dailyPair(key) : [this.runs.harbor(key)];
+      const key = id ?? await (paired ? this.runs.createDaily(settings) : this.runs.createHarbor());
+      const stages = paired ? this.runs.dailyPair(key,settings) : [this.runs.harbor(key)];
       update(key);
       for (const stage of stages) {
-        if (daily !== !!stage.normal.integration) throw new Error('試験形式が違います。');
+        if (paired !== !!stage.normal.integration) throw new Error('試験形式が違います。');
         if (!progressOf(stage).input) continue;
         await this.runs.playHarbor(stage.roomId, async (saves, room) => {
           room.normal.reason = '';
@@ -127,7 +139,7 @@ export class HarborTrial {
       const { done, input, message, last } = progressOf(room);
       if (!input) return;
       if (this.pausing) { room.normal.reason = '手動中断（保存済み）'; return; }
-      const automatic = longStage(room) || done >= 5;
+      const automatic = automaticTurn(room,done);
       gen.setAutoAccept(scope, automatic);
       const target = message?.id ?? crypto.randomUUID();
       if (!message) await chat.confirm({ ...scope, id: target, text: input.body, mode: input.mode, actorId: input.actorId });
@@ -140,7 +152,7 @@ export class HarborTrial {
       const candidate = existing ? last : await gen.run(scope, true, target, retry ? last?.id : undefined);
       // A protected first line can leave an empty candidate. The SDK has
       // finished, so log the failed attempt and keep the original input.
-      if (this.daily && candidate.state !== 'completed' && ((candidate.nativeEnd === 'confirmed' && !candidate.stop?.sdkErrorAt) ||
+      if (room.normal.integration && candidate.state !== 'completed' && ((candidate.nativeEnd === 'confirmed' && !candidate.stop?.sdkErrorAt) ||
           (existing && candidate.nativeEnd !== 'unknown'))) {
         await gen.discard(scope,candidate.id);
         update(room.roomId);

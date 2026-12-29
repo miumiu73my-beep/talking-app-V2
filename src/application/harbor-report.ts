@@ -1,3 +1,4 @@
+import { isSettingsStage } from './settings-fixture.ts';
 import type { HarborRun } from './comparison-runs.ts';
 import type { TextFile } from './ports/text-export.ts';
 import { inputNames } from './comparison-report.ts';
@@ -5,7 +6,7 @@ import { normalOptions } from './chat-generation.ts';
 import { previousChatStop } from '../core/domain/stop.ts';
 import { privateMarker } from './daily-fixture.ts';
 import { harborFixture } from './harbor-fixture.ts';
-import { assessment, progressOf, reasons, measuredMessages, longStage, evaluateTrial } from './harbor-trial.ts';
+import { automaticTurn, assessment, progressOf, reasons, measuredMessages, longStage, evaluateTrial } from './harbor-trial.ts';
 
 export function harborReport(room: HarborRun) {
   const { data, normal, inputs } = room;
@@ -21,7 +22,7 @@ export function harborReport(room: HarborRun) {
       const audit = g?.audit;
       const kept = g?.stop?.kept ?? g?.raw ?? null;
       const timing = normal.timings.find(t => t.id === g?.id);
-      const automatic = longStage(room) || index >= 5;
+      const automatic = automaticTurn(room,index);
       const reviewed = !!g && normal.reviewed.includes(g.id);
       const fallback = !!g && !!normal.fallback?.includes(g.id);
       const missingReplies = users.slice(0,index).flatMap((m,i) =>
@@ -45,7 +46,7 @@ export function harborReport(room: HarborRun) {
         control:check?.issues.some(i => i.kind === 'control') ?? null,
         suspect:check?.issues.some(i => i.kind === 'suspect') ?? null, blocked:check?.blocked ?? null,
         warnings:check?.issues.map(i => ({ ...i, reason:i.detail ?? reasons[i.kind] })) ?? [],
-        thoughtExcluded:sent && automatic ? !g!.request.some(m => m.content.includes(longStage(room) ? privateMarker : '翡翠の風見鶏')) : null,
+        thoughtExcluded:sent && automatic && !isSettingsStage(normal.integration?.stage) ? !g!.request.some(m => m.content.includes(longStage(room) ? privateMarker : '翡翠の風見鶏')) : null,
         decision, automatic, autoAccepted:automatic ? !!final && !reviewed && !fallback : null, reviewed, fallback,
         omitted, missingReplies,
         ttftMs:timing?.ttftMs ?? null, totalMs:timing?.totalMs ?? null,

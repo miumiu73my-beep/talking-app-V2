@@ -1,17 +1,22 @@
+import { settingsFile, settingsSummary } from '../application/settings-report.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
-import type { HarborTrial } from '../application/harbor-trial.ts';
+import type { HarborTrial, TrialVersion } from '../application/harbor-trial.ts';
 import { progressOf } from '../application/harbor-trial.ts';
 import { dailyFile, dailySummary } from '../application/daily-report.ts';
 import { harborFile, harborSummary } from '../application/harbor-report.ts';
 import { action, element, label } from './character-dom.ts';
 
 export function harborPanel(session: DiagnosticSession, trial: HarborTrial | undefined,
-  perform: (work: () => Promise<void>) => Promise<void>, daily = false) {
-  const total = daily ? 13 : 10;
-  const version = daily ? 'D-4' : 'A-5-3';
-  const title = daily ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
+  perform: (work: () => Promise<void>) => Promise<void>, version:TrialVersion = 'A-5-3') {
+  const paired = version !== 'A-5-3';
+  const settings = version === 'E-4';
+  const total = settings ? 3 : paired ? 13 : 10;
+  const stages = settings ? ['最小設定','通常設定'] : ['通常会話','長期履歴'];
+  const fileFor = settings ? settingsFile : dailyFile;
+  const summaryFor = settings ? settingsSummary : dailySummary;
+  const title = settings ? '設定機能総合試験 E-4' : paired ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
   const node = element('section', undefined, 'comparison-panel');
-  node.id = daily ? 'daily-trial' : 'harbor-trial';
+  node.id = settings ? 'settings-trial' : paired ? 'daily-trial' : 'harbor-trial';
   const runs = session.comparisons;
   const status = element('p');
   status.setAttribute('role','status');
@@ -20,7 +25,7 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   const bar = element('progress');
   bar.max = total;
   const history = element('select');
-  const field = label(daily ? '日常会話総合試験 D-4 の履歴' : '通常チャット総合試験の履歴',history);
+  const field = label(paired ? title+' の履歴' : '通常チャット総合試験の履歴',history);
   const controls = element('div',undefined,'actions');
   const detail = element('div',undefined,'comparison-results');
   const exports = element('div',undefined,'actions');
@@ -38,7 +43,8 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
     void perform(async () => {
       try {
         const update = (id:string) => { selected = id; refresh(true,true); };
-        if (daily) await trial.playDaily(key,update);
+        if (settings) await trial.playSettings(key,update);
+        else if (paired) await trial.playDaily(key,update);
         else await trial.play(key,update,decision);
       } catch (error) {
         note.textContent = (error instanceof Error ? error.message : '中断しました。') +
@@ -55,7 +61,7 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   });
   function save(format:'md'|'json') {
     if (!runs || busy || !selected) return;
-    const file = daily ? dailyFile(runs,selected,format) : harborFile(runs.harbor(selected),format);
+    const file = paired ? fileFor(runs,selected,format) : harborFile(runs.harbor(selected),format);
     fallback.hidden = true;
     void perform(async () => {
       try {
@@ -73,8 +79,8 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   const json = action(version+' JSONを保存', () => save('json'));
   async function copy(format:'md'|'json'|'summary') {
     if (!runs || !selected) return;
-    const content = daily
-      ? format === 'summary' ? dailySummary(runs,selected) : dailyFile(runs,selected,format).content
+    const content = paired
+      ? format === 'summary' ? summaryFor(runs,selected) : fileFor(runs,selected,format).content
       : format === 'summary' ? harborSummary(runs.harbor(selected)) : harborFile(runs.harbor(selected),format).content;
     const title = format === 'summary' ? '要約' : format === 'json' ? 'JSON' : 'Markdown';
     const success = () => { note.textContent = title + 'をコピーしました（' + content.length + '文字）'; };
@@ -103,7 +109,7 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   exports.append(md,json,action('Markdownをコピー',()=>void copy('md')),
     action('JSONをコピー',()=>void copy('json')),action('試験結果の要約をコピー',()=>void copy('summary')));
   node.append(element('h3',title),
-    element('p',daily ? '従来のローカルモデルと設定を選択してください。開始・再開で端末内推論に同意し、港の会話10回と合成履歴付き3回を別ルームで実行します。最初の5回は手動採用相当、残りは自動採用。警告は試験専用で確認し、採用不可は除外します。' : 'Laylaで従来のローカルモデルを選択してから開始してください。開始・再開で端末内の推論に同意し、港の10入力を順に送ります。1〜5は手動採用処理、6〜10は自動採用。参考警告は試験専用で手動採用し、採用不可の応答は履歴から除いて続行します。','character-muted'),
+    element('p',settings ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意します。試験専用に名前のみの設定とAU付きの設定を登録し、順に1回・2回生成します。参考警告は試験内で確認し、採用不可は除外して続けます。' : paired ? '従来のローカルモデルと設定を選択してください。開始・再開で端末内推論に同意し、港の会話10回と合成履歴付き3回を別ルームで実行します。最初の5回は手動採用相当、残りは自動採用。警告は試験専用で確認し、採用不可は除外します。' : 'Laylaで従来のローカルモデルを選択してから開始してください。開始・再開で端末内の推論に同意し、港の10入力を順に送ります。1〜5は手動採用処理、6〜10は自動採用。参考警告は試験専用で手動採用し、採用不可の応答は履歴から除いて続行します。','character-muted'),
     field,bar,status,detail,controls,exports,note,fallback);
   history.onchange = () => {
     selected = history.value;
@@ -114,7 +120,7 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   function refresh(lock:boolean, working:boolean) {
     disabled = lock;
     busy = working;
-    const list = (daily ? runs?.dailyHistory() : runs?.harborHistory()) ?? [];
+    const list = (paired ? runs?.dailyHistory(settings) : runs?.harborHistory()) ?? [];
     if (!list.some(row => row.id === selected)) selected = list[0]?.id ?? '';
     history.replaceChildren(...list.map(r => new Option(new Date(r.date).toLocaleString('ja-JP') + '　' + r.count + '/'+total,r.id)));
     history.value = selected;
@@ -125,21 +131,22 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
     else if (session.state().blocked && !working) note.textContent = '推論終了が未確認です。Laylaを完全に再起動し、診断で再起動を確認してください。';
     md.disabled = json.disabled = busy || !selected || !!runs?.needsRetry;
     detail.replaceChildren();
-    const rooms = selected && runs ? daily ? runs.dailyPair(selected) : [runs.harbor(selected)] : [];
+    const rooms = selected && runs ? paired ? runs.dailyPair(selected,settings) : [runs.harbor(selected)] : [];
     const count = list.find(r => r.id === selected)?.count ?? 0;
-    const room = rooms[daily && count>=10 ? 1 : 0];
+    const stage = paired && rooms[0] && count>=rooms[0].inputs.length ? 1 : 0;
+    const room = rooms[stage];
     bar.value = count;
-    const active = !!trial?.running && trial.dailyRunning===daily;
+    const active = trial?.activeVersion===version;
     const state = count === total ? '完了' : active ? paused ? '中断予約済み' : (count+1) + '回目を実行中' :
       room ? room.normal.reason || '中断中' : '開始できます';
     const accepted = rooms.reduce((n,r)=>n+r.data.generations.filter(g=>g.turn?.resolution==='accepted').length,0);
     const fallbackCount = rooms.reduce((n,r)=>n+(r.normal.fallback?.length ?? 0),0);
-    status.textContent = (daily && room ? count<10 ? '通常会話　':'長期履歴　':'') + state +
+    status.textContent = (paired && room ? stages[stage]+'　':'') + state +
       '　処理済み ' + count + ' / '+total+'　採用 ' + accepted + ' ／ 除外 ' + (count-accepted) +
       ' ／ 試験専用手動採用 ' + fallbackCount;
-    if (daily && room && runs && !working) {
+    if (paired && room && runs && !working) {
       const summary = element('details');
-      summary.append(element('summary','試験結果の要約'),element('pre',dailySummary(runs,selected),'chat-text'));
+      summary.append(element('summary','試験結果の要約'),element('pre',summaryFor(runs,selected),'chat-text'));
       detail.append(summary);
     }
     start.disabled = disabled;
@@ -147,9 +154,9 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
     controls.replaceChildren(active ? pause : start);
     if (!room || active || count === total) return;
     const { last } = progressOf(room);
-    if (daily && last && last.state !== 'pending' && last.state !== 'completed')
+    if (paired && last && last.state !== 'pending' && last.state !== 'completed')
       detail.append(element('p','再開時は未完了の応答を除外し、再生成せずに続けます。'));
-    if (!daily && last && last.state !== 'pending' && last.state !== 'completed') {
+    if (!paired && last && last.state !== 'pending' && last.state !== 'completed') {
       detail.append(element('p',last.error ?? '応答未完了'));
       const again = action('この入力だけ再生成して続行', () => launch(selected,{ id:last.id, action:'retry' }));
       again.disabled = disabled;

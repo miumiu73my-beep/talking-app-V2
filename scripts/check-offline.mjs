@@ -102,7 +102,8 @@ try {
   }
   const roleplay = process.argv.includes('--roleplay');
   const integrated = process.argv.includes('--daily-trial');
-  const automated = integrated || process.argv.includes('--harbor-trial');
+  const settingsRun = process.argv.includes('--settings-trial');
+  const automated = settingsRun || integrated || process.argv.includes('--harbor-trial');
   const daily = process.argv.includes('--daily');
   const harbor = daily || automated || process.argv.includes('--harbor');
   const chats = harbor || roleplay || process.argv.includes('--chat');
@@ -142,7 +143,11 @@ try {
       }
       if (automated) {
         // Synthetic regression inputs for the reported A-5-3 cases. Keep the original device records untouched.
-        const examples = {
+        const examples = settingsRun ? {
+          1:['律「おはよう。元気だよ。」'],
+          2:['澪「私は澪です。','窓辺に置きましょう。」'],
+          3:['岳「僕は岳だよ。紺色の箱を窓辺に置くんだね。」'],
+        } : {
           1:['海斗「藍さんが選んだ道は確かに安全そうだね。」'],
           3:['凪「石垣沿いです。」\n海斗「桟橋だよ。」'],
           5:['凪「先頭を歩かれてもよろしいでしょう', 'か。では、出発しましょう。」'],
@@ -303,6 +308,7 @@ const choose = (text, caption, root = document) => { const node = field(text, ro
     }
     // An optional D-4 build creates the initial SQLite records before the new editor opens them.
     const previous = process.env.TNV_PREVIOUS_HTML && await readFile(resolve(process.env.TNV_PREVIOUS_HTML), 'utf8');
+    const e3 = castTrial && process.env.TNV_E3_HTML && await readFile(resolve(process.env.TNV_E3_HTML),'utf8');
     const e2 = castTrial && process.env.TNV_E2_HTML && await readFile(resolve(process.env.TNV_E2_HTML),'utf8');
     const e1 = settingsTrial && process.env.TNV_E1_HTML && await readFile(resolve(process.env.TNV_E1_HTML), 'utf8');
     const worldForm = 'screen("worlds").querySelector(".character-editor")';
@@ -337,7 +343,7 @@ return [extra.open, fields.map(f=>f.closest("label").firstElementChild.textConte
       const legacy = (width === 390 || width === 834) && previous;
       const book = legacy ? 'キャラクターブック（任意）' : 'キャラクター設定（自由記述）';
       const dialogue = legacy ? '台詞サンプル' : '台詞例';
-      await call('Page.setDocumentContent', { frameId: nav.frameId, html: (legacy || (width === 390 && (e2 || e1)) || html).replace('</head>', inject + '</head>') });
+      await call('Page.setDocumentContent', { frameId: nav.frameId, html: (legacy || (width === 390 && (e3 || e2 || e1)) || html).replace('</head>', inject + '</head>') });
       await until('return screen("home").innerText.includes("保存済み");', 'home did not display connected storage');
       await evaluate('go("characters");');
       await until('return button("＋ 新規作成")?.disabled === false;',  'SQLite-backed catalog did not load');
@@ -474,7 +480,7 @@ button("取り込みを確認",section).click();`);
     if (settingsTrial) {
       assert.equal(generationRequests.length, 0);
       console.log('Settings, defaults, episode, detail round-trip and full request preview verified without inference.',
-        e2 ? 'Upgraded from E-2.' : e1 ? 'Upgraded from E-1.' : 'New catalog.');
+        e3 ? 'Upgraded from E-3.' : e2 ? 'Upgraded from E-2.' : e1 ? 'Upgraded from E-1.' : 'New catalog.');
     }
 
     async function measureStart(oldCast) {
@@ -1510,11 +1516,17 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       enableGeneration = true;
       const prior = dialogs.length;
       await evaluate('go("settings"); button("比較試験").click();');
-      const panel = 'const panel=document.getElementById("'+(integrated?'daily':'harbor')+'-trial"); ';
-      const title = integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
-      const version = integrated ? 'D-4' : 'A-5-3';
-      const count = integrated ? 13 : 10;
+      const panel = 'const panel=document.getElementById("'+(settingsRun?'settings':integrated?'daily':'harbor')+'-trial"); ';
+      const title = settingsRun ? '設定機能総合試験 E-4' : integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
+      const version = settingsRun ? 'E-4' : integrated ? 'D-4' : 'A-5-3';
+      const count = settingsRun ? 3 : integrated ? 13 : 10;
       await until(panel + 'return !button("'+title+' を開始",panel).disabled;', 'trial start');
+      if (settingsRun) {
+        for (const width of [834,390]) {
+          await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:true});
+          assert.equal(await evaluate(panel+'const start=button("'+title+' を開始",panel); return start.offsetHeight>0 && panel.scrollWidth<=panel.clientWidth && document.documentElement.scrollWidth<=innerWidth;'),true);
+        }
+      }
       await evaluate(panel + 'button("'+title+' を開始",panel).click();');
       await until(panel + 'return panel.innerText.includes("処理済み '+count+' / '+count+'") && !button("'+version+' JSONを保存",panel).disabled;', 'trial complete', 800);
       assert.equal(dialogs.length,prior);
@@ -1526,50 +1538,72 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       }
       const read = ext => [...files].find(([name])=>name.includes(version.toLowerCase()+'-') && name.endsWith(ext))[1].toString('utf8');
       const report = JSON.parse(read('.json'));
-      if (integrated) {
-        assert.equal(report.completed,13);
-        assert.equal(report.conversation.metrics.auto.total,5);
-        assert.equal(report.history.savedMessages,87);
-        assert.ok(report.history.allSaved);
-        assert.equal(report.history.trials.length,3);
-        assert.equal(report.history.synthetic.messages.length,81);
-        for (const [i,t] of report.history.trials.entries()) {
-          assert.deepEqual(JSON.parse(generationRequests[10+i].data).messages,t.request);
-          assert.equal(t.checks.omittedTurns>0,i>0);
-          assert.ok(t.checks.budgetOK && t.checks.fullBasis && t.checks.seedIntact && t.checks.retainedHistory &&
-            t.checks.latestInput && t.checks.fixedAndCast && t.checks.thoughtExcluded);
-          assert.equal(t.original.version,'D-2.1');
-        }
+      if (settingsRun) {
+        assert.equal(await evaluate(panel+'panel.querySelector("details").open=true;return panel.scrollWidth<=panel.clientWidth && document.documentElement.scrollWidth<=innerWidth;'),true);
+        assert.equal(report.completed,3);
+        assert.equal(report.accepted,3);
         assert.ok(read('.md').includes(read('.json')));
+        for (const stage of [report.minimal,report.standard]) {
+          assert.ok(Object.values(stage.registrationChecks).every(Boolean));
+          assert.equal(stage.snapshot.episode,null);
+        }
+        const turns = [...report.minimal.trials,...report.standard.trials];
+        for (const [i,t] of turns.entries()) {
+          assert.deepEqual(JSON.parse(generationRequests[i].data).messages,t.request);
+          assert.ok(Object.values(t.checks).every(Boolean) && t.speakerMatch && t.saved.accepted && t.autoAccepted);
+          assert.equal(t.original.version,'D-2.1');
+          assert.doesNotMatch(JSON.stringify(t.request),/灯台の物語|冬🌙|春🌸/);
+        }
+        assert.deepEqual(turns.map(t=>t.speech[0].speaker),['律','澪','岳']);
+        assert.equal(turns[2].request[2].content,turns[1].final);
+        assert.match(turns[1].request[0].content,/時計塔の修復/);
+        assert.ok(turns[2].colorMention);
+      } else {
+        if (integrated) {
+          assert.equal(report.completed,13);
+          assert.equal(report.conversation.metrics.auto.total,5);
+          assert.equal(report.history.savedMessages,87);
+          assert.ok(report.history.allSaved);
+          assert.equal(report.history.trials.length,3);
+          assert.equal(report.history.synthetic.messages.length,81);
+          for (const [i,t] of report.history.trials.entries()) {
+            assert.deepEqual(JSON.parse(generationRequests[10+i].data).messages,t.request);
+            assert.equal(t.checks.omittedTurns>0,i>0);
+            assert.ok(t.checks.budgetOK && t.checks.fullBasis && t.checks.seedIntact && t.checks.retainedHistory &&
+              t.checks.latestInput && t.checks.fixedAndCast && t.checks.thoughtExcluded);
+            assert.equal(t.original.version,'D-2.1');
+          }
+          assert.ok(read('.md').includes(read('.json')));
+        }
+        const result = integrated ? {settings:report.settings,accepted:report.conversation.metrics.accepted,
+          trials:report.conversation.trials.map(t=>({...t,evaluation:t.reevaluation}))} : report;
+        assert.equal(result.trials.length,10);
+        assert.equal(result.trials[5].autoAccepted,true);
+        assert.equal(result.accepted,9);
+        assert.equal(result.settings.stopVersion,'D-2.1');
+        assert.ok(result.trials.every(t=>t.evaluation.version==='D-2.1' && t.stop.version==='D-2.1'));
+        assert.ok(result.trials[0].suspect && result.trials[0].fallback);
+        assert.ok(result.trials[2].requiredSpeaker===false && result.trials[2].fallback);
+        assert.ok(result.trials[4].continuedAfterQuestion && result.trials[4].fallback);
+        assert.ok(result.trials[6].autoAccepted && !result.trials[6].suspect);
+        assert.equal(result.trials[8].final,'凪「出発してもよろしいでしょうか。」');
+        assert.ok(result.trials[8].waiting && result.trials[8].directionObeyed);
+        assert.ok(result.trials[9].fallback && !result.trials[9].autoAccepted);
+        assert.ok(result.trials[7].omitted && !result.trials[7].final);
+        assert.deepEqual(result.trials[8].missingReplies,[8]);
+        assert.ok(result.trials.every((row,index)=>row.saved.accepted===(index!==7) && row.automatic===(index>=5) &&
+          (![1,3,5].includes(index) || row.final.includes('霧ですね')) && row.ttftMs!==null));
       }
-      const result = integrated ? {settings:report.settings,accepted:report.conversation.metrics.accepted,
-        trials:report.conversation.trials.map(t=>({...t,evaluation:t.reevaluation}))} : report;
-      assert.equal(result.trials.length,10);
-      assert.equal(result.trials[5].autoAccepted,true);
-      assert.equal(result.accepted,9);
-      assert.equal(result.settings.stopVersion,'D-2.1');
-      assert.ok(result.trials.every(t=>t.evaluation.version==='D-2.1' && t.stop.version==='D-2.1'));
-      assert.ok(result.trials[0].suspect && result.trials[0].fallback);
-      assert.ok(result.trials[2].requiredSpeaker===false && result.trials[2].fallback);
-      assert.ok(result.trials[4].continuedAfterQuestion && result.trials[4].fallback);
-      assert.ok(result.trials[6].autoAccepted && !result.trials[6].suspect);
-      assert.equal(result.trials[8].final,'凪「出発してもよろしいでしょうか。」');
-      assert.ok(result.trials[8].waiting && result.trials[8].directionObeyed);
-      assert.ok(result.trials[9].fallback && !result.trials[9].autoAccepted);
-      assert.ok(result.trials[7].omitted && !result.trials[7].final);
-      assert.deepEqual(result.trials[8].missingReplies,[8]);
-      assert.ok(result.trials.every((row,index)=>row.saved.accepted===(index!==7) && row.automatic===(index>=5) &&
-        (![1,3,5].includes(index) || row.final.includes('霧ですね')) && row.ttftMs!==null));
       await evaluate('Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window.copied=text}}});');
       for (const [caption,ext] of [['Markdown','.md'],['JSON','.json']]) {
         const value = await evaluate(panel+'button("'+caption+'をコピー",panel).click(); return window.copied;');
         assert.equal(value,read(ext));
       }
-      assert.match(await evaluate(panel+'button("試験結果の要約をコピー",panel).click(); return window.copied;'),/履歴除外 1/);
+      assert.match(await evaluate(panel+'button("試験結果の要約をコピー",panel).click(); return window.copied;'),settingsRun ? /処理済み 3 \/ 3/ : /履歴除外 1/);
       await evaluate(panel+'navigator.clipboard.writeText=async()=>{throw Error()}; document.execCommand=()=>false; button("JSONをコピー",panel).click();');
       await until(panel+'return panel.innerText.includes("コピー失敗");','clipboard fallback');
       assert.equal(await evaluate(panel+'return panel.querySelector("textarea").value;'),read('.json'));
-      assert.match(read('.md'),/翡翠の風見鶏/);
+      assert.match(read('.md'),settingsRun ? /紺色の箱/ : /翡翠の風見鶏/);
       console.log(version+' one tap, '+count+' turns, P2, adoption, SQLite, Markdown, JSON and clipboard verified.');
     } else if (harbor) {
       enableGeneration = true;

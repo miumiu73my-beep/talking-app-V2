@@ -8,6 +8,9 @@ import { harborReport, harborFile, harborSummary } from '../src/application/harb
 import { harborFixture } from '../src/application/harbor-fixture.ts';
 import { dailyFile, dailyReport, dailySummary } from '../src/application/daily-report.ts';
 
+import { settingsFile, settingsReport, settingsSummary } from '../src/application/settings-report.ts';
+import { story } from './domain-fixture.js';
+
 async function setup(respond) {
   let head=null, fail=false;
   const storage={read:async()=>head,replace:async(rev,operationId,payload)=>{
@@ -22,8 +25,9 @@ async function setup(respond) {
     for(const delta of content) receive({type:'content',delta});
     return {content,terminal:'confirmed'};
   }};
+  const personal=new MemoryStorage();
   async function open(){
-    const saves=new Saves(new MemoryStorage());
+    const saves=new Saves(personal);
     await saves.open();
     const runs=new ComparisonRuns(storage,saves);
     await runs.open();
@@ -256,4 +260,77 @@ test('D-4: unknown SDK end gates both stages until explicit restart, resume skip
   assert.equal(report.conversation.trials[0].omitted,true);
   assert.equal(report.conversation.trials[0].original,null);
   assert.ok(!JSON.stringify(env.requests).includes('未確認'));
+});
+
+const replies = ['律「おはよう。元気だよ。」','澪「私は澪です。窓辺に置きましょう。」','岳「僕は岳だよ。紺色の箱を窓辺に置くんだね。」'];
+
+test('E-4: isolated normal registration and generation, pause across rooms, resume and export',async()=>{
+  const env=await setup(n=>replies[n-1]);
+  env.saves.edit(data=>Object.assign(data,story()));
+  await env.saves.flush();
+  const catalog=env.saves.snapshot();
+  const old=await env.runs.createDaily();
+  const previous=env.runs.dailyPair(old);
+  let id;
+  const started=env.trial.playSettings(undefined,key=>{id=key;if(env.requests.length===1)env.trial.pause();});
+  await assert.rejects(env.trial.playSettings(undefined,()=>{}),/実行中/);
+  await started;
+  assert.equal(env.requests.length,1);
+  assert.match(settingsSummary(env.runs,id),/1 \/ 3/);
+  const {runs,trial}=await env.open();
+  await trial.playSettings(id,()=>{});
+  await trial.playSettings(id,()=>{});
+  assert.equal(env.requests.length,3);
+  assert.equal(runs.dailyHistory(true).length,1);
+  assert.equal(runs.dailyHistory().length,1);
+  assert.deepEqual(runs.dailyPair(old),previous);
+  const reopened=await env.open();
+  assert.deepEqual(reopened.saves.snapshot(),catalog);
+  const report=settingsReport(reopened.runs,id);
+  assert.doesNotMatch(JSON.stringify(report),/花火🎆|別世界/);
+  assert.equal(report.completed,3);
+  assert.equal(report.accepted,3);
+  const {minimal,standard}=report;
+  for(const stage of [minimal,standard]){
+    assert.ok(Object.values(stage.registrationChecks).every(Boolean),JSON.stringify(stage.registrationChecks));
+    assert.ok(stage.trials.every(t=>t.autoAccepted && t.speakerMatch && !t.control && t.original.version==='D-2.1'));
+    for(const t of stage.trials)assert.ok(Object.values(t.checks).every(Boolean),JSON.stringify(t.checks));
+  }
+  assert.equal(minimal.snapshot.episode,null);
+  assert.deepEqual(minimal.snapshot.cast.map(c=>Object.values(c.profile).filter(Boolean)),[['千尋'],['律']]);
+  assert.deepEqual(standard.snapshot.cast.map(c=>c.control),['user-only','ai-main','ai-sub']);
+  assert.deepEqual(standard.trials[1].speech[0].pronouns,['僕']);
+  assert.ok(standard.trials[1].colorMention);
+  assert.deepEqual([...minimal.trials,...standard.trials].map(t=>t.request),env.requests);
+  assert.match(env.requests[1][0].content,/時計塔の修復/);
+  assert.doesNotMatch(env.requests[1][0].content,/郵便配達員|千尋/);
+  assert.equal(env.requests[2][2].content,replies[1]);
+  const json=settingsFile(runs,id,'json').content;
+  assert.deepEqual(JSON.parse(json),report);
+  assert.ok(settingsFile(runs,id,'md').content.includes(json));
+});
+
+test('E-4: atomic creation, recover failed result save, reject user lines without retry',async()=>{
+  const env=await setup(n=>{
+    if(n===2)env.fail();
+    return ['律「千尋さんはもう出発した。」','夏希「勝手に決めました。」',replies[2]][n-1];
+  });
+  env.fail();
+  await assert.rejects(env.trial.playSettings(undefined,()=>{}),/disk/);
+  assert.equal(env.runs.dailyHistory(true).length,0);
+  await env.runs.retry();
+  const [{id}]=env.runs.dailyHistory(true);
+  await assert.rejects(env.trial.playSettings(id,()=>{}));
+  assert.equal(env.requests.length,2);
+  await env.runs.retry();
+  const {runs,trial}=await env.open();
+  await trial.playSettings(id,()=>{});
+  const {minimal,standard,completed}=settingsReport(runs,id);
+  assert.equal(completed,3);
+  assert.equal(env.requests.length,3);
+  assert.ok(minimal.trials[0].fallback && !minimal.trials[0].autoAccepted);
+  assert.ok(standard.trials[0].omitted && !standard.trials[0].final && standard.trials[0].original.control);
+  assert.deepEqual(standard.trials[1].missingReplies,[1]);
+  assert.ok(standard.trials[1].checks.retainedHistory);
+  assert.doesNotMatch(JSON.stringify(env.requests[2]),/勝手に決めました/);
 });

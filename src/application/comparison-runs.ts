@@ -1,3 +1,4 @@
+import { isSettingsStage, settingsInputs, settingsRoom } from './settings-fixture.ts';
 import { harborFixture, trialRecord, resolvedCount } from './harbor-fixture.ts';
 import { historyRoom, longFixture, seedCount } from './daily-fixture.ts';
 import { defaultContext } from '../llm/context-budget.ts';
@@ -69,11 +70,11 @@ function decode(payload: string) {
     const data = decodeDataset(item.data);
     const room = data.rooms[0];
     const stage = item.normal?.integration?.stage;
-    const expected = stage === 'history' ? longFixture.inputs : harborFixture.inputs;
+    const expected = isSettingsStage(stage) ? settingsInputs[stage] : stage === 'history' ? longFixture.inputs : harborFixture.inputs;
     const user = room?.snapshot.cast.find(member => member.control === 'user-only');
     if (rooms.has(item.roomId) || data.rooms.length !== 1 || room?.id !== item.roomId || room.activeBranchId !== item.branchId ||
         !user || item.scenarioVersion < 1 || !item.criteria.length || item.progress.repetition < 1 ||
-        (item.normal ? item.scenarioId !== 'harbor' || room.defaultThought !== 'P2' ||
+        (item.normal ? item.scenarioId !== (isSettingsStage(stage) ? room.snapshot.scenario.id : 'harbor') || room.defaultThought !== 'P2' ||
           (stage && (item.normal.context !== defaultContext || room.snapshot.scenario.roleplay.preset !== 'standard' ||
           (stage === 'history' && data.messages.length < seedCount))) ||
           item.inputs.length !== expected.length || item.inputs.some((input,i) =>
@@ -91,8 +92,9 @@ function decode(payload: string) {
     const meta = row.normal?.integration;
     if (!meta) continue;
     const pair = value.runs.filter(r=>r.normal?.integration?.group === meta.group);
-    if (pair.length !== 2 || !pair.some(r=>r.roomId === meta.group && r.normal?.integration?.stage === 'conversation') ||
-        !pair.some(r=>r.normal?.integration?.stage === 'history')) throw new Error('Invalid D-4 room pair');
+    const [first,second] = isSettingsStage(meta.stage) ? ['minimal','standard'] : ['conversation','history'];
+    if (pair.length !== 2 || !pair.some(r=>r.roomId === meta.group && r.normal?.integration?.stage === first) ||
+        !pair.some(r=>r.normal?.integration?.stage === second)) throw new Error('Invalid trial room pair');
   }
   validatePlans(value.batches, value.runs);
   return value;
@@ -220,31 +222,32 @@ export class ComparisonRuns {
     return { ...row, normal: row.normal };
   }
 
-  dailyHistory() {
+  dailyHistory(settings = false) {
     if (!this.loaded) return [];
     const rows = this.current();
-    return rows.filter(r=>r.normal?.integration?.stage === 'conversation').map(r=>({
+    return rows.filter(r=>r.normal?.integration?.stage === (settings ? 'minimal':'conversation')).map(r=>({
       id:r.roomId, date:r.data.rooms[0]!.createdAt,
       count:rows.filter(s=>s.normal?.integration?.group === r.roomId).reduce((sum,s)=>sum+resolvedCount(s.data),0),
     })).reverse();
   }
 
-  dailyPair(id:string): [HarborRun,HarborRun] {
+  dailyPair(id:string,settings = false): [HarborRun,HarborRun] {
     const first = this.harbor(id);
-    const next = this.current().find(r=>r.normal?.integration?.group === id && r.normal.integration.stage === 'history');
-    if (!next || first.normal.integration?.stage !== 'conversation') throw new Error('D-4の記録がありません。');
+    const next = this.current().find(r=>r.normal?.integration?.group === id && r.normal.integration.stage === (settings ? 'standard':'history'));
+    if (!next || first.normal.integration?.stage !== (settings ? 'minimal':'conversation')) throw new Error('総合試験の記録がありません。');
     return [first,this.harbor(next.roomId)];
   }
 
-  createDaily() {
+  createDaily(settings = false) {
     return this.exclusive(async () => {
-      const first = comparisonRoom(harborFixture,'natural');
-      const baseline = this.harborHistory().find(row=>row.count===10)?.id ?? null;
-      const rooms = [first,historyRoom()].map((room,index): HarborRun => {
-        room.data.rooms[0]!.defaultThought = 'P2';
+      const first = settings ? await settingsRoom('minimal') : comparisonRoom(harborFixture,'natural');
+      const second = settings ? await settingsRoom('standard') : historyRoom();
+      const baseline = settings ? null : this.harborHistory().find(row=>row.count===10)?.id ?? null;
+      const rooms = [first,second].map((room,index): HarborRun => {
+        if (!settings) room.data.rooms[0]!.defaultThought = 'P2';
         return { ...room, progress:{inputId:room.inputs[0]!.id,repetition:1,state:'ready'},
           normal:{context:defaultContext,reason:'',timings:[],reviewed:[],fallback:[],
-            integration:{group:first.roomId,stage:index ? 'history':'conversation',baseline,
+            integration:{group:first.roomId,stage:settings ? (index ? 'standard':'minimal') : (index ? 'history':'conversation'),baseline,
               commit:typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null,original:[]}} };
       });
       await this.save([...this.current(),...rooms]);

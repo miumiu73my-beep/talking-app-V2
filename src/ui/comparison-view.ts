@@ -190,9 +190,10 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
   const previousFormats = element('details');
   previousFormats.append(element('summary', '旧生成形式比較（番号・自然文）'), contrast.node);
   const report = element('div');
-  const dailyPanel = harborPanel(session,trial,perform,true);
+  const settingsPanel = harborPanel(session,trial,perform,'E-4');
+  const dailyPanel = harborPanel(session,trial,perform,'D-4');
   const normalPanel = harborPanel(session,trial,perform);
-  node.append(header, dailyPanel.node, normalPanel.node, element('p', '合成シナリオ専用。連続会話と心の声比較の2件目は履歴を引き継ぎます。失敗も記録します。', 'character-muted'),
+  node.append(header, settingsPanel.node, dailyPanel.node, normalPanel.node, element('p', '合成シナリオ専用。連続会話と心の声比較の2件目は履歴を引き継ぎます。失敗も記録します。', 'character-muted'),
     models.node, priorTemperature, priorRange, privacy.node, suite.node, revisions.node, priorPrompts, priorMethods, previousFormats, prior, layout, element('h3', '保存した応答'), results, report, reset);
 
   let busy = false;
@@ -226,6 +227,7 @@ export function renderComparison(session: DiagnosticSession, runner: ComparisonR
     const running = !!runner?.running;
     const { blocked, comparisonReload, comparisonRetry, storage } = session.state();
     const disabled = busy || !runner || !runs?.loaded || blocked || storage !== 'saved';
+    settingsPanel.refresh(disabled,busy);
     dailyPanel.refresh(disabled,busy);
     normalPanel.refresh(disabled,busy);
     const finished = !batch || batch.state === 'completed' || batch.state === 'ended';
