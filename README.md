@@ -2,7 +2,13 @@
 
 Layla用ローカルLLMロールプレイMini-App（開発中）。
 
-## STEP E-4　設定機能総合試験
+## STEP F-1　履歴の一括整理
+
+**[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-f-1/talking-novel-v2-f-1-layla.zip)** ・ [実機試験の手順と結果の読み方](docs/step-f-1.md)
+
+通常チャットでは確定履歴を加えた概算が文脈の70%を超えると、50%を目標に古いターンを送信対象から外します。表示・保存・バックアップの履歴は残ります。「設定・データ管理」→「診断」→「比較試験」→「履歴一括整理 F-1 を開始」で長期履歴の3回だけを実行します。実機結果待ちです。
+
+## 旧版 STEP E-4　設定機能総合試験
 
 **[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-e-4/talking-novel-v2-e-4-layla.zip)** ・ [実機試験の手順と結果の読み方](docs/step-e-4.md)
 

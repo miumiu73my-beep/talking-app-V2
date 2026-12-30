@@ -13,6 +13,7 @@ import { currentInput } from '../llm/roleplay-input.ts';
 import type { InputVersion } from '../llm/roleplay-input.ts';
 import { outputFormat } from '../llm/roleplay-output.ts';
 import { checkCandidate } from '../llm/chat-candidate.ts';
+import type { HistoryMode } from '../llm/context-budget.ts';
 import { budgetMessage, selectHistory, contextSize, defaultContext } from '../llm/context-budget.ts';
 import { prefix } from '../diagnostics/metrics.ts';
 import { planTurn } from '../chat/turns.ts';
@@ -25,7 +26,7 @@ import type { Saves } from './saves.ts';
 
 import type { ThoughtPolicy } from '../core/domain/thought-policy.ts';
 
-type GenerationOptions = { thoughtPolicy?: ThoughtPolicy; promptVersion?: DialoguePrompt; defaultMode?: PromptMode; inputVersion?: InputVersion; stopVersion?: StopVersion };
+type GenerationOptions = { historyMode?: HistoryMode; thoughtPolicy?: ThoughtPolicy; promptVersion?: DialoguePrompt; defaultMode?: PromptMode; inputVersion?: InputVersion; stopVersion?: StopVersion };
 
 export const normalOptions = { defaultMode: 'natural', promptVersion: trialPrompt, stopVersion: chatStop } as const;
 
@@ -157,7 +158,7 @@ export class ChatGeneration {
     const version = this.options.inputVersion ?? (this.mode(scope) === 'natural' ? currentInput : 'R11');
     const build = (start: number) => buildRoleplay(room.snapshot, plan.history.slice(start), plan.inputs, variable, fixed, version);
     const full = build(0);
-    const budget = selectHistory(fixed,full.parts,plan.historyEnds,this.limit,reserve);
+    const budget = selectHistory(fixed,full.parts,plan.historyEnds,this.limit,reserve,this.options.historyMode ?? 'batch');
     // Rebuild input links against the exact request, including grouped inputs and P2 null links.
     const wire = budget.usage.omittedMessages ? build(budget.usage.omittedMessages) : full;
     const stop = this.mode(scope) === 'natural' ? {

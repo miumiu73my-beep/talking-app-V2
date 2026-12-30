@@ -32,12 +32,17 @@ const verdict = object({
   continued:boolean, obeyed:nullable(boolean), questions:integer, warning:boolean, blocked:boolean,
 });
 const integration = object({
-  group:id, stage:oneOf('conversation','history','minimal','standard'), baseline:nullable(id), commit:nullable(string),
+  group:id, stage:oneOf('conversation','history','minimal','standard','batch'), baseline:nullable(id), commit:nullable(string),
   original:array(verdict),
 });
 const daily = object({ ...fields, fallback:array(id), integration });
-export const trialRecord: Rule<Shape<typeof original> & { fallback?: string[]; integration?: Shape<typeof integration> }> =
-  (value): value is Shape<typeof trialRecord> => original(value) || continuous(value) || daily(value);
+const windowStats = array(object({
+  messageId:id, batchOmitted:integer, extraOmitted:integer,
+  events:array(object({turn:integer,before:integer,after:integer,removed:integer})),
+}));
+const batch = object({ ...fields, fallback:array(id), integration, windowStats });
+export const trialRecord: Rule<Shape<typeof original> & { windowStats?: Shape<typeof windowStats>; fallback?: string[]; integration?: Shape<typeof integration> }> =
+  (value): value is Shape<typeof trialRecord> => original(value) || continuous(value) || daily(value) || batch(value);
 
 // Count each input once, including a rejected candidate. Never use rejection text as history.
 export function resolvedCount(data: Dataset) {

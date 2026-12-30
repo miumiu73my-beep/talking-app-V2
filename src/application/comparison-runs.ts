@@ -70,13 +70,14 @@ function decode(payload: string) {
     const data = decodeDataset(item.data);
     const room = data.rooms[0];
     const stage = item.normal?.integration?.stage;
-    const expected = isSettingsStage(stage) ? settingsInputs[stage] : stage === 'history' ? longFixture.inputs : harborFixture.inputs;
+    const long = stage === 'history' || stage === 'batch';
+    const expected = isSettingsStage(stage) ? settingsInputs[stage] : long ? longFixture.inputs : harborFixture.inputs;
     const user = room?.snapshot.cast.find(member => member.control === 'user-only');
     if (rooms.has(item.roomId) || data.rooms.length !== 1 || room?.id !== item.roomId || room.activeBranchId !== item.branchId ||
         !user || item.scenarioVersion < 1 || !item.criteria.length || item.progress.repetition < 1 ||
         (item.normal ? item.scenarioId !== (isSettingsStage(stage) ? room.snapshot.scenario.id : 'harbor') || room.defaultThought !== 'P2' ||
           (stage && (item.normal.context !== defaultContext || room.snapshot.scenario.roleplay.preset !== 'standard' ||
-          (stage === 'history' && data.messages.length < seedCount))) ||
+          (long && data.messages.length < seedCount))) ||
           item.inputs.length !== expected.length || item.inputs.some((input,i) =>
             input.body !== expected[i]?.body || input.mode !== expected[i]?.mode) :
           continuous.has(item.roomId) ? item.inputs.length !== conversation.inputs.length :
@@ -92,6 +93,12 @@ function decode(payload: string) {
     const meta = row.normal?.integration;
     if (!meta) continue;
     const pair = value.runs.filter(r=>r.normal?.integration?.group === meta.group);
+    if (meta.stage === 'batch') {
+      if (pair.length !== 1 || row.roomId !== meta.group || !row.normal?.windowStats)
+        throw new Error('Invalid F-1 trial');
+      continue;
+    }
+    if (row.normal?.windowStats) throw new Error('Unexpected F-1 measurements');
     const [first,second] = isSettingsStage(meta.stage) ? ['minimal','standard'] : ['conversation','history'];
     if (pair.length !== 2 || !pair.some(r=>r.roomId === meta.group && r.normal?.integration?.stage === first) ||
         !pair.some(r=>r.normal?.integration?.stage === second)) throw new Error('Invalid trial room pair');
@@ -236,6 +243,29 @@ export class ComparisonRuns {
     const next = this.current().find(r=>r.normal?.integration?.group === id && r.normal.integration.stage === (settings ? 'standard':'history'));
     if (!next || first.normal.integration?.stage !== (settings ? 'minimal':'conversation')) throw new Error('総合試験の記録がありません。');
     return [first,this.harbor(next.roomId)];
+  }
+
+  batchHistory() {
+    if (!this.loaded) return [];
+    return this.current().filter(r=>r.normal?.integration?.stage === 'batch').map(r=>({
+      id:r.roomId, date:r.data.rooms[0]!.createdAt, count:resolvedCount(r.data),
+    })).reverse();
+  }
+
+  createBatchTrial() {
+    return this.exclusive(async () => {
+      const room = historyRoom();
+      room.data.rooms[0]!.defaultThought = 'P2';
+      const prior = this.current().filter(r=>r.normal?.integration?.stage==='history' &&
+        r.data.generations.some(g=>g.nativeEnd!=='not-started')).reverse();
+      const baseline = (prior.find(r=>resolvedCount(r.data)===r.inputs.length) ?? prior[0])?.normal?.integration?.group ?? null;
+      const entry: HarborRun = { ...room, progress:{inputId:room.inputs[0]!.id,repetition:1,state:'ready'},
+        normal:{context:defaultContext,reason:'',timings:[],reviewed:[],fallback:[],windowStats:[],
+          integration:{group:room.roomId,stage:'batch',baseline,
+            commit:typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null,original:[]}} };
+      await this.save([...this.current(),entry]);
+      return room.roomId;
+    });
   }
 
   createDaily(settings = false) {

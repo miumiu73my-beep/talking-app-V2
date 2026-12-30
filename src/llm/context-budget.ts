@@ -13,15 +13,15 @@ export function contextSize(value: number) {
 
 const encoder = new TextEncoder();
 const estimate = (text: string) => Math.ceil(encoder.encode(text).length / 3);
-const messages = (rows: readonly LlmMessage[]) => rows.reduce((sum, row) => sum + estimate(row.content) + 8, 0);
+export const messageCost = (rows: readonly LlmMessage[]) => rows.reduce((sum, row) => sum + estimate(row.content) + 8, 0);
 
 export function contextBudget(fixed: FixedSections, parts: PromptParts, limit: number, reserve = 768) {
   const sections = {
     固定指示: estimate(fixed.rules), 世界と物語: estimate(fixed.world), 人物設定: estimate(fixed.cast),
-    作者開始情報: estimate(fixed.opening), 会話と先行入力: messages(parts.confirmed),
-    可変指示: messages(parts.variable), 最新入力: messages([parts.input]),
+    作者開始情報: estimate(fixed.opening), 会話と先行入力: messageCost(parts.confirmed),
+    可変指示: messageCost(parts.variable), 最新入力: messageCost([parts.input]),
   };
-  const fixedTokens = messages(parts.fixed);
+  const fixedTokens = messageCost(parts.fixed);
   const input = fixedTokens + sections.会話と先行入力 + sections.可変指示 + sections.最新入力 + 16;
   const reason = fixedTokens + reserve + 16 > limit ? 'fixed' : input + reserve > limit ? 'history' : null;
   return { limit, reserve, input, sections, reason };
@@ -33,16 +33,39 @@ export function budgetMessage(reason: ReturnType<typeof contextBudget>['reason']
   return '';
 }
 
+export type HistoryMode = 'minimal' | 'batch';
+export const batchStart = 0.7;
+export const batchTarget = 0.5;
+
 // History already excludes private thoughts and expired directions. The rest of
 // confirmed contains other inputs from THIS request and must never be evicted.
-export function selectHistory(fixed: FixedSections, parts: PromptParts, ends: readonly number[], limit: number, reserve: number) {
+export function selectHistory(fixed: FixedSections, parts: PromptParts, ends: readonly number[], limit: number, reserve: number,
+  mode: HistoryMode = 'minimal') {
   const full = contextBudget(fixed,parts,limit,reserve);
-  const fixedCost = messages(parts.fixed);
+  const fixedCost = messageCost(parts.fixed);
   const count = ends[ends.length - 1] ?? 0;
-  const costs = ends.map((end,i)=>messages(parts.confirmed.slice(ends[i-1] ?? 0,end)));
+  const costs = ends.map((end,i)=>messageCost(parts.confirmed.slice(ends[i-1] ?? 0,end)));
   const prior = costs.reduce((total,value)=>total+value,0);
   const current = full.input - fixedCost - prior - 16;
-  let remaining = prior, omitted = 0;
+  const base = fixedCost + 16 + reserve;
+  let remaining = 0, omitted = 0;
+  // Replay confirmed turns only. A transient large request must not move the batch boundary.
+  // Integer percentages avoid rounding down exact boundaries such as 0.7 * 90.
+  const startLimit = Math.floor(limit * Math.round(batchStart * 100) / 100);
+  const targetLimit = Math.floor(limit * Math.round(batchTarget * 100) / 100);
+  const events = [];
+  for (const [latest,cost] of costs.entries()) {
+    remaining += cost;
+    if (mode === 'minimal' || base + remaining <= startLimit) continue;
+    const before = base + remaining;
+    const start = omitted;
+    // The newest confirmed turn survives ordinary cleanup, even above the target.
+    while (omitted < latest && base + remaining > targetLimit) {
+      remaining -= costs[omitted++]!;
+    }
+    if (omitted > start) events.push({turn:latest+1, before, after:base+remaining, removed:omitted-start});
+  }
+  const batchOmitted = omitted;
   while (omitted < costs.length && fixedCost + current + 16 + remaining + reserve > limit) {
     remaining -= costs[omitted++]!;
   }
@@ -50,5 +73,5 @@ export function selectHistory(fixed: FixedSections, parts: PromptParts, ends: re
   const budget = omitted ? contextBudget(fixed,{...parts,confirmed:parts.confirmed.slice(omittedMessages)},limit,reserve) : full;
   const usage = { limit,reserve,before:full.input,after:budget.input,fixed:fixedCost,history:remaining,current,
     turns:ends.length,omitted,sentMessages:count-omittedMessages,omittedMessages };
-  return { ...budget, usage };
+  return { ...budget, usage, batchOmitted, extraOmitted:omitted-batchOmitted, events };
 }

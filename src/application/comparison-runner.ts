@@ -99,6 +99,7 @@ export class ComparisonRunner {
         const engine = new Generate(port, saves, { traceR11: batch.mode === 'suiteA' || r11Trial(mode),
           report: event => { metrics = measure(event); trace = event.r11Trace; } });
         const chat = new ChatGeneration(engine, saves, {
+          historyMode: 'minimal',
           ...(expected.promptVersion === 'R11' ? {} : { promptVersion: expected.promptVersion }),
           thoughtPolicy: (isSamplerTrial(mode) && !r11Trial(mode)) || mode === 'P2' ? 'P2' : 'P1',
           inputVersion: expected.inputVersion, stopVersion: expected.stopVersion,

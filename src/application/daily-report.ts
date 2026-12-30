@@ -51,7 +51,7 @@ function measured(room:HarborRun, row:Row) {
     } : null };
 }
 
-function historyChecks(room:HarborRun, row:Row) {
+export function historyChecks(room:HarborRun, row:Row) {
   const {messages,generations,rooms} = room.data;
   const g = generations.find(item=>item.id===row.generationId);
   const usage = g?.turn?.usage;
@@ -73,12 +73,12 @@ function historyChecks(room:HarborRun, row:Row) {
   const intact = longFixture.history.every((p,i)=>seed[2*i]?.display[0]?.text===p.user.body &&
     seed[2*i+1]?.display[0]?.text===p.assistant.body) && seed[seedCount-1]?.display[0]?.text===privateMarker;
   return {
-    phase:['上限到達前','自動省略','省略後の継続'][row.turn-1],
+    phase:room.normal.integration?.stage==='batch' ? '一括整理' : ['上限到達前','自動省略','省略後の継続'][row.turn-1],
     estimatedBeforeWithReserve:usage.before+usage.reserve,estimatedAfterWithReserve:usage.after+usage.reserve,
     omittedTurns:usage.omitted, limit:usage.limit,
-    budgetOK:usage.after+usage.reserve<=usage.limit && (row.turn===1 ?
+    budgetOK:usage.after+usage.reserve<=usage.limit && (room.normal.integration?.stage==='batch' || (row.turn===1 ?
       usage.omitted===0 && usage.before+usage.reserve>=usage.limit-100 :
-      usage.omitted>0 && usage.before+usage.reserve>usage.limit),
+      usage.omitted>0 && usage.before+usage.reserve>usage.limit)),
     fixedAndCast:row.request[0]?.content===Object.values(fixed).filter(Boolean).join('\n\n'),
     latestInput:row.request[row.request.length-1]?.content===roleplayInput(snapshot,input,currentInput),
     retainedHistory:retained.length===kept.length && retained.every((m,i)=>m.role===kept[i]?.role && m.content===kept[i]?.content),

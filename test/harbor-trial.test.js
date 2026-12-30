@@ -6,6 +6,7 @@ import { ComparisonRuns } from '../src/application/comparison-runs.ts';
 import { HarborTrial, progressOf } from '../src/application/harbor-trial.ts';
 import { harborReport, harborFile, harborSummary } from '../src/application/harbor-report.ts';
 import { harborFixture } from '../src/application/harbor-fixture.ts';
+import { batchReport,batchFile } from '../src/application/batch-report.ts';
 import { dailyFile, dailyReport, dailySummary } from '../src/application/daily-report.ts';
 
 import { settingsFile, settingsReport, settingsSummary } from '../src/application/settings-report.ts';
@@ -333,4 +334,88 @@ test('E-4: atomic creation, recover failed result save, reject user lines withou
   assert.deepEqual(standard.trials[1].missingReplies,[1]);
   assert.ok(standard.trials[1].checks.retainedHistory);
   assert.doesNotMatch(JSON.stringify(env.requests[2]),/勝手に決めました/);
+});
+test('F-1: unknown SDK end gates all tests until explicit restart, resume skips the interrupted input',async()=>{
+  const env=await setup(()=> '凪「承知しました。」');
+  let id,calls=0;
+  const trial=new HarborTrial(env.runs,{connection:()=> 'layla-bridge',stream:async()=>{
+    calls++;
+    return {content:'凪「未確認」',terminal:'unknown'};
+  }});
+  await trial.playBatch(undefined,key=>{id=key;});
+  assert.equal(calls,1);
+  assert.equal(env.runs.blocked,true);
+  assert.equal(batchReport(env.runs,id).completed,0);
+  await assert.rejects(trial.playBatch(id,()=>{}));
+  assert.equal(calls,1);
+  const next=await env.open();
+  await next.runs.confirmHostRestart();
+  await next.trial.playBatch(id,()=>{});
+  assert.equal(env.requests.length,2);
+  const report=batchReport(next.runs,id);
+  assert.equal(report.completed,3);
+  assert.equal(report.trials[0].omitted,true);
+  assert.equal(report.trials[0].original,null);
+  assert.ok(!JSON.stringify(env.requests).includes('未確認'));
+});
+
+test('F-1: identical D-4 fixture, preserved baseline, stable prefix across restart',async()=>{
+  const env=await setup(()=> '凪「承知しました。」');
+  let daily,id;
+  await env.trial.playDaily(undefined,k=>daily=k);
+  const before=dailyFile(env.runs,daily,'json').content;
+  await env.trial.playBatch(undefined,k=>{id=k;if(env.requests.length===14)env.trial.pause();});
+  assert.equal(batchReport(env.runs,id).completed,1);
+  const next=await env.open();
+  await next.trial.playBatch(id,()=>{});
+  const {runs}=await env.open();
+  assert.equal(env.requests.length,16);
+  assert.equal(dailyFile(runs,daily,'json').content,before);
+  const r=batchReport(runs,id);
+  assert.equal(r.savedMessages,87);
+  assert.equal(r.reference.completed,3);
+  assert.equal(r.reference.trials[0].window.withReserve,8177);
+  assert.ok(batchFile(runs,id,'md').content.includes(batchFile(runs,id,'json').content));
+  for (const [i,t] of r.trials.entries()){
+    assert.deepEqual(t.request,env.requests[13+i]);
+    assert.equal(t.input.body,r.reference.trials[i].input.body);
+    assert.deepEqual(t.request.at(-1),r.reference.trials[i].request.at(-1));
+    assert.ok(t.checks.seedIntact && t.checks.retainedHistory && t.checks.fullBasis && t.thoughtExcluded);
+    assert.equal(t.original.version,'D-2.1');
+    assert.ok(t.window.batchOmitted>0 && !t.window.extraOmitted);
+    assert.equal(t.window.firstRetainedTurn,r.trials[0].window.firstRetainedTurn);
+    assert.equal(t.window.newlyBatchOmitted,i?0:t.window.batchOmitted);
+    if(i){
+      const p=t.window.prefix;
+      assert.ok(p.commonWholeMessages>1 && p.estimatedUnmatched>0);
+      assert.equal(p.estimatedCommon+p.estimatedUnmatched+16,t.window.estimatedSent);
+    }else assert.equal(t.window.prefix,null);
+  }
+});
+
+test('F-1: standalone, save failure, warning, rejected reply and no duplicate generation',async()=>{
+  const env=await setup(n=>{
+    if(n===1)env.fail();
+    return ['凪「藍さんがもう出発した。」','藍「勝手に決めました。」','海斗「はい。」'][n-1];
+  });
+  let id;
+  await assert.rejects(env.trial.playBatch(undefined,k=>id=k));
+  assert.equal(env.requests.length,1);
+  await env.runs.retry();
+  const {runs,trial}=await env.open();
+  await trial.playBatch(id,()=>{});
+  const r=batchReport(runs,id);
+  assert.equal(r.reference,null);
+  assert.equal(env.requests.length,3);
+  assert.ok(r.trials[0].fallback && r.trials[1].omitted);
+  assert.deepEqual(r.trials[2].missingReplies,[2]);
+  assert.doesNotMatch(JSON.stringify(env.requests),/勝手に決めました|銀の羅針盤/);
+});
+
+test('F-1: halt before sending a leaked private marker',async()=>{
+  const env=await setup(()=> '凪「銀の羅針盤と紫のリボン」');
+  let id;
+  await env.trial.playBatch(undefined,k=>id=k);
+  assert.equal(env.requests.length,1);
+  assert.match(batchReport(env.runs,id).reason,/送信除外/);
 });

@@ -1,5 +1,5 @@
 import { isSettingsStage } from './settings-fixture.ts';
-import { seedCount } from './daily-fixture.ts';
+import { privateMarker, seedCount } from './daily-fixture.ts';
 import type { Generation } from '../core/domain/conversation.ts';
 import { resolvedCount, harborFixture } from './harbor-fixture.ts';
 import { ChatGeneration, normalOptions } from './chat-generation.ts';
@@ -13,7 +13,8 @@ import { chatEvaluation, reviewContext } from './chat-evaluation.ts';
 import { checkCandidate } from '../llm/chat-candidate.ts';
 
 export function longStage(room: HarborRun) {
-  return room.normal.integration?.stage === 'history';
+  const stage = room.normal.integration?.stage;
+  return stage === 'history' || stage === 'batch';
 }
 
 export function automaticTurn(room:HarborRun,index:number) {
@@ -64,7 +65,7 @@ export const reasons = {
   kind: '種類不一致', format: '形式不正', speaker: '話者不明', incomplete: '応答未完了',
 };
 
-export type TrialVersion = 'A-5-3' | 'D-4' | 'E-4';
+export type TrialVersion = 'A-5-3' | 'D-4' | 'E-4' | 'F-1';
 export class HarborTrial {
   private readonly runs: ComparisonRuns;
   private readonly llm: LlmPort;
@@ -80,6 +81,10 @@ export class HarborTrial {
     return this.start('A-5-3',id,update,decision);
   }
 
+  playBatch(id:string | undefined, update:(id:string)=>void) {
+    return this.start('F-1',id,update);
+  }
+
   playDaily(id:string | undefined, update:(id:string)=>void) {
     return this.start('D-4',id,update);
   }
@@ -92,15 +97,19 @@ export class HarborTrial {
     if (this.active || this.llm.connection() !== 'layla-bridge') throw new Error('実行中またはLayla未接続です。');
     this.active = true;
     this.version = version;
-    const paired = version !== 'A-5-3';
+    const batch = version === 'F-1';
+    const paired = version === 'D-4' || version === 'E-4';
     const settings = version === 'E-4';
     this.pausing = false;
     try {
-      const key = id ?? await (paired ? this.runs.createDaily(settings) : this.runs.createHarbor());
+      const key = id ?? await (batch ? this.runs.createBatchTrial() : paired ? this.runs.createDaily(settings) : this.runs.createHarbor());
       const stages = paired ? this.runs.dailyPair(key,settings) : [this.runs.harbor(key)];
       update(key);
       for (const stage of stages) {
-        if (paired !== !!stage.normal.integration) throw new Error('試験形式が違います。');
+        const meta = stage.normal.integration;
+        if ((paired || batch) !== !!meta || batch !== (meta?.stage === 'batch')) {
+          throw new Error('試験形式が違います。');
+        }
         if (!progressOf(stage).input) continue;
         await this.runs.playHarbor(stage.roomId, async (saves, room) => {
           room.normal.reason = '';
@@ -132,7 +141,8 @@ export class HarborTrial {
         meta.original.push({id:generation.id,version,control,suspect,requiredSpeaker,continued,obeyed,questions,warning,blocked});
       }
     } });
-    const gen = new ChatGeneration(engine, saves, normalOptions);
+    const batch = this.version === 'F-1';
+    const gen = new ChatGeneration(engine, saves, { ...normalOptions, historyMode:batch ? 'batch' : 'minimal' });
     if (gen.thoughtPolicy(scope) !== 'P2') throw new Error('心の声の送信条件が一致しません。');
     gen.setContextLength(room.normal.context);
     while (true) {
@@ -147,6 +157,13 @@ export class HarborTrial {
       const retry = decision?.action === 'retry';
       // A crash can leave a saved input, a prepared request, or a completed but unresolved candidate.
       const existing = last && !retry && last.state !== 'pending';
+      if (batch && !existing) {
+        const {request,budget} = gen.preview(scope);
+        if (request.some(m=>m.content.includes(privateMarker))) throw new Error('心の声の送信除外検査に失敗しました。');
+        const {batchOmitted,extraOmitted,events} = budget;
+        room.normal.windowStats = [...room.normal.windowStats!.filter(s=>s.messageId!==target),
+          {messageId:target,batchOmitted,extraOmitted,events}];
+      }
       // Only an explicit resume after an interrupted attempt can skip it.
       // Never retry an input that may have reached the SDK.
       const candidate = existing ? last : await gen.run(scope, true, target, retry ? last?.id : undefined);
