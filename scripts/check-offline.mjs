@@ -1437,6 +1437,11 @@ const send=button("送信",chat); send.click(); send.click();`);
       await until('return !screen("home").hidden;', 'home after comparison');
       await evaluate('button("前回のルームから再開",screen("home")).click();');
       await until('return !screen("chat").hidden && !!field("出力形式",screen("chat"));', 'chat after comparison');
+      // D-1 persists the earlier auto-adoption choice. This case needs manual review.
+      const adoption = 'const auto=field("警告のない候補を自動採用",screen("chat")); ';
+      assert.ok(await evaluate(adoption+'return auto.checked;'));
+      await evaluate(adoption+'auto.click();');
+      await until(adoption+'return !auto.checked && !auto.disabled;', 'manual review after reload');
       await evaluate('const chat=screen("chat"); field("Layla本体でローカル推論を選択しました",chat).click(); choose("出力形式","自然文",chat); input("メッセージ入力","地図を見よう。",chat); button("送信",chat).click();');
       await until('return !!screen("chat").querySelector(".chat-generation .candidate-review .chat-side-ai");', 'natural candidate');
       assert.match(JSON.parse(generationRequests.at(-1).data).messages[0].content, /冬🌙「おはよう。」/);
