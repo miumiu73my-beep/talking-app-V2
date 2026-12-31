@@ -11,16 +11,17 @@ import { action, element, label } from './character-dom.ts';
 export function harborPanel(session: DiagnosticSession, trial: HarborTrial | undefined,
   perform: (work: () => Promise<void>) => Promise<void>, version:TrialVersion = 'A-5-3') {
   const integrated = version !== 'A-5-3';
-  const memory = version === 'F-2';
+  const compare = version==='F-2 AB';
+  const memory = version === 'F-2' || compare;
   const batch = version === 'F-1';
   const settings = version === 'E-4';
-  const total = memory || batch || settings ? 3 : integrated ? 13 : 10;
-  const stages = memory ? ['道順','預かり物','再確認'] : batch ? ['長期履歴'] : settings ? ['最小設定','通常設定'] : ['通常会話','長期履歴'];
+  const total = compare ? 4 : memory || batch || settings ? 3 : integrated ? 13 : 10;
+  const stages = compare ? ['案A・預かり物','案A・再確認','案B・預かり物','案B・再確認'] : memory ? ['道順','預かり物','再確認'] : batch ? ['長期履歴'] : settings ? ['最小設定','通常設定'] : ['通常会話','長期履歴'];
   const fileFor = memory ? memoFile : batch ? batchFile : settings ? settingsFile : dailyFile;
   const summaryFor = memory ? memoSummary : batch ? batchSummary : settings ? settingsSummary : dailySummary;
-  const title = memory ? '固定メモ試験 F-2' : batch ? '履歴一括整理 F-1' : settings ? '設定機能総合試験 E-4' : integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
+  const title = compare ? '記憶活用比較 F-2 AB' : memory ? '固定メモ試験 F-2' : batch ? '履歴一括整理 F-1' : settings ? '設定機能総合試験 E-4' : integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
   const node = element('section', undefined, 'comparison-panel');
-  node.id = memory ? 'memo-trial' : batch ? 'batch-trial' : settings ? 'settings-trial' : integrated ? 'daily-trial' : 'harbor-trial';
+  node.id = compare ? 'memo-ab-trial' : memory ? 'memo-trial' : batch ? 'batch-trial' : settings ? 'settings-trial' : integrated ? 'daily-trial' : 'harbor-trial';
   const runs = session.comparisons;
   const status = element('p');
   status.setAttribute('role','status');
@@ -47,7 +48,8 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
     void perform(async () => {
       try {
         const update = (id:string) => { selected = id; refresh(true,true); };
-        if (memory) await trial.playMemory(key,update);
+        if (compare) await trial.playComparison(key,update);
+        else if (memory) await trial.playMemory(key,update);
         else if (batch) await trial.playBatch(key,update);
         else if (settings) await trial.playSettings(key,update);
         else if (integrated) await trial.playDaily(key,update);
@@ -67,7 +69,7 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   });
   function save(format:'md'|'json') {
     if (!runs || busy || !selected) return;
-    const file = integrated ? fileFor(runs,selected,format) : harborFile(runs.harbor(selected),format);
+    const file = integrated ? fileFor(runs,selected,format,compare) : harborFile(runs.harbor(selected),format);
     fallback.hidden = true;
     void perform(async () => {
       try {
@@ -86,7 +88,7 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   async function copy(format:'md'|'json'|'summary') {
     if (!runs || !selected) return;
     const content = integrated
-      ? format === 'summary' ? summaryFor(runs,selected) : fileFor(runs,selected,format).content
+      ? format === 'summary' ? summaryFor(runs,selected,compare) : fileFor(runs,selected,format,compare).content
       : format === 'summary' ? harborSummary(runs.harbor(selected)) : harborFile(runs.harbor(selected),format).content;
     const title = format === 'summary' ? '要約' : format === 'json' ? 'JSON' : 'Markdown';
     const success = () => { note.textContent = title + 'をコピーしました（' + content.length + '文字）'; };
@@ -115,7 +117,7 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   exports.append(md,json,action('Markdownをコピー',()=>void copy('md')),
     action('JSONをコピー',()=>void copy('json')),action('試験結果の要約をコピー',()=>void copy('summary')));
   node.append(element('h3',title),
-    element('p',memory ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意し、固定メモ付きの港で独立した3回を実行します。警告は試験内で確認し、採用不可の応答は除外します。' : batch ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意し、D-4と同じ合成履歴で3回生成します。参考警告は試験内で確認し、採用不可の応答は除外します。' : settings ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意します。試験専用に名前のみの設定とAU付きの設定を登録し、順に1回・2回生成します。参考警告は試験内で確認し、採用不可は除外して続けます。' : integrated ? '従来のローカルモデルと設定を選択してください。開始・再開で端末内推論に同意し、港の会話10回と合成履歴付き3回を別ルームで実行します。最初の5回は手動採用相当、残りは自動採用。警告は試験専用で確認し、採用不可は除外します。' : 'Laylaで従来のローカルモデルを選択してから開始してください。開始・再開で端末内の推論に同意し、港の10入力を順に送ります。1〜5は手動採用処理、6〜10は自動採用。参考警告は試験専用で手動採用し、採用不可の応答は履歴から除いて続行します。','character-muted'),
+    element('p',compare ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意します。宛先と質問者を示す案A、確定メモも再提示する案Bを各2回、独立ルームで実行します。旧3件の再生成はありません。' : memory ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意し、固定メモ付きの港で独立した3回を実行します。警告は試験内で確認し、採用不可の応答は除外します。' : batch ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意し、D-4と同じ合成履歴で3回生成します。参考警告は試験内で確認し、採用不可の応答は除外します。' : settings ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意します。試験専用に名前のみの設定とAU付きの設定を登録し、順に1回・2回生成します。参考警告は試験内で確認し、採用不可は除外して続けます。' : integrated ? '従来のローカルモデルと設定を選択してください。開始・再開で端末内推論に同意し、港の会話10回と合成履歴付き3回を別ルームで実行します。最初の5回は手動採用相当、残りは自動採用。警告は試験専用で確認し、採用不可は除外します。' : 'Laylaで従来のローカルモデルを選択してから開始してください。開始・再開で端末内の推論に同意し、港の10入力を順に送ります。1〜5は手動採用処理、6〜10は自動採用。参考警告は試験専用で手動採用し、採用不可の応答は履歴から除いて続行します。','character-muted'),
     field,bar,status,detail,controls,exports,note,fallback);
   history.onchange = () => {
     selected = history.value;
@@ -126,7 +128,7 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   function refresh(lock:boolean, working:boolean) {
     disabled = lock;
     busy = working;
-    const list = (memory ? runs?.memoHistory() : batch ? runs?.batchHistory() : integrated ? runs?.dailyHistory(settings) : runs?.harborHistory()) ?? [];
+    const list = (memory ? runs?.memoHistory(compare) : batch ? runs?.batchHistory() : integrated ? runs?.dailyHistory(settings) : runs?.harborHistory()) ?? [];
     if (!list.some(row => row.id === selected)) selected = list[0]?.id ?? '';
     history.replaceChildren(...list.map(r => new Option(new Date(r.date).toLocaleString('ja-JP') + '　' + r.count + '/'+total,r.id)));
     history.value = selected;
@@ -137,9 +139,9 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
     else if (session.state().blocked && !working) note.textContent = '推論終了が未確認です。Laylaを完全に再起動し、診断で再起動を確認してください。';
     md.disabled = json.disabled = busy || !selected || !!runs?.needsRetry;
     detail.replaceChildren();
-    const rooms = selected && runs ? memory ? runs.memoRooms(selected) : integrated && !batch ? runs.dailyPair(selected,settings) : [runs.harbor(selected)] : [];
+    const rooms = selected && runs ? memory ? runs.memoRooms(selected,compare) : integrated && !batch ? runs.dailyPair(selected,settings) : [runs.harbor(selected)] : [];
     const count = list.find(r => r.id === selected)?.count ?? 0;
-    const stage = memory ? Math.min(2,count) : rooms.length === 2 && rooms[0] && count>=rooms[0].inputs.length ? 1 : 0;
+    const stage = memory ? Math.min(total-1,count) : rooms.length === 2 && rooms[0] && count>=rooms[0].inputs.length ? 1 : 0;
     const room = rooms[stage];
     bar.value = count;
     const active = trial?.activeVersion===version;
@@ -152,7 +154,7 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
       ' ／ 試験専用手動採用 ' + fallbackCount;
     if (integrated && room && runs && !working) {
       const summary = element('details');
-      summary.append(element('summary','試験結果の要約'),element('pre',summaryFor(runs,selected),'chat-text'));
+      summary.append(element('summary','試験結果の要約'),element('pre',summaryFor(runs,selected,compare),'chat-text'));
       detail.append(summary);
     }
     start.disabled = disabled;

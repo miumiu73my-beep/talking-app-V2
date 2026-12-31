@@ -1,3 +1,4 @@
+import { comparisonChecks, comparisonCue, isMemoComparison } from './memo-comparison.ts';
 import { memoChecks } from './memo-fixture.ts';
 import { isSettingsStage } from './settings-fixture.ts';
 import { privateMarker, seedCount } from './daily-fixture.ts';
@@ -15,7 +16,7 @@ import { checkCandidate } from '../llm/chat-candidate.ts';
 
 export function longStage(room: HarborRun) {
   const stage = room.normal.integration?.stage;
-  return stage === 'history' || stage === 'batch' || stage === 'memory';
+  return stage === 'history' || stage === 'batch' || stage === 'memory' || isMemoComparison(stage);
 }
 
 export function automaticTurn(room:HarborRun,index:number) {
@@ -66,7 +67,7 @@ export const reasons = {
   kind: '種類不一致', format: '形式不正', speaker: '話者不明', incomplete: '応答未完了',
 };
 
-export type TrialVersion = 'A-5-3' | 'D-4' | 'E-4' | 'F-1' | 'F-2';
+export type TrialVersion = 'A-5-3' | 'D-4' | 'E-4' | 'F-1' | 'F-2' | 'F-2 AB';
 export class HarborTrial {
   private readonly runs: ComparisonRuns;
   private readonly llm: LlmPort;
@@ -80,6 +81,10 @@ export class HarborTrial {
 
   async play(id: string | undefined, update: (id: string) => void, decision?: { id: string; action: 'retry' }) {
     return this.start('A-5-3',id,update,decision);
+  }
+
+  playComparison(id:string | undefined, update:(id:string)=>void) {
+    return this.start('F-2 AB',id,update);
   }
 
   playMemory(id:string | undefined, update:(id:string)=>void) {
@@ -102,18 +107,19 @@ export class HarborTrial {
     if (this.active || this.llm.connection() !== 'layla-bridge') throw new Error('実行中またはLayla未接続です。');
     this.active = true;
     this.version = version;
-    const memory = version === 'F-2';
+    const compare = version==='F-2 AB';
+    const memory = version === 'F-2' || compare;
     const batch = version === 'F-1';
     const paired = version === 'D-4' || version === 'E-4';
     const settings = version === 'E-4';
     this.pausing = false;
     try {
-      const key = id ?? await (memory ? this.runs.createMemoTrial() : batch ? this.runs.createBatchTrial() : paired ? this.runs.createDaily(settings) : this.runs.createHarbor());
-      const stages = memory ? this.runs.memoRooms(key) : paired ? this.runs.dailyPair(key,settings) : [this.runs.harbor(key)];
+      const key = id ?? await (memory ? this.runs.createMemoTrial(compare) : batch ? this.runs.createBatchTrial() : paired ? this.runs.createDaily(settings) : this.runs.createHarbor());
+      const stages = memory ? this.runs.memoRooms(key,compare) : paired ? this.runs.dailyPair(key,settings) : [this.runs.harbor(key)];
       update(key);
       for (const stage of stages) {
         const meta = stage.normal.integration;
-        if (memory !== (meta?.stage==='memory') || (paired || batch || memory) !== !!meta || batch !== (meta?.stage === 'batch')) {
+        if (memory !== (compare ? isMemoComparison(meta?.stage) : meta?.stage==='memory') || (paired || batch || memory) !== !!meta || batch !== (meta?.stage === 'batch')) {
           throw new Error('試験形式が違います。');
         }
         if (!progressOf(stage).input) continue;
@@ -147,8 +153,11 @@ export class HarborTrial {
         meta.original.push({id:generation.id,version,control,suspect,requiredSpeaker,continued,obeyed,questions,warning,blocked});
       }
     } });
-    const batch = this.version === 'F-1' || this.version === 'F-2';
-    const gen = new ChatGeneration(engine, saves, { ...normalOptions, historyMode:batch ? 'batch' : 'minimal' });
+    const compare=this.version==='F-2 AB';
+    const cue=compare ? comparisonCue(room) : null;
+    if (compare && !cue) throw new Error('宛先または確認済みメモの検査に失敗しました。');
+    const batch = this.version === 'F-1' || this.version === 'F-2' || compare;
+    const gen = new ChatGeneration(engine, saves, { ...normalOptions, ...(cue && {trialCue:cue.content}), historyMode:batch ? 'batch' : 'minimal' });
     if (gen.thoughtPolicy(scope) !== 'P2') throw new Error('心の声の送信条件が一致しません。');
     gen.setContextLength(room.normal.context);
     while (true) {
@@ -166,8 +175,9 @@ export class HarborTrial {
       if (batch && !existing) {
         const {request,budget} = gen.preview(scope);
         if (request.some(m=>m.content.includes(privateMarker))) throw new Error('心の声の送信除外検査に失敗しました。');
-        if (this.version==='F-2') {
-          const checks = memoChecks(room,request,budget.usage);
+        if (this.version==='F-2' || compare) {
+          const checks = compare ? comparisonChecks(room,request,budget.usage,budget.extraOmitted) :
+            memoChecks(room,request,budget.usage);
           const failed = Object.keys(checks).filter(key=>!checks[key as keyof typeof checks]);
           if (failed.length) throw new Error('固定メモの送信前検査で中断　'+failed.join('、'));
         }

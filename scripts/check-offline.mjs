@@ -104,7 +104,8 @@ try {
   const integrated = process.argv.includes('--daily-trial');
   const settingsRun = process.argv.includes('--settings-trial');
   const batchRun = process.argv.includes('--batch-trial');
-  const memoRun = process.argv.includes('--memo-trial');
+  const compareRun = process.argv.includes('--memo-ab-trial');
+  const memoRun = compareRun || process.argv.includes('--memo-trial');
   const automated = memoRun || batchRun || settingsRun || integrated || process.argv.includes('--harbor-trial');
   const daily = process.argv.includes('--daily');
   const harbor = daily || automated || process.argv.includes('--harbor');
@@ -1523,10 +1524,10 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       enableGeneration = true;
       const prior = dialogs.length;
       await evaluate('go("settings"); button("比較試験").click();');
-      const panel = 'const panel=document.getElementById("'+(memoRun?'memo':batchRun?'batch':settingsRun?'settings':integrated?'daily':'harbor')+'-trial"); ';
-      const title = memoRun ? '固定メモ試験 F-2' : batchRun ? '履歴一括整理 F-1' : settingsRun ? '設定機能総合試験 E-4' : integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
-      const version = memoRun ? 'F-2' : batchRun ? 'F-1' : settingsRun ? 'E-4' : integrated ? 'D-4' : 'A-5-3';
-      const count = memoRun || batchRun || settingsRun ? 3 : integrated ? 13 : 10;
+      const panel = 'const panel=document.getElementById("'+(compareRun?'memo-ab':memoRun?'memo':batchRun?'batch':settingsRun?'settings':integrated?'daily':'harbor')+'-trial"); ';
+      const title = compareRun ? '記憶活用比較 F-2 AB' : memoRun ? '固定メモ試験 F-2' : batchRun ? '履歴一括整理 F-1' : settingsRun ? '設定機能総合試験 E-4' : integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
+      const version = compareRun ? 'F-2 AB' : memoRun ? 'F-2' : batchRun ? 'F-1' : settingsRun ? 'E-4' : integrated ? 'D-4' : 'A-5-3';
+      const count = compareRun ? 4 : memoRun || batchRun || settingsRun ? 3 : integrated ? 13 : 10;
       await until(panel + 'return !button("'+title+' を開始",panel).disabled;', 'trial start');
       if (settingsRun || batchRun || memoRun) {
         for (const width of [834,390]) {
@@ -1543,12 +1544,12 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
         await evaluate(panel + 'button("'+version+' '+format+'を保存",panel).click();');
         await until(panel + 'return panel.innerText.includes("共有画面で端末への保存") && !button("'+version+' JSONを保存",panel).disabled;', 'share '+format,300);
       }
-      const read = ext => [...files].find(([name])=>name.includes(version.toLowerCase()+'-') && name.endsWith(ext))[1].toString('utf8');
+      const read = ext => [...files].find(([name])=>name.includes(version.toLowerCase().replace(' ','-')+'-') && name.endsWith(ext))[1].toString('utf8');
       const report = JSON.parse(read('.json'));
       if (memoRun) {
-        assert.equal(report.completed,3);
+        assert.equal(report.completed,count);
         assert.ok(read('.md').includes(read('.json')));
-        assert.equal(new Set(report.trials.map(t=>t.roomId)).size,3);
+        assert.equal(new Set(report.trials.map(t=>t.roomId)).size,count);
         for (const [i,t] of report.trials.entries()) {
           assert.deepEqual(JSON.parse(generationRequests[i].data).messages,t.request);
           assert.ok(Object.values(t.checks).every(Boolean));
@@ -1556,7 +1557,13 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
           assert.ok(t.saved.accepted && t.window.batchOmitted>=3);
           assert.equal(t.original.version,'D-2.1');
           assert.equal(t.request[0].content,report.trials[0].request[0].content);
-          assert.doesNotMatch(JSON.stringify(t.request.slice(1)),/石垣|封筒|油紙/);
+          if (compareRun) {
+            assert.equal(t.window.withReserve,[4623,4612,4646,4655][i]);
+            assert.equal(t.request.length,37);
+            assert.equal(t.method,i<2?'A':'B');
+            assert.equal(t.question,2+i%2);
+          }
+          assert.doesNotMatch(JSON.stringify(t.request.slice(1,compareRun?-2:undefined)),/石垣|封筒|油紙/);
         }
         console.log(report.trials.map(t=>t.window));
       } else if (batchRun) {
@@ -1633,7 +1640,7 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
         const value = await evaluate(panel+'button("'+caption+'をコピー",panel).click(); return window.copied;');
         assert.equal(value,read(ext));
       }
-      assert.match(await evaluate(panel+'button("試験結果の要約をコピー",panel).click(); return window.copied;'),memoRun || batchRun || settingsRun ? /処理済み 3 \/ 3/ : /履歴除外 1/);
+      assert.match(await evaluate(panel+'button("試験結果の要約をコピー",panel).click(); return window.copied;'),compareRun ? /処理済み 4 \/ 4/ : memoRun || batchRun || settingsRun ? /処理済み 3 \/ 3/ : /履歴除外 1/);
       await evaluate(panel+'navigator.clipboard.writeText=async()=>{throw Error()}; document.execCommand=()=>false; button("JSONをコピー",panel).click();');
       await until(panel+'return panel.innerText.includes("コピー失敗");','clipboard fallback');
       assert.equal(await evaluate(panel+'return panel.querySelector("textarea").value;'),read('.json'));

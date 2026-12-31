@@ -26,7 +26,7 @@ import type { Saves } from './saves.ts';
 
 import type { ThoughtPolicy } from '../core/domain/thought-policy.ts';
 
-type GenerationOptions = { historyMode?: HistoryMode; thoughtPolicy?: ThoughtPolicy; promptVersion?: DialoguePrompt; defaultMode?: PromptMode; inputVersion?: InputVersion; stopVersion?: StopVersion };
+type GenerationOptions = { trialCue?:string; historyMode?: HistoryMode; thoughtPolicy?: ThoughtPolicy; promptVersion?: DialoguePrompt; defaultMode?: PromptMode; inputVersion?: InputVersion; stopVersion?: StopVersion };
 
 export const normalOptions = { defaultMode: 'natural', promptVersion: trialPrompt, stopVersion: chatStop } as const;
 
@@ -158,6 +158,7 @@ export class ChatGeneration {
     const section = this.saves.memoSection(scope);
     if (section) fixed = { ...fixed, memory:section };
     const { variable, reserve } = presetInstructions(room.snapshot.scenario, this.qualities.get(scope.roomId) ?? initialQuality(room.snapshot.scenario));
+    if (this.options.trialCue) variable.push({role:'user',content:this.options.trialCue});
     const version = this.options.inputVersion ?? (this.mode(scope) === 'natural' ? currentInput : 'R11');
     const build = (start: number) => buildRoleplay(room.snapshot, plan.history.slice(start), plan.inputs, variable, fixed, version);
     const full = build(0);

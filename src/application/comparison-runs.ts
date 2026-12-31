@@ -1,3 +1,4 @@
+import { comparisonCases, isMemoComparison } from './memo-comparison.ts';
 import { memoRoom } from './memo-fixture.ts';
 import { isSettingsStage, settingsInputs, settingsRoom } from './settings-fixture.ts';
 import { harborFixture, trialRecord, resolvedCount } from './harbor-fixture.ts';
@@ -52,7 +53,7 @@ type Progress = Shape<typeof progress>;
 // shipped fixture (never against a user-supplied flag or the stored text alone).
 function publicFixture(item:Run) {
   const stage = item.normal?.integration?.stage;
-  const base = stage==='memory' ? memoRoom(0) :
+  const base = stage==='memory' || isMemoComparison(stage) ? memoRoom(0) :
     stage==='history' || stage==='batch' ? historyRoom() : undefined;
   const fixture = !item.normal && comparisonScenarios(item.scenarioVersion===2 ? 2 : 1).find(s=>s.id===item.scenarioId);
   const expected = base?.data.messages ?? (fixture ? comparisonRoom(fixture,'natural').data.messages : []);
@@ -72,6 +73,10 @@ function publicFixture(item:Run) {
     if (matches.length===1) rows.set(m.id,{content:m.sent.content,trialId:matches[0]!.id});
   });
   return rows;
+}
+
+function memoCases(compare:boolean) {
+  return compare ? comparisonCases : longFixture.inputs.map((_,i)=>({stage:'memory' as const,question:i+1}));
 }
 
 function decode(payload: string) {
@@ -97,8 +102,8 @@ function decode(payload: string) {
     const data = decodeDataset(item.data);
     const room = data.rooms[0];
     const stage = item.normal?.integration?.stage;
-    const long = stage === 'history' || stage === 'batch' || stage === 'memory';
-    const expected = stage==='memory' ? longFixture.inputs.filter(i=>i.id===item.inputs[0]?.id) :
+    const long = stage === 'history' || stage === 'batch' || stage === 'memory' || isMemoComparison(stage);
+    const expected = stage==='memory' || isMemoComparison(stage) ? longFixture.inputs.filter(i=>i.id===item.inputs[0]?.id) :
       isSettingsStage(stage) ? settingsInputs[stage] : long ? longFixture.inputs : harborFixture.inputs;
     const user = room?.snapshot.cast.find(member => member.control === 'user-only');
     if (rooms.has(item.roomId) || data.rooms.length !== 1 || room?.id !== item.roomId || room.activeBranchId !== item.branchId ||
@@ -121,6 +126,12 @@ function decode(payload: string) {
     const meta = row.normal?.integration;
     if (!meta) continue;
     const pair = value.runs.filter(r=>r.normal?.integration?.group === meta.group);
+    if (isMemoComparison(meta.stage)) {
+      if (pair.length!==comparisonCases.length || !comparisonCases.every((c,i)=>pair.some(r=>
+        r.normal?.integration?.stage===c.stage && r.normal.windowStats && r.inputs[0]?.id===longFixture.inputs[c.question-1]!.id &&
+        (i!==0 || r.roomId===meta.group)))) throw new Error('Invalid F-2 comparison');
+      continue;
+    }
     if (meta.stage==='memory') {
       if (pair.length!==3 || !longFixture.inputs.every((input,i)=>pair.some(r=>
         r.normal?.integration?.stage==='memory' && r.normal.windowStats && r.inputs[0]?.id===input.id &&
@@ -279,31 +290,32 @@ export class ComparisonRuns {
     return [first,this.harbor(next.roomId)];
   }
 
-  memoHistory() {
+  memoHistory(compare=false) {
     if (!this.loaded) return [];
     const rows = this.current();
-    return rows.filter(r=>r.normal?.integration?.stage==='memory' && r.normal.integration.group===r.roomId)
+    return rows.filter(r=>r.normal?.integration?.stage===(compare?'memoryA':'memory') && r.normal.integration.group===r.roomId)
       .map(r=>({id:r.roomId,date:r.data.rooms[0]!.createdAt,
         count:rows.filter(s=>s.normal?.integration?.group===r.roomId).reduce((n,s)=>n+resolvedCount(s.data),0)})).reverse();
   }
 
-  memoRooms(id:string) {
-    return longFixture.inputs.map(input=>{
-      const row = this.current().find(r=>r.normal?.integration?.stage==='memory' &&
-        r.normal.integration.group===id && r.inputs[0]?.id===input.id);
+  memoRooms(id:string,compare=false) {
+    return memoCases(compare).map(({stage,question})=>{
+      const row = this.current().find(r=>r.normal?.integration?.stage===stage &&
+        r.normal.integration.group===id && r.inputs[0]?.id===longFixture.inputs[question-1]!.id);
       if (!row) throw new Error('固定メモ試験が見つかりません。');
       return this.harbor(row.roomId);
     });
   }
 
-  createMemoTrial() {
+  createMemoTrial(compare=false) {
     return this.exclusive(async()=>{
-      const rooms = longFixture.inputs.map((_,i)=>memoRoom(i));
+      const cases=memoCases(compare);
+      const rooms = cases.map(c=>memoRoom(c.question-1));
       const group = rooms[0]!.roomId;
-      const entries = rooms.map((room):HarborRun=>({...room,
+      const entries = rooms.map((room,i):HarborRun=>({...room,
         progress:{inputId:room.inputs[0]!.id,repetition:1,state:'ready'},
         normal:{context:defaultContext,reason:'',timings:[],reviewed:[],fallback:[],windowStats:[],
-          integration:{group,stage:'memory',baseline:null,
+          integration:{group,stage:cases[i]!.stage,baseline:null,
             commit:typeof __BUILD_SHA__ === 'string' ? __BUILD_SHA__ : null,original:[]}}}));
       await this.save([...this.current(),...entries]);
       return group;
