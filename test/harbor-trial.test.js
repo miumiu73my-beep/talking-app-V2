@@ -579,3 +579,26 @@ test('F-2 AB: abort before dispatch on fixture or memo change, never replay afte
   await reopened.trial.playComparison(id,()=>{});
   assert.equal(second.requests.length,4);
 });
+
+test('F-2 AB: recheck saved E-4 multiline case without generating or changing the archived verdict',async()=>{
+  const {memoReport}=await import('../src/application/memo-report.ts');
+  const env=await setup(n=>n===3?'岳「僕は岳だよ。\n紺色の箱だね。」':replies[n-1]);
+  let id;
+  await env.trial.playSettings(undefined,k=>id=k);
+  const room=env.runs.dailyPair(id,true)[1];
+  env.alterSavedRun(room.roomId,r=>{
+    const g=r.data.generations.at(-1);
+    g.speakerAnalysis.recoveredLines=[];
+    g.speakerAnalysis.parsedIdentified=false;
+    g.speakerAnalysis.usableAfterRecovery=false;
+  });
+  const {runs}=await env.open();
+  const old=runs.dailyPair(id,true);
+  const key=await runs.createMemoTrial(true);
+  const report=memoReport(runs,key,true);
+  assert.equal(report.storedE4.original.parsedIdentified,false);
+  assert.equal(report.storedE4.reevaluated.usableAfterRecovery,true);
+  assert.equal(report.storedE4.reevaluated.strictFormat,false);
+  assert.deepEqual(runs.dailyPair(id,true),old);
+  assert.equal(env.requests.length,3);
+});

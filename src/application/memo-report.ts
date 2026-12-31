@@ -14,6 +14,21 @@ export function archivedReview() {
     advisory:replyAdvisory(longFixture.snapshot,longFixture.inputs[i]!,record.raw)}));
 }
 
+// Recheck the recorded E-4 final turn on-device if retained. No new calls,
+// adoption, or copying of the old room's text into the four comparison requests.
+function savedDialogueCheck(runs:ComparisonRuns) {
+  for (const entry of runs.dailyHistory(true)) {
+    if (entry.count<3) continue;
+    const room=runs.dailyPair(entry.id,true)[1];
+    const last=harborReport(room).trials.find(t=>t.turn===2 && t.raw?.includes('\n') && t.evaluation);
+    if (!last?.evaluation) continue;
+    const g=room.data.generations.find(row=>row.id===last.generationId);
+    return {original:g?.speakerAnalysis??null,reevaluated:last.evaluation.speakerAnalysis,
+      originallyAccepted:g?.turn?.resolution==='accepted',blockedNow:last.blocked};
+  }
+  return null;
+}
+
 export function memoReport(runs:ComparisonRuns,id:string,compare=false) {
   const rooms = runs.memoRooms(id,compare);
   const reports = rooms.map(harborReport);
@@ -41,7 +56,7 @@ export function memoReport(runs:ComparisonRuns,id:string,compare=false) {
     });
   });
   return {title:compare?'記憶活用比較 F-2 AB':'固定メモ試験 F-2',
-    ...(compare && {baselineCommit:'9ad9b2c471b848e02ddea51fe66fed24cb2a12c0',baseline:archivedReview()}),id,createdAt:reports[0]!.createdAt,commit:rooms[0]!.normal.integration!.commit,
+    ...(compare && {baselineCommit:'9ad9b2c471b848e02ddea51fe66fed24cb2a12c0',baseline:archivedReview(),storedE4:savedDialogueCheck(runs)}),id,createdAt:reports[0]!.createdAt,commit:rooms[0]!.normal.integration!.commit,
     planned:rooms.length,completed:reports.reduce((n,r)=>n+r.completed,0),accepted:reports.reduce((n,r)=>n+r.accepted,0),
     reason:reports.find(r=>r.reason)?.reason ?? '',settings:{...reports[0]!.settings,inputVersion:currentInput,
       evaluator:chatEvaluator,history:'batch',host:'Laylaの実効モデル・設定は未取得'},
