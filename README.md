@@ -2,13 +2,13 @@
 
 Layla用ローカルLLMロールプレイMini-App（開発中）。
 
-## STEP F-2　固定メモ・確定記憶
+## STEP F-2　固定メモ・記憶活用比較
 
-**[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-f-2/talking-novel-v2-f-2-layla.zip)** ・ [固定メモの使い方と実機試験](docs/step-f-2.md)
+**[Layla用完成済みZIPを直接ダウンロード](https://raw.githubusercontent.com/miumiu73my-beep/talking-app-V2/distribution/step-f-2-ab/talking-novel-v2-f-2-ab-layla.zip)** ・ [固定メモの使い方と実機試験](docs/step-f-2.md)
 
 「チャットメニュー」→「固定メモ」で登録・編集・撤回できます。公開発言の「原文・操作」→「記憶に追加」から根拠を残せます。確認した有効なメモだけを固定設定の末尾に送ります。
 
-「設定・データ管理」→「診断」→「比較試験」→「固定メモ試験 F-2 を開始」で独立した3回を自動実行します。実機評価待ちです。
+「設定・データ管理」→「診断」→「比較試験」→「記憶活用比較 F-2 AB を開始」で独立した4回を自動実行します。旧F-2は条件付き合格です。旧3件を再生成する必要はありません。完了したら「F-2 AB Markdownを保存」を選びます。補助指示は試験限定です。
 
 ## 旧版 STEP F-1　履歴の一括整理
 
