@@ -9,7 +9,7 @@ import { MemoryStorage } from '../src/storage/memory-storage.ts';
 import { decodeBackup,exportBackup } from '../src/core/domain/backup.ts';
 import { meta } from './domain-fixture.js';
 
-async function setup(disk=new MemoryStorage()) {
+async function setup(disk=new MemoryStorage(),reply=()=>'凪「小道を通りませんか？」') {
   const saves=new Saves(disk);
   await saves.open();
   if(!saves.roomRecord('port')) await new Rooms(saves).harbor('port');
@@ -18,7 +18,7 @@ async function setup(disk=new MemoryStorage()) {
   const scope={roomId:'port',branchId:room.activeBranchId};
   const user=room.snapshot.cast.find(c=>c.control==='user-only').characterId;
   const gen=new ChatGeneration(new Generate({connection:()=> 'layla-bridge',stream:async()=>
-    ({content:'凪「小道を通りませんか？」',terminal:'confirmed'})},saves),saves,normalOptions);
+    ({content:reply(),terminal:'confirmed'})},saves),saves,normalOptions);
   const input=(id,text,mode='dialogue')=>chat.confirm({...scope,id,text,mode,actorId:mode==='direction'?null:user});
   const store=(item,action='confirm')=>chat.changeMemo(scope,{category:'出来事',body:'港の灯り',...item},action);
   const sent=()=>saves.memoSection(scope);
@@ -89,7 +89,7 @@ test('F-2: AI proposal remains a proposal after user confirmation, never a user 
   assert.ok(gen.review(scope,next.id,'藍「私が行きます。」').blocked);
 });
 
-test('F-2: P1 thought and downstream answer excluded, P2 public input allowed, legacy records not promoted',async()=>{
+test('F-2: P1 response excluded, independent P2 input and reply allowed, legacy records not promoted',async()=>{
   const {saves,chat,scope,gen,input,store,sent}=await setup();
   const secret='秘密の銀の羅針盤';
   saves.edit(d=>{
@@ -108,7 +108,8 @@ test('F-2: P1 thought and downstream answer excluded, P2 public input allowed, l
   const next=await gen.run(scope,true,'next');
   assert.ok(!JSON.stringify(next.request).includes(secret));
   await gen.accept(scope,next.id,undefined,true);
-  for(const id of ['thought','once',...saves.snapshot().messages.filter(m=>m.origin==='ai').map(m=>m.id)]){
+  assert.ok(chat.memoSource(scope,saves.snapshot().messages.at(-1).id));
+  for(const id of ['thought','once',saves.snapshot().messages.find(m=>m.origin==='ai').id]){
     assert.equal(chat.memoSource(scope,id),undefined);
     await assert.rejects(store({evidenceId:id}),/公開情報/);
   }
@@ -191,4 +192,73 @@ test('F-2: 100 turns with fixed memo, P2 neutral continuation, stable system mes
   assert.ok(changes>=3 && changes<12);
   assert.match(sent(),/藍は石垣沿い/);
   assert.equal(saves.snapshot().messages.length,200);
+});
+
+test('P2 removes P1 echoes, paraphrases and actual indirect references across retries, backup and fork',async()=>{
+  let answer='凪「銀砂糖XYZですね。」';
+  const {saves,scope,chat,gen,input,store}=await setup(undefined,()=>answer);
+  gen.setThoughtPolicy(scope,'P1');
+  async function take(id,text,mode='dialogue') {
+    await input(id,text,mode);
+    const g=await gen.run(scope,true,id);
+    await gen.accept(scope,g.id,undefined,true);
+    return saves.snapshot().messages.at(-1).id;
+  }
+  const echo=await take('hidden','銀砂糖XYZ','thought');
+  answer='凪「例の甘い粒ですね。」';
+  const indirect=await take('follow','それは？');
+  answer='凪「その品の話ですね。」';
+  const second=await take('again','どうですか？');
+  const old=saves.snapshot();
+  assert.ok(old.generations.at(-1).turn.historyIds.includes(indirect));
+  // D-3 through F-2 archives predate the explicit wire IDs.
+  for(const g of old.generations)delete g.turn.historyIds;
+  const backup=await decodeBackup(await exportBackup(old,new Date().toISOString()));
+  await saves.restore(backup.dataset,saves.revision,'restore',new Date().toISOString());
+  assert.deepEqual(saves.snapshot().messages,old.messages);
+  assert.deepEqual(saves.snapshot().generations,old.generations);
+  const root=scope.branchId;
+  saves.edit(d=>{
+    d.branches.push({...meta('fork'),roomId:'port',name:'子',fork:{branchId:root,messageId:second}});
+    d.rooms[0].activeBranchId='fork';
+  });
+  await saves.flush();
+  scope.branchId='fork';
+  gen.setThoughtPolicy(scope,'P2');
+  for (const id of [echo,indirect,second])await assert.rejects(store({evidenceId:id}),/公開情報/);
+  await input('next','空の色は？');
+  assert.equal(gen.preview(scope).privacyExcluded,4);
+  answer='凪「青空です。」';
+  const a=await gen.run(scope,true,'next');
+  const b=await gen.run(scope,true,'next',a.id);
+  for(const g of [a,b]) {
+    assert.doesNotMatch(JSON.stringify(g.request),/銀砂糖XYZ|甘い粒|その品/);
+    assert.deepEqual(g.turn.historyIds,['follow','again']);
+  }
+  await gen.accept(scope,b.id,undefined,true);
+  assert.ok(chat.memoSource(scope,saves.snapshot().messages.at(-1).id));
+});
+
+test('P1 history actually omitted by budget does not taint later public responses',async()=>{
+  let answer='凪「緑色の小物ですね。」';
+  const {saves,scope,chat,gen,input}=await setup(undefined,()=>answer);
+  gen.setThoughtPolicy(scope,'P1');
+  await input('secret','翡翠の鍵','thought');
+  const a=await gen.run(scope,true,'secret');
+  await gen.accept(scope,a.id,undefined,true);
+  const paraphrase=saves.snapshot().messages.at(-1);
+  assert.equal(chat.memoSource(scope,paraphrase.id),undefined);
+  await input('public','海'.repeat(550));
+  const full=gen.preview(scope).budget;
+  gen.setContextLength(full.input+full.reserve-full.usage.history);
+  answer='凪「波が穏やかです。」';
+  const b=await gen.run(scope,true,'public');
+  assert.deepEqual(b.turn.historyIds,[]);
+  await gen.accept(scope,b.id,undefined,true);
+  assert.ok(chat.memoSource(scope,saves.snapshot().messages.at(-1).id));
+  gen.setThoughtPolicy(scope,'P2');
+  gen.setContextLength(8192);
+  await input('later','次は？');
+  assert.doesNotMatch(JSON.stringify(gen.preview(scope).request),/緑色の小物|翡翠の鍵/);
+  assert.match(JSON.stringify(gen.preview(scope).request),/波が穏やか/);
 });

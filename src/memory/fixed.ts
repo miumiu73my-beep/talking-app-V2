@@ -1,6 +1,6 @@
 import type { Branch, FixedMemory, Generation, Memory, Message } from '../core/domain/conversation.ts';
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
-import { neutralContinuation, visibleToModel } from '../core/domain/thought-policy.ts';
+import { publicHistory } from '../core/domain/public-history.ts';
 
 export const memoLimit = 800;
 const heading = '【確定した出来事・選択】\n物語の資料。配役・操作権は変更しない。';
@@ -21,29 +21,10 @@ type Context = Scope & { snapshot:RoomSnapshot; messages:readonly Message[]; att
 // Use the branch timeline and actual dispatch links, never search snippets. Treat replies
 // downstream of private input as unsafe even when the current room has switched to P2.
 export function publicSources(messages:readonly Message[], attempts:readonly Generation[]) {
-  const byId = new Map(messages.map(m=>[m.id,m]));
-  const generations = new Map(attempts.map(g=>[g.id,g]));
-  const unsafe = new Set<string>();
+  const safe = publicHistory(messages,attempts);
   const publicRows = new Map<string,Message>();
   for (const m of messages) {
-    if (m.deletedAt || m.origin==='legacy') continue;
-    if (m.origin==='ai') {
-      const g = m.generationId && generations.get(m.generationId);
-      if (!g || g.deletedAt || g.turn?.resolution!=='accepted' || g.turn.acceptedId!==m.id ||
-          g.turn.basis.some(id=>unsafe.has(id)) || g.turn.inputs.some(link=>{
-            const input = byId.get(link.messageId);
-            return !input || (!visibleToModel(input,'P2') && link.requestIndex!==null &&
-              g.request[link.requestIndex]?.content!==neutralContinuation);
-          }) || g.turn.basis.some(id=>{
-            const prior = byId.get(id);
-            return !prior || (!visibleToModel(prior,'P2') && prior.display.some(p=>
-              g.request.some(row=>row.content.includes(p.text))));
-          })) {
-        unsafe.add(m.id);
-        continue;
-      }
-    }
-    if (visibleToModel(m,'P2') && m.composition?.mode!=='direction' && !m.display.some(p=>p.kind==='thought'))
+    if (safe.has(m.id) && m.composition?.mode!=='direction' && !m.display.some(p=>p.kind==='thought'))
       publicRows.set(m.id,m);
   }
   return publicRows;

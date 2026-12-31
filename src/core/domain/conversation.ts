@@ -54,10 +54,11 @@ const usage = object({
   turns:integer, omitted:integer, sentMessages:integer, omittedMessages:integer,
 });
 export type ContextUsage = Shape<typeof usage>;
-const turn: Rule<Shape<typeof plainTurn> & { acceptedChars?: number; usage?: ContextUsage }> =
+const turn: Rule<Shape<typeof plainTurn> & { acceptedChars?: number; historyIds?: string[]; usage?: ContextUsage }> =
   (value): value is Shape<typeof turn> => {
     if (!isRecord(value)) return false;
-    const { usage:record, ...prior } = value;
+    const { usage:record, historyIds, ...prior } = value;
+    if ('historyIds' in value && (!array(id)(historyIds) || !usage(record) || historyIds.length!==record.sentMessages)) return false;
     return (!('usage' in value) || (usage(record) && record.omitted <= record.turns &&
       record.before >= record.after && record.after + record.reserve <= record.limit &&
       record.after === record.fixed + record.history + record.current + 16)) &&

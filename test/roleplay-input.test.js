@@ -179,12 +179,12 @@ test('P2 removes mixed thoughts, keeps observable inputs and one-time directions
   assert.doesNotMatch(JSON.stringify(gen.preview(scope).request),/本文first|本文last|本文three/);
 });
 
-test('P2 ignores typed historic thoughts with sent text, but preserves AI quotes and public messages',()=>{
+test('P2 ignores typed historic thoughts with sent text, and quarantines unlinked AI history',()=>{
   const past = { ...input('thought','古い記録'), origin:'user', sent:{role:'user',content:'古い記録'} };
   delete past.composition;
   const current = {...input('dialogue','公開'),origin:'user',sent:null,branchId:'child'};
   const ai = {...past,id:'ai',origin:'ai',sent:{role:'assistant',content:'既存のAI応答'}};
-  assert.deepEqual(planTurn([past,ai,current],[],'child','dialogue',undefined,'P2').history,[ai.sent]);
+  assert.deepEqual(planTurn([past,ai,current],[],'child','dialogue',undefined,'P2').history,[]);
   assert.deepEqual(planTurn([past,ai,current],[],'child','dialogue').history,[past.sent,ai.sent]);
 });
 

@@ -132,7 +132,7 @@ export class ChatGeneration {
   private turnPlan(scope: ConversationScope, retryId?: string) {
     const { messages, attempts } = this.saves.roleplayContext(scope);
     const tail = messages[messages.length - 1];
-    return planTurn(messages, attempts, scope.branchId, tail?.id ?? '', retryId, this.thoughtPolicy(scope));
+    return planTurn(messages, attempts, scope.branchId, tail?.id ?? '', retryId, this.thoughtPolicy(scope), this.saves.publicFixture);
   }
 
   offer(scope: ConversationScope, retryId?: string) {
@@ -170,7 +170,7 @@ export class ChatGeneration {
       wait: plan.inputs.some(({ message }) => message.composition?.mode === 'direction' &&
         message.display.some(part => /(?:返事|返答|判断|選択|合図|反応)を待/u.test(part.text))),
     } : undefined;
-    return { ...wire, stop, targetId: plan.targetId, budget };
+    return { ...wire, privacyExcluded:plan.privacyExcluded, stop, targetId: plan.targetId, budget };
   }
 
   private syncEpoch() {
@@ -214,7 +214,7 @@ export class ChatGeneration {
     const plan = this.prepare(scope);
     const request = assembleRequest(plan.parts);
     const prior = this.saves.priorRequest(scope.roomId, scope.branchId);
-    return { request, count: plan.links.length, budget: plan.budget, prefix: prior ? prefix(prior, request) : null,
+    return { request, privacyExcluded:plan.privacyExcluded, count: plan.links.length, budget: plan.budget, prefix: prior ? prefix(prior, request) : null,
       variableAt: plan.parts.variable.length ? plan.parts.fixed.length + plan.parts.confirmed.length + 1 : null };
   }
 

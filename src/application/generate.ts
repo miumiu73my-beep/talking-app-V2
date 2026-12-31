@@ -120,10 +120,18 @@ export class Generate {
     const prior = this.saves.priorRequest(input.roomId, input.branchId);
     const request = assembleRequest(input.prompt);
     let basis: string[] = [];
+    let historyIds:string[] | undefined;
     if (input.links) {
       const { messages, attempts } = this.saves.roleplayContext(input);
       const last = input.links[input.links.length - 1];
-      const plan = planTurn(messages, attempts, input.branchId, last?.messageId ?? '', input.retryId, input.thoughtPolicy);
+      const plan = planTurn(messages, attempts, input.branchId, last?.messageId ?? '', input.retryId, input.thoughtPolicy, this.saves.publicFixture);
+      if (input.usage) {
+        const start = input.usage.omittedMessages;
+        historyIds = plan.historyIds.slice(start);
+        if (historyIds.length!==input.usage.sentMessages || plan.history.slice(start).some((row,i)=>
+            request[i+1]?.role!==row.role || request[i+1]?.content!==row.content))
+          throw new Error('送信履歴の由来が一致しません。');
+      }
       basis = messages.map(message => message.id);
       if (plan.inputs.length !== input.links.length || plan.inputs.some(({ message, prior, omit }, index) => {
         const link = input.links?.[index];
@@ -137,7 +145,7 @@ export class Generate {
       createdAt: time, updatedAt: time, deletedAt: null, state: 'streaming',
       nativeEnd: 'unknown', raw: '', error: null, request,
       ...(input.links ? { state: 'pending' as const, nativeEnd: 'not-started' as const,
-        turn: { ...(input.usage ? { usage:input.usage } : {}), inputs: structuredClone(input.links), basis, dispatch: 'prepared' as const, resolution: 'open' as const,
+        turn: { ...(historyIds && {historyIds}), ...(input.usage ? { usage:input.usage } : {}), inputs: structuredClone(input.links), basis, dispatch: 'prepared' as const, resolution: 'open' as const,
           acceptedId: null, format: input.format ?? 1 } } : {}),
     };
     const snapshot = input.links ? this.saves.roomRecord(input.roomId)?.snapshot : undefined;

@@ -36,10 +36,12 @@ export class Saves {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private status: SaveState = 'unloaded';
   private readonly port: StoragePort;
+  readonly publicFixture:ReadonlyMap<string,{content:string; trialId?:string}> | undefined;
   private readonly operationId: () => string;
 
-  constructor(port: StoragePort, operationId = () => crypto.randomUUID()) {
+  constructor(port: StoragePort, operationId = () => crypto.randomUUID(), publicFixture?:ReadonlyMap<string,{content:string; trialId?:string}>) {
     this.port = port;
+    this.publicFixture = publicFixture;
     this.operationId = operationId;
   }
   get state(): SaveState { return this.status; }
@@ -684,7 +686,7 @@ function validateGenerationChange(prior: Generation, next: Generation | undefine
   if (!prior.turn) return;
   const dispatchOrder = ['prepared', 'attempted', 'responded'];
   if (!next.turn || encode(next.turn.inputs) !== encode(prior.turn.inputs) || encode(next.turn.basis) !== encode(prior.turn.basis) ||
-      next.turn.format !== prior.turn.format ||
+      encode(next.turn.historyIds ?? null) !== encode(prior.turn.historyIds ?? null) || next.turn.format !== prior.turn.format ||
       dispatchOrder.indexOf(next.turn.dispatch) < dispatchOrder.indexOf(prior.turn.dispatch) ||
       (prior.turn.resolution !== 'open' && encode(next.turn) !== encode(prior.turn)) ||
       (!['pending', 'streaming'].includes(prior.state) && (next.state !== prior.state || next.raw !== prior.raw || encode(next.audit ?? null) !== encode(prior.audit ?? null) || encode(next.stop ?? null) !== encode(prior.stop ?? null)))) {

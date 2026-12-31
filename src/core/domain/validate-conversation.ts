@@ -128,6 +128,13 @@ export function validateTurnLinks(generation: Generation, messages: ReadonlyMap<
   check(turn.basis[turn.basis.length - 1] === last?.messageId && basis.size === turn.basis.length &&
     turn.basis.every(id => messages.get(id)?.roomId === generation.roomId), 'Invalid stored generation context');
   let sequence = -1;
+  if (turn.historyIds) {
+    const ids = new Set(turn.historyIds);
+    check(ids.size===turn.historyIds.length && turn.historyIds.every((id,i)=>
+      basis.has(id) && generation.request[i+1]?.role===(messages.get(id)?.sent?.role ?? 'user')) &&
+      turn.inputs.every(link=>!ids.has(link.messageId) && (link.requestIndex===null ||
+        link.requestIndex>turn.historyIds!.length)), 'Invalid dispatched history');
+  }
   let requestIndex = -1;
   for (const input of turn.inputs) {
     const message = messages.get(input.messageId);

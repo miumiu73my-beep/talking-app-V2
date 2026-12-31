@@ -48,6 +48,32 @@ type Run = Shape<typeof run>;
 export type HarborRun = Run & { normal: Shape<typeof trialRecord> };
 type Progress = Shape<typeof progress>;
 
+// Synthetic assistant lines have no generation. Prove their origin against the
+// shipped fixture (never against a user-supplied flag or the stored text alone).
+function publicFixture(item:Run) {
+  const stage = item.normal?.integration?.stage;
+  const base = stage==='memory' ? memoRoom(0) :
+    stage==='history' || stage==='batch' ? historyRoom() : undefined;
+  const fixture = !item.normal && comparisonScenarios(item.scenarioVersion===2 ? 2 : 1).find(s=>s.id===item.scenarioId);
+  const expected = base?.data.messages ?? (fixture ? comparisonRoom(fixture,'natural').data.messages : []);
+  const rows = new Map<string,{content:string; trialId?:string}>();
+  expected.forEach((row,i)=>{
+    const actual = item.data.messages[i];
+    if (row.origin==='ai' && row.sent && actual?.origin==='ai' && !actual.generationId &&
+        row.sent.content===actual.sent?.content) rows.set(actual.id,{content:row.sent.content});
+  });
+  // A-2-6/C20 retain unadopted replies inside the isolated comparison only.
+  // Link them back to their measured request for the same privacy check.
+  if (!item.normal) item.data.messages.forEach((m,i)=>{
+    if (m.origin!=='ai' || m.generationId || !m.sent || rows.has(m.id)) return;
+    const user = item.data.messages[i-1];
+    const matches = item.data.generations.filter(g=>g.turn?.inputs.some(l=>l.messageId===user?.id) &&
+      g.stop?.kept===m.sent?.content);
+    if (matches.length===1) rows.set(m.id,{content:m.sent.content,trialId:matches[0]!.id});
+  });
+  return rows;
+}
+
 function decode(payload: string) {
   const parsed: unknown = JSON.parse(payload);
   const earlier = legacy(parsed) ? { version: 2, runs: parsed.runs, batches: [] } : parsed;
@@ -645,7 +671,7 @@ export class ComparisonRuns {
         item.data = next;
         return this.revision;
       },
-    });
+    }, undefined, publicFixture(item));
     saves.attachComparisonGuard(() => !live || !!this.pending);
     await saves.open();
     try {

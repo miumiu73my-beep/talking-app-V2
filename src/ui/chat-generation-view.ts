@@ -183,10 +183,12 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
   plan.append(element('summary', '送信プレビュー'), label('Layla本体のコンテキスト長', limit), renderChatQuality(service, scope),
     element('small', '文脈量は推定です。Layla本体と同じ設定値を入力してください。'), warningBudget, action('保存済み入力からプレビュー', () => {
     try {
-      const { request, count, budget, prefix, variableAt } = service.preview(scope);
+      const { request, count, budget, prefix, variableAt, privacyExcluded } = service.preview(scope);
       const estimate = usageText(budget.usage) + (budget.reason === 'fixed' ? ' ／ 固定設定と応答予約だけで予算超過' : budget.reason ? ' ／ 履歴を除いても今回の入力・指示が収まりません' : '');
       const changed = prefix ? '前回との共通先頭 ' + prefix.commonPrefixChars + '字。完全一致 ' + prefix.commonWholeMessages + '項目。' : '比較できる既存要求はありません。';
       preview.textContent = ['今回の対象入力 ' + count + '件', estimate,
+        '非公開・由来不明の履歴を除外 ' + privacyExcluded + '件（予算整理前）',
+        privacyExcluded ? '心の声や、その影響を受けた応答、由来を確認できない旧記録は送りません。除外が多い場合は新規P2ルームも利用できます。' : '',
         Object.entries(budget.sections).map(([key, value]) => key + ' ' + value).join(' ／ '),
         changed, variableAt === null ? '' : '可変指示の開始項目 ' + variableAt].filter(Boolean).join('\n') + '\n\n' +
         request.map(message => message.role + '\n' + message.content).join('\n\n');
