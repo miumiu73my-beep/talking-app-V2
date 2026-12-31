@@ -34,6 +34,7 @@ export class OutputParser {
   private readonly speakers: ReadonlyMap<string, string>;
   private readonly parsed: ParsedOutput = { items: [], issues: [] };
   private rest = '';
+  private pendingSpeech: string[] = [];
   private line = 0;
   private previous: Segment | undefined;
   private ended = false;
@@ -53,7 +54,7 @@ export class OutputParser {
     if (this.ended || !delta) return;
     let from = 0;
     for (let end = delta.indexOf('\n'); end >= 0; end = delta.indexOf('\n', from)) {
-      this.parseLine(this.rest + delta.slice(from, end));
+      this.receiveLine(this.rest + delta.slice(from, end));
       this.rest = '';
       from = end + 1;
     }
@@ -62,13 +63,14 @@ export class OutputParser {
 
   /** Only lines closed with a newline are available during streaming. */
   view() {
-    return { completedLines: this.line, segments: this.parsed.items.length, partial: this.rest };
+    return { completedLines: this.line + this.pendingSpeech.length, segments: this.parsed.items.length, partial: this.rest };
   }
 
   finish(complete: boolean): ParsedOutput {
     if (!this.ended) {
       this.ended = true;
-      if (complete && this.rest) this.parseLine(this.rest);
+      if (complete && this.rest) this.receiveLine(this.rest);
+      this.flushSpeech();
       if (!complete) this.issue('incomplete', this.rest);
       if (complete && !this.parsed.items.length && !this.parsed.issues.length) this.issue('format', '');
     }
@@ -77,6 +79,44 @@ export class OutputParser {
 
   private issue(kind: OutputIssue['kind'], text: string) {
     this.parsed.issues.push({ kind, line: Math.max(1, this.line + (kind === 'incomplete' ? 1 : 0)), text });
+  }
+
+  private flushSpeech() {
+    for (const line of this.pendingSpeech) this.parseLine(line);
+    this.pendingSpeech = [];
+  }
+
+  // Only buffer an unambiguous registered opening label. Physical lines and
+  // the source string stay intact for audit, control checks and stop handling.
+  private receiveLine(source:string) {
+    if (this.format!==3) return this.parseLine(source);
+    const line = source.replace(/\r$/u,'');
+    const value = line.trim();
+    const opening = value.indexOf('「');
+    const labelled = opening>0 && this.speakers.has(normalizeLabel(value.slice(0,opening)));
+    if (this.pendingSpeech.length) {
+      if (!value || /^[^「」『』。！？]{1,64}[「『]/u.test(value) ||
+          /^(?:[「『]|[^。！？]{1,64}[:：])/u.test(value)) {
+        this.flushSpeech();
+      } else {
+        this.pendingSpeech.push(line);
+        const joined = this.pendingSpeech.join('\n').trim();
+        if (balancedSpeech(joined,joined.indexOf('「'))) {
+          const size = this.pendingSpeech.length;
+          this.pendingSpeech = [];
+          const first = this.line+1;
+          this.parseLine(joined);
+          this.line += size-1;
+          if (this.parsed.items[this.parsed.items.length-1]?.line===first) {
+            const recovered = this.parsed.recoveredLines ??= [];
+            if (!recovered.includes(first)) recovered.push(first);
+          }
+        } else if (this.pendingSpeech.length>=6) this.flushSpeech();
+        return;
+      }
+    }
+    if (labelled && !value.includes('」')) this.pendingSpeech.push(line);
+    else this.parseLine(line);
   }
 
   private parseLine(line: string) {
