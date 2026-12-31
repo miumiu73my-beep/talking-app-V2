@@ -4,18 +4,7 @@ import { referenceInputs, referencePrefix } from '../diagnostics/memo-wire.ts';
 import { addressees } from '../llm/reply-advisory.ts';
 import { memoView } from '../memory/fixed.ts';
 import { longFixture, privateMarker, seedCount } from './daily-fixture.ts';
-import { memoChecks } from './memo-fixture.ts';
-
-export const comparisonCases = [
-  {stage:'memoryA',question:2,total:4623},
-  {stage:'memoryA',question:3,total:4612},
-  {stage:'memoryB',question:2,total:4646},
-  {stage:'memoryB',question:3,total:4655},
-] as const;
-
-export function isMemoComparison(stage?:string) {
-  return stage==='memoryA' || stage==='memoryB';
-}
+import { memoChecks, comparisonCases } from './memo-fixture.ts';
 
 export function comparisonCase(room:HarborRun) {
   return comparisonCases.find(c=>c.stage===room.normal.integration?.stage &&

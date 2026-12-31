@@ -1,5 +1,4 @@
-import { comparisonCases, isMemoComparison } from './memo-comparison.ts';
-import { memoRoom } from './memo-fixture.ts';
+import { memoRoom, comparisonCases, isMemoComparison } from './memo-fixture.ts';
 import { isSettingsStage, settingsInputs, settingsRoom } from './settings-fixture.ts';
 import { harborFixture, trialRecord, resolvedCount } from './harbor-fixture.ts';
 import { historyRoom, longFixture, seedCount } from './daily-fixture.ts';

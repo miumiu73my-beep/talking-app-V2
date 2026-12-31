@@ -65,3 +65,14 @@ export function memoChecks(room:{roomId:string;branchId:string;data:Dataset},req
     budgetOK:view.cost<=view.limit && usage.after+usage.reserve<=usage.limit,
   };
 }
+
+export const comparisonCases = [
+  {stage:'memoryA',question:2,total:4623},
+  {stage:'memoryA',question:3,total:4612},
+  {stage:'memoryB',question:2,total:4646},
+  {stage:'memoryB',question:3,total:4655},
+] as const;
+
+export function isMemoComparison(stage?:string) {
+  return stage==='memoryA' || stage==='memoryB';
+}

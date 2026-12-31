@@ -1,5 +1,5 @@
-import { comparisonChecks, comparisonCue, isMemoComparison } from './memo-comparison.ts';
-import { memoChecks } from './memo-fixture.ts';
+import { comparisonChecks, comparisonCue } from './memo-comparison.ts';
+import { memoChecks, isMemoComparison } from './memo-fixture.ts';
 import { isSettingsStage } from './settings-fixture.ts';
 import { privateMarker, seedCount } from './daily-fixture.ts';
 import type { Generation } from '../core/domain/conversation.ts';
