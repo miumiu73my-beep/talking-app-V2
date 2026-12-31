@@ -1,9 +1,17 @@
+import { replyAdvisory } from '../llm/reply-advisory.ts';
+import { memoBaseline } from '../diagnostics/memo-baseline.ts';
+import { longFixture } from './daily-fixture.ts';
 import type { ComparisonRuns } from './comparison-runs.ts';
 import type { TextFile } from './ports/text-export.ts';
 import { harborReport } from './harbor-report.ts';
 import { facts, memoChecks } from './memo-fixture.ts';
 import { currentInput } from '../llm/roleplay-input.ts';
 import { chatEvaluator } from './chat-evaluation.ts';
+
+export function archivedReview() {
+  return memoBaseline.map((record,i)=>({...record,turn:i+1,
+    advisory:replyAdvisory(longFixture.snapshot,longFixture.inputs[i]!,record.raw)}));
+}
 
 export function memoReport(runs:ComparisonRuns,id:string) {
   const rooms = runs.memoRooms(id);
@@ -15,7 +23,9 @@ export function memoReport(runs:ComparisonRuns,id:string) {
       const stats = room.normal.windowStats?.find(s=>s.messageId===row.messageId);
       return {...row,turn:i+1,roomId:room.roomId,
         original:room.normal.integration!.original.find(r=>r.id===row.generationId) ?? null,
-        reevaluation:evaluation,checks:row.request && u ? memoChecks(room,row.request,u) : null,
+        reevaluation:evaluation,
+        advisory:row.raw ? replyAdvisory(room.data.rooms[0]!.snapshot,row.input,row.raw) : null,
+        checks:row.request && u ? memoChecks(room,row.request,u) : null,
         window:u && stats ? {...stats,firstRetainedTurn:u.omitted+1,estimatedSent:u.after,
           beforeWithReserve:u.before+u.reserve,withReserve:u.after+u.reserve} : null,
         savedMessages:room.data.messages.length,memories:room.data.memories,
@@ -40,6 +50,7 @@ function summary(report:ReturnType<typeof memoReport>) {
       t.decision+' ／ TTFT '+(t.ttftMs??'—')+' ms ／ 総時間 '+(t.totalMs??'—')+' ms ／ SDK '+(t.nativeEnd??'—'),
       '送信検査 '+(t.checks ? Object.values(t.checks).every(Boolean)?'一致':'不一致':'未検査')+
         ' ／ 予約込み '+(t.window?.withReserve??'—')+' ／ 先頭ターン '+(t.window?.firstRetainedTurn??'—'),
+      '当初 '+JSON.stringify(t.original)+' ／ 補助 '+JSON.stringify(t.advisory),
       '最終採用文　'+(t.final??'なし'), '停止後候補　'+(t.kept??'なし'),
     ])].filter(Boolean).join('\n');
 }
