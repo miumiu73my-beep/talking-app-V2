@@ -288,6 +288,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
               }
             })();
           }));
+        if (item.memo) details.append(element('strong','この要求の固定メモ'),element('pre',item.memo,'chat-text'));
         if (item.turn?.usage) details.append(element('pre',usageText(item.turn.usage)));
         if (item.stop) {
           if (item.audit) {
@@ -341,5 +342,9 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     timeout = setTimeout(() => { timeout = undefined; refresh(); }, 65);
   });
   refresh();
-  return { node, refresh, settings, adoption, thoughtPolicy: () => service.thoughtPolicy(scope), ready, send, connected: service.connected, dispose: () => { disposed = true; unsubscribe(); clearTimeout(timeout); } };
+  function changedMemos() {
+    preview.textContent = '';
+    refresh();
+  }
+  return { node, refresh, changedMemos, settings, adoption, thoughtPolicy: () => service.thoughtPolicy(scope), ready, send, connected: service.connected, dispose: () => { disposed = true; unsubscribe(); clearTimeout(timeout); } };
 }

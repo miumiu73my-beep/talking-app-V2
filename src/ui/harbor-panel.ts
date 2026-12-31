@@ -1,3 +1,4 @@
+import { memoFile, memoSummary } from '../application/memo-report.ts';
 import { batchFile, batchSummary } from '../application/batch-report.ts';
 import { settingsFile, settingsSummary } from '../application/settings-report.ts';
 import type { DiagnosticSession } from '../application/diagnostic-session.ts';
@@ -10,15 +11,16 @@ import { action, element, label } from './character-dom.ts';
 export function harborPanel(session: DiagnosticSession, trial: HarborTrial | undefined,
   perform: (work: () => Promise<void>) => Promise<void>, version:TrialVersion = 'A-5-3') {
   const integrated = version !== 'A-5-3';
+  const memory = version === 'F-2';
   const batch = version === 'F-1';
   const settings = version === 'E-4';
-  const total = batch || settings ? 3 : integrated ? 13 : 10;
-  const stages = batch ? ['長期履歴'] : settings ? ['最小設定','通常設定'] : ['通常会話','長期履歴'];
-  const fileFor = batch ? batchFile : settings ? settingsFile : dailyFile;
-  const summaryFor = batch ? batchSummary : settings ? settingsSummary : dailySummary;
-  const title = batch ? '履歴一括整理 F-1' : settings ? '設定機能総合試験 E-4' : integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
+  const total = memory || batch || settings ? 3 : integrated ? 13 : 10;
+  const stages = memory ? ['道順','預かり物','再確認'] : batch ? ['長期履歴'] : settings ? ['最小設定','通常設定'] : ['通常会話','長期履歴'];
+  const fileFor = memory ? memoFile : batch ? batchFile : settings ? settingsFile : dailyFile;
+  const summaryFor = memory ? memoSummary : batch ? batchSummary : settings ? settingsSummary : dailySummary;
+  const title = memory ? '固定メモ試験 F-2' : batch ? '履歴一括整理 F-1' : settings ? '設定機能総合試験 E-4' : integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
   const node = element('section', undefined, 'comparison-panel');
-  node.id = batch ? 'batch-trial' : settings ? 'settings-trial' : integrated ? 'daily-trial' : 'harbor-trial';
+  node.id = memory ? 'memo-trial' : batch ? 'batch-trial' : settings ? 'settings-trial' : integrated ? 'daily-trial' : 'harbor-trial';
   const runs = session.comparisons;
   const status = element('p');
   status.setAttribute('role','status');
@@ -45,7 +47,8 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
     void perform(async () => {
       try {
         const update = (id:string) => { selected = id; refresh(true,true); };
-        if (batch) await trial.playBatch(key,update);
+        if (memory) await trial.playMemory(key,update);
+        else if (batch) await trial.playBatch(key,update);
         else if (settings) await trial.playSettings(key,update);
         else if (integrated) await trial.playDaily(key,update);
         else await trial.play(key,update,decision);
@@ -112,7 +115,7 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   exports.append(md,json,action('Markdownをコピー',()=>void copy('md')),
     action('JSONをコピー',()=>void copy('json')),action('試験結果の要約をコピー',()=>void copy('summary')));
   node.append(element('h3',title),
-    element('p',batch ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意し、D-4と同じ合成履歴で3回生成します。参考警告は試験内で確認し、採用不可の応答は除外します。' : settings ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意します。試験専用に名前のみの設定とAU付きの設定を登録し、順に1回・2回生成します。参考警告は試験内で確認し、採用不可は除外して続けます。' : integrated ? '従来のローカルモデルと設定を選択してください。開始・再開で端末内推論に同意し、港の会話10回と合成履歴付き3回を別ルームで実行します。最初の5回は手動採用相当、残りは自動採用。警告は試験専用で確認し、採用不可は除外します。' : 'Laylaで従来のローカルモデルを選択してから開始してください。開始・再開で端末内の推論に同意し、港の10入力を順に送ります。1〜5は手動採用処理、6〜10は自動採用。参考警告は試験専用で手動採用し、採用不可の応答は履歴から除いて続行します。','character-muted'),
+    element('p',memory ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意し、固定メモ付きの港で独立した3回を実行します。警告は試験内で確認し、採用不可の応答は除外します。' : batch ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意し、D-4と同じ合成履歴で3回生成します。参考警告は試験内で確認し、採用不可の応答は除外します。' : settings ? 'LaylaでHauhauCS版 Qwen3.5-9B Q4_K_Mを選択してください。開始・再開で端末内推論に同意します。試験専用に名前のみの設定とAU付きの設定を登録し、順に1回・2回生成します。参考警告は試験内で確認し、採用不可は除外して続けます。' : integrated ? '従来のローカルモデルと設定を選択してください。開始・再開で端末内推論に同意し、港の会話10回と合成履歴付き3回を別ルームで実行します。最初の5回は手動採用相当、残りは自動採用。警告は試験専用で確認し、採用不可は除外します。' : 'Laylaで従来のローカルモデルを選択してから開始してください。開始・再開で端末内の推論に同意し、港の10入力を順に送ります。1〜5は手動採用処理、6〜10は自動採用。参考警告は試験専用で手動採用し、採用不可の応答は履歴から除いて続行します。','character-muted'),
     field,bar,status,detail,controls,exports,note,fallback);
   history.onchange = () => {
     selected = history.value;
@@ -123,7 +126,7 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
   function refresh(lock:boolean, working:boolean) {
     disabled = lock;
     busy = working;
-    const list = (batch ? runs?.batchHistory() : integrated ? runs?.dailyHistory(settings) : runs?.harborHistory()) ?? [];
+    const list = (memory ? runs?.memoHistory() : batch ? runs?.batchHistory() : integrated ? runs?.dailyHistory(settings) : runs?.harborHistory()) ?? [];
     if (!list.some(row => row.id === selected)) selected = list[0]?.id ?? '';
     history.replaceChildren(...list.map(r => new Option(new Date(r.date).toLocaleString('ja-JP') + '　' + r.count + '/'+total,r.id)));
     history.value = selected;
@@ -134,9 +137,9 @@ export function harborPanel(session: DiagnosticSession, trial: HarborTrial | und
     else if (session.state().blocked && !working) note.textContent = '推論終了が未確認です。Laylaを完全に再起動し、診断で再起動を確認してください。';
     md.disabled = json.disabled = busy || !selected || !!runs?.needsRetry;
     detail.replaceChildren();
-    const rooms = selected && runs ? integrated && !batch ? runs.dailyPair(selected,settings) : [runs.harbor(selected)] : [];
+    const rooms = selected && runs ? memory ? runs.memoRooms(selected) : integrated && !batch ? runs.dailyPair(selected,settings) : [runs.harbor(selected)] : [];
     const count = list.find(r => r.id === selected)?.count ?? 0;
-    const stage = rooms.length === 2 && rooms[0] && count>=rooms[0].inputs.length ? 1 : 0;
+    const stage = memory ? Math.min(2,count) : rooms.length === 2 && rooms[0] && count>=rooms[0].inputs.length ? 1 : 0;
     const room = rooms[stage];
     bar.value = count;
     const active = trial?.activeVersion===version;

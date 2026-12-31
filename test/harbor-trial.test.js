@@ -34,7 +34,11 @@ async function setup(respond) {
     await runs.open();
     return {runs,trial:new HarborTrial(runs,llm),saves};
   }
-  return {open,requests,legacy:()=>{
+  return {open,requests,alterSavedRun:(id,change)=>{
+    const value=JSON.parse(head.payload);
+    change(value.runs.find(r=>r.roomId===id));
+    head.payload=JSON.stringify(value);
+  },legacy:()=>{
     const parsed=JSON.parse(head.payload);
     for(const room of parsed.runs) if(room.normal) delete room.normal.fallback;
     head.payload=JSON.stringify(parsed);
@@ -418,4 +422,79 @@ test('F-1: halt before sending a leaked private marker',async()=>{
   await env.trial.playBatch(undefined,k=>id=k);
   assert.equal(env.requests.length,1);
   assert.match(batchReport(env.runs,id).reason,/送信除外/);
+});
+
+test('F-2: three independent requests, restart, no previous answer hints, rejection and warning',async()=>{
+  const {memoReport,memoFile}=await import('../src/application/memo-report.ts');
+  const env=await setup(n=>['凪「藍さんがもう出発した。」','藍「勝手に決めました。」','海斗「青い封筒だよ。」'][n-1]);
+  let id;
+  await env.trial.playMemory(undefined,k=>{id=k;if(env.requests.length===1)env.trial.pause();});
+  const paused=memoReport(env.runs,id);
+  assert.equal(paused.completed,1,paused.reason);
+  assert.ok(memoFile(env.runs,id,'md').content.includes(paused.trials[0].raw));
+  const next=await env.open();
+  await next.trial.playMemory(id,()=>{});
+  await next.trial.playMemory(id,()=>{});
+  const {runs}=await env.open();
+  const r=memoReport(runs,id);
+  assert.equal(r.completed,3,r.reason);
+  assert.equal(env.requests.length,3);
+  assert.equal(runs.batchHistory().length,0);
+  assert.equal(env.saves.snapshot().memories.length,0);
+  assert.equal(new Set(r.trials.map(t=>t.roomId)).size,3);
+  assert.ok(r.trials[0].fallback && r.trials[1].omitted && r.trials[1].original.control);
+  for (const [i,t] of r.trials.entries()){
+    assert.deepEqual(t.request,env.requests[i]);
+    assert.equal(t.turn,i+1);
+    assert.ok(Object.values(t.checks).every(Boolean));
+    assert.ok(t.window.batchOmitted>=3 && !t.window.extraOmitted);
+    assert.ok(t.evidence.every(e=>e.origin==='user' && e.composition.mode==='dialogue'));
+    assert.equal(t.request[0].content,env.requests[0][0].content);
+    assert.doesNotMatch(JSON.stringify(t.request.slice(1)),/石垣|封筒|油紙|もう出発した|勝手に決めました/);
+    assert.match(t.request[0].content,/藍は桟橋.*石垣沿い.*\n.*藍は港.*青い封筒.*\n.*海斗は封筒.*油紙/);
+    assert.equal(t.humanReview,'未評価');
+  }
+  assert.ok(memoFile(runs,id,'md').content.includes(memoFile(runs,id,'json').content));
+});
+
+test('F-2: fail closed before dispatch if a memo or the source history changes',async()=>{
+  const {memoReport}=await import('../src/application/memo-report.ts');
+  for(const tamper of [room=>{room.data.memories[0].body='道が違う。';},
+    room=>{room.data.messages[78].sent.content='青い封筒';},
+    room=>{room.data.messages[78].sent.content='銀の羅針盤と紫のリボン';}]){
+    const env=await setup(answer);
+    const id=await env.runs.createMemoTrial();
+    env.alterSavedRun(id,tamper);
+    const reopened=await env.open();
+    await reopened.trial.playMemory(id,()=>{});
+    const report=memoReport(reopened.runs,id);
+    assert.equal(env.requests.length,0);
+    assert.match(report.reason,/検査/);
+    assert.equal(report.completed,0);
+  }
+});
+
+test('F-2: storage failure and unconfirmed SDK end stop the run, resume does not resend',async()=>{
+  const {memoReport}=await import('../src/application/memo-report.ts');
+  const env=await setup(()=> '凪「承知しました。」');
+  let id,calls=0;
+  const trial=new HarborTrial(env.runs,{connection:()=> 'layla-bridge',stream:async()=>{
+    calls++;
+    return {content:'凪「未確認」',terminal:'unknown'};
+  }});
+  await trial.playMemory(undefined,k=>id=k);
+  assert.equal(calls,1);
+  assert.ok(env.runs.blocked);
+  await env.runs.confirmHostRestart();
+  await env.trial.playMemory(id,()=>{});
+  assert.equal(env.requests.length,2);
+  assert.equal(memoReport(env.runs,id).completed,3);
+  const second=await setup(n=>{if(n===2)second.fail();return '海斗「はい。」';});
+  await assert.rejects(second.trial.playMemory(undefined,k=>id=k));
+  assert.equal(second.requests.length,2);
+  await second.runs.retry();
+  const reopened=await second.open();
+  await reopened.trial.playMemory(id,()=>{});
+  assert.equal(second.requests.length,3);
+  assert.equal(memoReport(reopened.runs,id).completed,3);
 });

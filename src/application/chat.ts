@@ -45,6 +45,11 @@ export class Chat {
     return hidden;
   }
 
+  get memoSaveFailed() { return this.saves.state === 'failed'; }
+  memos(scope:ConversationScope) { return this.saves.memoList(scope); }
+  memoSource(scope:ConversationScope,id:string) { return this.saves.memoSource(scope,id); }
+  changeMemo(...args:Parameters<Saves['changeMemo']>) { return this.saves.changeMemo(...args); }
+
   inputRecord(message: Message) { return this.saves.chatInputRecord(message); }
   origin(message: Message) { return this.saves.chatOrigin(message); }
   transcript(scope: ConversationScope, format: 'txt' | 'markdown') {

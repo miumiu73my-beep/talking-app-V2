@@ -104,7 +104,8 @@ try {
   const integrated = process.argv.includes('--daily-trial');
   const settingsRun = process.argv.includes('--settings-trial');
   const batchRun = process.argv.includes('--batch-trial');
-  const automated = batchRun || settingsRun || integrated || process.argv.includes('--harbor-trial');
+  const memoRun = process.argv.includes('--memo-trial');
+  const automated = memoRun || batchRun || settingsRun || integrated || process.argv.includes('--harbor-trial');
   const daily = process.argv.includes('--daily');
   const harbor = daily || automated || process.argv.includes('--harbor');
   const chats = harbor || roleplay || process.argv.includes('--chat');
@@ -1522,12 +1523,12 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       enableGeneration = true;
       const prior = dialogs.length;
       await evaluate('go("settings"); button("比較試験").click();');
-      const panel = 'const panel=document.getElementById("'+(batchRun?'batch':settingsRun?'settings':integrated?'daily':'harbor')+'-trial"); ';
-      const title = batchRun ? '履歴一括整理 F-1' : settingsRun ? '設定機能総合試験 E-4' : integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
-      const version = batchRun ? 'F-1' : settingsRun ? 'E-4' : integrated ? 'D-4' : 'A-5-3';
-      const count = batchRun || settingsRun ? 3 : integrated ? 13 : 10;
+      const panel = 'const panel=document.getElementById("'+(memoRun?'memo':batchRun?'batch':settingsRun?'settings':integrated?'daily':'harbor')+'-trial"); ';
+      const title = memoRun ? '固定メモ試験 F-2' : batchRun ? '履歴一括整理 F-1' : settingsRun ? '設定機能総合試験 E-4' : integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
+      const version = memoRun ? 'F-2' : batchRun ? 'F-1' : settingsRun ? 'E-4' : integrated ? 'D-4' : 'A-5-3';
+      const count = memoRun || batchRun || settingsRun ? 3 : integrated ? 13 : 10;
       await until(panel + 'return !button("'+title+' を開始",panel).disabled;', 'trial start');
-      if (settingsRun || batchRun) {
+      if (settingsRun || batchRun || memoRun) {
         for (const width of [834,390]) {
           await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:true});
           assert.equal(await evaluate(panel+'const start=button("'+title+' を開始",panel); return start.offsetHeight>0 && panel.scrollWidth<=panel.clientWidth && document.documentElement.scrollWidth<=innerWidth;'),true);
@@ -1544,7 +1545,21 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       }
       const read = ext => [...files].find(([name])=>name.includes(version.toLowerCase()+'-') && name.endsWith(ext))[1].toString('utf8');
       const report = JSON.parse(read('.json'));
-      if (batchRun) {
+      if (memoRun) {
+        assert.equal(report.completed,3);
+        assert.ok(read('.md').includes(read('.json')));
+        assert.equal(new Set(report.trials.map(t=>t.roomId)).size,3);
+        for (const [i,t] of report.trials.entries()) {
+          assert.deepEqual(JSON.parse(generationRequests[i].data).messages,t.request);
+          assert.ok(Object.values(t.checks).every(Boolean));
+          assert.equal(t.nativeEnd,'confirmed');
+          assert.ok(t.saved.accepted && t.window.batchOmitted>=3);
+          assert.equal(t.original.version,'D-2.1');
+          assert.equal(t.request[0].content,report.trials[0].request[0].content);
+          assert.doesNotMatch(JSON.stringify(t.request.slice(1)),/石垣|封筒|油紙/);
+        }
+        console.log(report.trials.map(t=>t.window));
+      } else if (batchRun) {
         assert.equal(report.completed,3);
         assert.equal(report.reference,null);
         assert.ok(read('.md').includes(read('.json')));
@@ -1618,11 +1633,11 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
         const value = await evaluate(panel+'button("'+caption+'をコピー",panel).click(); return window.copied;');
         assert.equal(value,read(ext));
       }
-      assert.match(await evaluate(panel+'button("試験結果の要約をコピー",panel).click(); return window.copied;'),batchRun || settingsRun ? /処理済み 3 \/ 3/ : /履歴除外 1/);
+      assert.match(await evaluate(panel+'button("試験結果の要約をコピー",panel).click(); return window.copied;'),memoRun || batchRun || settingsRun ? /処理済み 3 \/ 3/ : /履歴除外 1/);
       await evaluate(panel+'navigator.clipboard.writeText=async()=>{throw Error()}; document.execCommand=()=>false; button("JSONをコピー",panel).click();');
       await until(panel+'return panel.innerText.includes("コピー失敗");','clipboard fallback');
       assert.equal(await evaluate(panel+'return panel.querySelector("textarea").value;'),read('.json'));
-      assert.match(read('.md'),batchRun ? /青い封筒/ : settingsRun ? /紺色の箱/ : /翡翠の風見鶏/);
+      assert.match(read('.md'),memoRun || batchRun ? /青い封筒/ : settingsRun ? /紺色の箱/ : /翡翠の風見鶏/);
       console.log(version+' one tap, '+count+' turns, P2, adoption, SQLite, Markdown, JSON and clipboard verified.');
     } else if (harbor) {
       enableGeneration = true;
@@ -1700,6 +1715,32 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
         await until(ui+'return !!c.querySelector(".candidate-review .accept-reply:not([disabled])");', 'daily manual after restart');
         assert.equal(dialogs.length,prior+2);
         assert.equal(generationRequests.length,6);
+        if (process.argv.includes('--memo-ui')) {
+          const d='const d=document.querySelector("dialog.memo-dialog[open]"); ';
+          await evaluate(ui+'for (const menu of c.querySelectorAll(".chat-message-menu")) menu.open=true;');
+          await until(ui+'return !!button("記憶に追加",c.querySelectorAll(".chat-message")[2]);','public source');
+          assert.ok(await evaluate(ui+'return !button("記憶に追加",c.querySelector(".chat-message"));'));
+          await evaluate(ui+'button("記憶に追加",c.querySelectorAll(".chat-message")[2]).click();');
+          await evaluate(d+'input("本文","藍は青い封筒を預かった。",d); choose("種類","預かり物",d);button("未確認で保存",d).click();');
+          await until(d+'return !!button("編集・確認",d);','draft');
+          await evaluate(d+'button("編集・確認",d).click();button("確認して保存",d).click();');
+          await until(d+'return !!button("編集",d);','confirmed');
+          await evaluate(d+'button("編集",d).click();input("本文","海".repeat(900),d);button("確認して保存",d).click();');
+          await until(d+'return d.innerText.includes("/ 800 です");','memo budget');
+          await evaluate(d+'input("本文","藍は白い封筒を預かった。",d);button("確認して保存",d).click();');
+          await until(d+'return !!button("撤回",d) && d.innerText.includes("白い封筒");','replace');
+          await evaluate(d+'button("閉じる",d).click();');
+          await reload();
+          await evaluate(ui+'group("チャットメニュー",c).open=true; button("固定メモ",c).click();');
+          assert.ok(await evaluate(d+'return d.innerText.includes("白い封筒") && !d.innerText.includes("秘密の銀河鉄道") && d.scrollWidth<=d.clientWidth;'));
+          await evaluate(d+'button("撤回",d).click();');
+          await until(d+'return !button("撤回",d) && d.innerText.includes("0 / 800");','withdraw');
+          await evaluate(d+'button("メモを登録",d).click();input("本文","港の時計は正午。",d);button("確認して保存",d).click();');
+          await until(d+'return !!button("編集",d);','manual memo');
+          await evaluate(d+'button("閉じる",d).click();');
+          assert.equal(generationRequests.length,6);
+          console.log('F-2 memo UI, source exclusion, draft, confirmation, budget, correction, SQLite reload and withdrawal verified.');
+        }
         console.log('D-1: SQLite restart twice, both adoption modes, three prompts, no repeat policy dialogs, warning and hard rejection verified.');
       }
     } else if (roleplay) {

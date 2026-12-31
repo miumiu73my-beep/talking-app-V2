@@ -29,7 +29,8 @@ function fallbackArea(name: string) {
   return area;
 }
 
-export function messageTools(message: Message, cast: ReadonlyMap<string, Speaker>, service: Chat, editThought: (text: string, actorId: string) => void) {
+export function messageTools(message: Message, cast: ReadonlyMap<string, Speaker>, service: Chat, editThought: (text: string, actorId: string) => void,
+  memoryAction?:()=>HTMLButtonElement|undefined) {
   const details = element('details', undefined, 'chat-message-menu');
   details.append(element('summary', '原文・操作'));
   details.ontoggle = () => {
@@ -42,6 +43,8 @@ export function messageTools(message: Message, cast: ReadonlyMap<string, Speaker
     const speakers = [...new Set(message.display.flatMap(part => part.speakerId ? [cast.get(part.speakerId)?.profile.name ?? '話者未特定'] : []))];
     details.append(element('p', provenance + ' ／ ' + (speakers.join('、') || '話者指定なし'), 'character-muted'),
       element('pre', text()), action('原文をコピー', () => copy(text, fallback, status)), fallback, status);
+    const add = memoryAction?.();
+    if (add) details.append(add);
     const actorId = message.composition?.actorId;
     if (message.composition?.mode === 'thought' && actorId) {
       details.append(action('心の声を下書きに複製して編集', () => editThought(text(), actorId)));

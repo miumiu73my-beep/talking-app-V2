@@ -18,7 +18,8 @@ export const messageCost = (rows: readonly LlmMessage[]) => rows.reduce((sum, ro
 export function contextBudget(fixed: FixedSections, parts: PromptParts, limit: number, reserve = 768) {
   const sections = {
     固定指示: estimate(fixed.rules), 世界と物語: estimate(fixed.world), 人物設定: estimate(fixed.cast),
-    作者開始情報: estimate(fixed.opening), 会話と先行入力: messageCost(parts.confirmed),
+    作者開始情報: estimate(fixed.opening), ...(fixed.memory && {固定メモ:estimate('\n\n'+fixed.memory)}),
+    会話と先行入力: messageCost(parts.confirmed),
     可変指示: messageCost(parts.variable), 最新入力: messageCost([parts.input]),
   };
   const fixedTokens = messageCost(parts.fixed);

@@ -87,9 +87,25 @@ export function validateConversation(data: Dataset, check: (valid: unknown, deta
       accepted.add(target);
     } else check(turn.acceptedId === null && replies === 0, 'Unaccepted generation cannot have a confirmed reply');
   }
+  const memories = index(data.memories);
   for (const memory of data.memories) {
+    const info = memory.memo;
+    if (info) {
+      const previous = info.replaces && memories.get(info.replaces);
+      const evidence = info.evidenceId && messages.get(info.evidenceId);
+      check(scope(memory) && memory.userConfirmed === (info.confirmedBy === 'user') &&
+        (!info.actorId || controls.get(memory.roomId)?.has(info.actorId)) &&
+        (!info.anchorId || messages.get(info.anchorId)?.roomId === memory.roomId) &&
+        (info.source === 'manual' ? !info.evidenceId && memory.author === 'user' :
+          evidence && evidence.roomId === memory.roomId && evidence.origin === memory.author) &&
+        (!info.replaces || (previous && previous.memo && previous.roomId === memory.roomId &&
+          previous.memo.evidenceId === info.evidenceId && previous.author === memory.author)) &&
+        (info.state !== 'withdrawn' || (info.replaces && memory.userConfirmed)), 'Invalid fixed memory');
+      continue;
+    }
     check(scope(memory) && (!memory.userConfirmed || memory.author === 'user'), 'Invalid memory scope or confirmation');
   }
+  rejectCycles(data.memories, row=>row.memo?.replaces ?? undefined, check);
   const draftBranches = new Set<string>();
   for (const draft of data.drafts) {
     check(scope(draft) && (draft.deletedAt !== null || !draftBranches.has(draft.branchId)), 'Invalid draft scope or duplicate draft');

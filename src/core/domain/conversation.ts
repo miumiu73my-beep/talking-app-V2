@@ -92,10 +92,22 @@ export const messageV3 = object(messageFields);
 const composedMessage = object({ ...messageFields, composition });
 export const message: Rule<Shape<typeof composedMessage> | (Shape<typeof messageV3> & { composition?: never })> =
   (value): value is Shape<typeof message> => messageV3(value) || composedMessage(value);
-export const memory = object({
+const memoryFields = {
   ...metadata, ...scope, kind: oneOf('fixed', 'important', 'scene', 'summary'), body: text,
   author: oneOf('user', 'ai', 'legacy'), userConfirmed: boolean,
+};
+export const memoKinds = ['選択','出来事','預かり物','準備','提案','予定','関係','設定','現在の状態'] as const;
+const oldMemory = object(memoryFields);
+const fixedMemory = object({ ...memoryFields, kind:oneOf('fixed'), author:oneOf('user','ai'),
+  memo:object({
+    category:oneOf(...memoKinds), actorId:nullable(id), evidenceId:nullable(id), anchorId:nullable(id),
+    source:oneOf('manual','message'), confirmedBy:nullable(oneOf('user')),
+    state:oneOf('active','withdrawn'), replaces:nullable(id),
+  }),
 });
+export type FixedMemory = Shape<typeof fixedMemory>;
+export const memory: Rule<FixedMemory | (Shape<typeof oldMemory> & {memo?:never})> =
+  (value): value is Shape<typeof memory> => oldMemory(value) || fixedMemory(value);
 export const checkpoint = object({
   ...metadata, reason: oneOf('automatic', 'manual', 'before-restore', 'before-import'), revision: integer, label: text,
 });

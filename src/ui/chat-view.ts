@@ -1,3 +1,4 @@
+import { memoDialog } from './memo-dialog.ts';
 import type { Rooms } from '../application/rooms.ts';
 import { chatTools, messageTools } from './chat-tools.ts';
 import type { ChatGeneration } from '../application/chat-generation.ts';
@@ -43,9 +44,11 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
         node.dataset.chatAsset = id;
         if (displayImages(prefs).avatars) thumbs.watch(node, id);
       }
+      const notes = memoDialog(service,scope,snapshot.cast,()=>generation.changedMemos());
       const messageNode = (message: Message) => {
         const row = renderMessage(message, speakers, asset);
-        row.append(messageTools(message, speakers, service, (text, actor) => composer.editThought(text, actor)));
+        row.append(messageTools(message, speakers, service, (text, actor) => composer.editThought(text, actor),
+          ()=>service.memoSource(scope,message.id) ? action('記憶に追加',()=>notes.open(message.id)) : undefined));
         return row;
       };
       const header = element('header', undefined, 'chat-header');
@@ -210,7 +213,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       const generation = renderChatGeneration(service, generator, session, scope,
         { render: (row, segments) => renderSegments(row, segments, speakers, asset), forget }, () =>
         after === null && nearBottom() ? () => { log.scrollTop = log.scrollHeight; } : undefined, historyChanged);
-      menuContent.prepend(generation.adoption, generation.settings);
+      menuContent.prepend(action('固定メモ',()=>{menu.open=false;notes.open();}),generation.adoption, generation.settings);
       log.append(generation.node);
       dispose = () => { thumbs.reset(); generation.dispose(); };
 
@@ -281,7 +284,7 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       const conversation = element('div', undefined, 'chat-conversation');
       conversation.append(background, log, jump);
       if (backgroundId && displayImages(prefs).background) thumbs.watch(background, backgroundId);
-      panel.append(header, conversation, composer.node);
+      panel.append(header, conversation, composer.node, notes.dialog);
       const title = heading.querySelector('h2');
       if (title) { title.tabIndex = -1; title.focus({ preventScroll: true }); }
     } catch (error) {

@@ -154,6 +154,9 @@ export class ChatGeneration {
       }
       this.fixed.set(scope.roomId, fixed);
     }
+    // Cache only room settings. Resolve branch-specific memories again for each request and retry.
+    const section = this.saves.memoSection(scope);
+    if (section) fixed = { ...fixed, memory:section };
     const { variable, reserve } = presetInstructions(room.snapshot.scenario, this.qualities.get(scope.roomId) ?? initialQuality(room.snapshot.scenario));
     const version = this.options.inputVersion ?? (this.mode(scope) === 'natural' ? currentInput : 'R11');
     const build = (start: number) => buildRoleplay(room.snapshot, plan.history.slice(start), plan.inputs, variable, fixed, version);

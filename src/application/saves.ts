@@ -1,3 +1,5 @@
+import { checkMemoBudget, memoChange, memoView, sentMemo } from '../memory/fixed.ts';
+import type { MemoInput } from '../memory/fixed.ts';
 import { validateTurnLinks } from '../core/domain/validate-conversation.ts';
 import { sameTurnBasis, sentInputRecords } from '../chat/turns.ts';
 import { previousChatStop } from '../core/domain/stop.ts';
@@ -98,6 +100,40 @@ export class Saves {
   chatDraft(scope: ConversationScope) {
     const draft = this.current.drafts.find(item => item.roomId === scope.roomId && item.branchId === scope.branchId && item.deletedAt === null);
     return draft ? structuredClone(draft) : undefined;
+  }
+
+  private memoContext(scope:ConversationScope) {
+    const room = this.requireChatTarget(scope);
+    return {roomId:scope.roomId,branchId:scope.branchId,snapshot:room.snapshot,
+      messages:this.history().confirmed(scope), attempts:this.current.generations,
+      branches:this.current.branches,memories:this.current.memories};
+  }
+
+  memoSection(scope:ConversationScope) {
+    if (!this.current.memories.some(m=>m.roomId===scope.roomId && m.memo && m.userConfirmed)) return '';
+    const view = memoView(this.memoContext(scope));
+    checkMemoBudget(view.cost);
+    return view.section;
+  }
+
+  memoList(scope:ConversationScope) {
+    const {entries,cost,limit,sources} = memoView(this.memoContext(scope));
+    return structuredClone({cost,limit,entries:entries.map(entry=>{
+      const id = entry.row.memo.evidenceId;
+      return {...entry,sequence:id ? sources.get(id)?.sequence : undefined};
+    })});
+  }
+
+  memoSource(scope:ConversationScope,id:string) {
+    return structuredClone(memoView(this.memoContext(scope)).sources.get(id));
+  }
+
+  async changeMemo(scope:ConversationScope,input:MemoInput,action:'confirm'|'withdraw'|'draft') {
+    if (this.generating || this.status==='failed') throw new Error('生成と保存が完了してから操作してください。');
+    const row = memoChange(this.memoContext(scope),input,action,new Date().toISOString());
+    this.edit(draft=>draft.memories.push(row));
+    await this.flush();
+    return row.id;
   }
 
   roleplayContext(scope: ConversationScope) {
@@ -214,8 +250,9 @@ export class Saves {
   chatCandidates(scope: ConversationScope) {
     return this.current.generations.filter(item => item.roomId === scope.roomId && item.branchId === scope.branchId &&
       !item.deletedAt && (item.state !== 'pending' || !!item.turn) && (item.state !== 'streaming' || item.raw.length > 0))
-      .slice(-20).reverse().map(({ id, state, nativeEnd, raw, error, createdAt, audit, stop, turn }) =>
-        ({ id, state, nativeEnd, raw, error, createdAt, audit: audit && structuredClone(audit), stop: stop && { ...stop }, turn: turn && { dispatch: turn.dispatch, resolution: turn.resolution, usage: turn.usage && { ...turn.usage }, acceptedChars: turn.acceptedChars } }));
+      .slice(-20).reverse().map(({ id, state, nativeEnd, raw, error, createdAt, audit, stop, turn, request }) =>
+        ({ id, state, nativeEnd, raw, error, createdAt, memo:turn && turn.dispatch!=='prepared' ? sentMemo(request) : undefined,
+          audit: audit && structuredClone(audit), stop: stop && { ...stop }, turn: turn && { dispatch: turn.dispatch, resolution: turn.resolution, usage: turn.usage && { ...turn.usage }, acceptedChars: turn.acceptedChars } }));
   }
 
   private history() {
@@ -574,6 +611,10 @@ export class Saves {
     for (const prior of this.current.generations) {
       if (!prior.turn) continue;
       validateGenerationChange(prior, generations.get(prior.id));
+    }
+    const recorded = index(draft.memories);
+    for (const old of this.current.memories) {
+      if (old.memo && encode(old)!==encode(recorded.get(old.id))) throw new Error('Fixed memory history is protected');
     }
     if (actor === 'ai') {
       if (draft.messages.some(item => !existingMessages.has(item.id) || item.deletedAt !== existingMessages.get(item.id)?.deletedAt)) {

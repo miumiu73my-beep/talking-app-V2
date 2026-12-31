@@ -12,7 +12,7 @@ import type { PromptParts } from './request.ts';
 const system = (content: string): LlmMessage => ({ role: 'system', content });
 const user = (content: string): LlmMessage => ({ role: 'user', content });
 export type PromptSection = 'rules' | 'world' | 'cast' | 'opening';
-export type FixedSections = Record<PromptSection, string>;
+export type FixedSections = Record<PromptSection, string> & {memory?:string};
 export type PromptInput = { message: Message; omit?: boolean; prior?: LlmMessage | undefined };
 export type PromptStyle = 'headings' | 'compact';
 

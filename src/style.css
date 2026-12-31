@@ -335,3 +335,8 @@ main.chat-active > :is(.app-header, .mock-notice) { display: none; }
 .scenario-form .character-editor-actions button { padding-inline: 6px; font-size: .9rem; white-space: nowrap; }
 .scenario-form .character-editor-actions .character-primary { flex: 1 0 auto; }
 .cast-options .cast-option:first-child { border: none; }
+.memo-dialog { width: min(34rem, 94vw); max-height: 85dvh; overflow: auto; overflow-wrap: anywhere; color: var(--ink); background: var(--surface); border: 1px solid var(--stroke); border-radius: 16px; padding: 18px; }
+.memo-dialog::backdrop { background: #14122966; }
+.memo-dialog article { border-top: 1px solid var(--stroke); margin-top: 1rem; padding-top: .8rem; }
+.memo-dialog textarea { min-height: 7rem; font: inherit; }
+.memo-dialog button, .memo-dialog select { min-height: 44px; }
