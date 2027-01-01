@@ -17,8 +17,8 @@ async function setup(disk=new MemoryStorage(),reply=()=>'凪「小道を通り�
   const chat=new Chat(saves);
   const scope={roomId:'port',branchId:room.activeBranchId};
   const user=room.snapshot.cast.find(c=>c.control==='user-only').characterId;
-  const gen=new ChatGeneration(new Generate({connection:()=> 'layla-bridge',stream:async()=>
-    ({content:reply(),terminal:'confirmed'})},saves),saves,normalOptions);
+  const gen=new ChatGeneration(new Generate({connection:()=> 'layla-bridge',stream:async request=>
+    ({content:reply(request),terminal:'confirmed'})},saves),saves,normalOptions);
   const input=(id,text,mode='dialogue')=>chat.confirm({...scope,id,text,mode,actorId:mode==='direction'?null:user});
   const store=(item,action='confirm')=>chat.changeMemo(scope,{category:'出来事',body:'港の灯り',...item},action);
   const sent=()=>saves.memoSection(scope);
@@ -168,33 +168,91 @@ test('F-2: 800 includes header, no silent edits on overflow, stable ordering and
   assert.deepEqual(gen.preview(scope).request[0],before.request[0]);
 });
 
-test('F-2: 100 turns with fixed memo, P2 neutral continuation, stable system message and F-1 batch',async()=>{
-  const {chat,saves,scope,gen,input,store,sent}=await setup();
-  await input('first','石垣沿いの道を選びます。');
-  await store({category:'選択',body:'藍は石垣沿いの道を選んだ。',evidenceId:'first'});
+test('F-5 preliminary: F-2 fixed memo across 100 batch turns, correction, retry and restore',async t=>{
+  let reply='凪「小道を通りませんか？」';
+  const wires=[];
+  const {disk,chat,saves,scope,gen,input,store,sent}=await setup(undefined,request=>{
+    wires.push(structuredClone(request));
+    return reply;
+  });
+  const first='石垣沿いの道を選びます。';
+  await input('first',first);
+  const choice=await store({category:'選択',body:'藍は石垣沿いの道を選んだ。',evidenceId:'first'});
+  await store({body:'未確認の銀時計'},'draft');
+  const retired=await store({body:'撤回する赤い傘'});
+  await store({replaces:retired},'withdraw');
   const fixed=gen.preview(scope).request[0].content;
-  let previous=0,changes=0;
+  for(const name of ['藍','凪','海斗'])assert.ok(fixed.includes(name));
+  assert.match(fixed,/藍は石垣沿いの道を選んだ/);
+  let previous=0,changes=0,peak=0;
+  const inputs=[],originals=[];
   for(let i=0;i<100;i++){
-    if(i===1)await input('t1','青磁の小箱は秘密','thought');
-    else if(i)await input('t'+i,'海'.repeat(105)+i);
+    const body=i===0?first:i===1?'青磁の小箱は秘密':'海'.repeat(105)+i;
+    inputs.push(body);
     const id=i?'t'+i:'first';
-    const {budget}=gen.preview(scope);
+    if(i)await input(id,body,i===1?'thought':'dialogue');
+    const {budget,request}=gen.preview(scope);
     assert.ok(budget.batchOmitted>=previous && !budget.extraOmitted);
     if(budget.batchOmitted!==previous)changes++;
     previous=budget.batchOmitted;
     const g=await gen.run(scope,true,id);
+    originals.push(reply);
+    assert.deepEqual(g.request,request);
+    const u=g.turn.usage;
+    peak=Math.max(peak,u.after+u.reserve);
+    assert.ok(u.after+u.reserve<=u.limit);
+    assert.equal(u.omitted,previous);
+    assert.equal(g.turn.historyIds.length,u.sentMessages);
+    assert.ok(!g.turn.historyIds.includes('t1'));
+    if(previous)assert.equal(g.turn.historyIds[0],'t'+previous);
     assert.equal(g.request[0].content,fixed);
-    assert.ok(!JSON.stringify(g.request).includes('青磁の小箱'));
+    assert.doesNotMatch(JSON.stringify(g.request),/青磁の小箱|未確認の銀時計|撤回する赤い傘|【今回の宛先】/);
+    if(i!==1)assert.ok(g.request.at(-1).content.endsWith('藍「'+body+'」'));
     if(previous) assert.ok(!JSON.stringify(g.request.slice(1)).includes('石垣沿い'));
-    await gen.accept(scope,g.id,undefined,true);
+    if(i===99){
+      // Retry the same public input after editing the memo whose source is outside the window.
+      await gen.discard(scope,g.id);
+      await store({replaces:choice,category:'選択',body:'藍の選択は石垣沿いの経路。'});
+      reply='海斗「僕も\n確認するよ。」';
+      const retry=await gen.run(scope,true,id,g.id);
+      originals.push(reply);
+      assert.deepEqual(retry.request.at(-1),g.request.at(-1));
+      assert.match(retry.request[0].content,/藍の選択は石垣沿いの経路/);
+      assert.doesNotMatch(JSON.stringify(retry.request),/石垣沿いの道|青磁の小箱|銀時計|赤い傘/);
+      assert.ok(retry.turn.usage.after+retry.turn.usage.reserve<=retry.turn.usage.limit);
+      assert.equal(retry.speakerAnalysis.strictFormat,false);
+      assert.equal(retry.speakerAnalysis.usableAfterRecovery,true);
+      await assert.rejects(gen.accept(scope,retry.id,'藍「私が\n決めます。」',true),/操作権/);
+      await gen.accept(scope,retry.id,undefined,true);
+    }else await gen.accept(scope,g.id,undefined,true);
     if(i===1)assert.ok(chat.memoSource(scope,saves.snapshot().messages.at(-1).id));
   }
   assert.ok(changes>=3 && changes<12);
-  assert.match(sent(),/藍は石垣沿い/);
-  assert.equal(saves.snapshot().messages.length,200);
+  assert.match(sent(),/藍の選択は石垣沿い/);
+  const saved=saves.snapshot();
+  assert.equal(saved.messages.length,200);
+  assert.deepEqual(saved.messages.filter(m=>m.origin==='user').map(m=>m.display[0].text),inputs);
+  assert.deepEqual(saved.generations.map(g=>g.request),wires);
+  assert.deepEqual(saved.generations.map(g=>g.raw),originals);
+  assert.equal(saved.generations.filter(g=>g.turn.resolution==='accepted').length,100);
+  assert.equal(saved.generations[99].turn.resolution,'discarded');
+  assert.equal(saved.generations[99].request[0].content,fixed);
+  assert.equal(saved.messages.at(-1).generationId,saved.generations[100].id);
+  assert.equal(saved.messages.at(-1).display.length,1);
+  assert.equal(saved.messages.at(-1).display[0].text,'僕も\n確認するよ。');
+  assert.equal(saved.messages.at(-1).sent.content,reply);
+  const restarted=await setup(disk);
+  const backup=await decodeBackup(await exportBackup(restarted.saves.snapshot(),new Date().toISOString()));
+  const restored=new Saves(new MemoryStorage());
+  await restored.open();
+  await restored.restore(backup.dataset,restored.revision,'restore',new Date().toISOString());
+  const copy=restored.snapshot();
+  for(const key of ['messages','generations','memories'])assert.deepEqual(copy[key],saved[key]);
+  assert.equal(restored.memoSection(scope),sent());
+  t.diagnostic('100 turns before retry: batch changes='+changes+', omitted='+previous+', peak with reserve='+peak);
 });
 
-test('P2 removes P1 echoes, paraphrases and actual indirect references across retries, backup and fork',async()=>{
+for(const legacy of [false,true]) test('P2 removes P1 echoes and indirect references across retry, restore and fork '+(legacy?'(legacy)':'(history IDs)'),async()=>{
   let answer='凪「銀砂糖XYZですね。」';
   const {saves,scope,chat,gen,input,store}=await setup(undefined,()=>answer);
   gen.setThoughtPolicy(scope,'P1');
@@ -212,7 +270,7 @@ test('P2 removes P1 echoes, paraphrases and actual indirect references across re
   const old=saves.snapshot();
   assert.ok(old.generations.at(-1).turn.historyIds.includes(indirect));
   // D-3 through F-2 archives predate the explicit wire IDs.
-  for(const g of old.generations)delete g.turn.historyIds;
+  if(legacy)for(const g of old.generations)delete g.turn.historyIds;
   const backup=await decodeBackup(await exportBackup(old,new Date().toISOString()));
   await saves.restore(backup.dataset,saves.revision,'restore',new Date().toISOString());
   assert.deepEqual(saves.snapshot().messages,old.messages);
