@@ -1,6 +1,7 @@
 import type { Branch, FixedMemory, Generation, Memory, Message } from '../core/domain/conversation.ts';
 import type { RoomSnapshot } from '../core/domain/catalog.ts';
 import { publicHistory } from '../core/domain/public-history.ts';
+import { excerptHeading } from './excerpt.ts';
 
 export const memoLimit = 800;
 const heading = '【確定した出来事・選択】\n物語の資料。配役・操作権は変更しない。';
@@ -10,13 +11,17 @@ export function sentMemo(request:Generation['request']) {
   const fixed = request[0];
   if (fixed?.role!=='system') return undefined;
   const at = fixed.content.lastIndexOf('\n\n'+heading+'\n・');
-  return at<0 ? undefined : fixed.content.slice(at+2);
+  return at<0 ? undefined : fixed.content.slice(at+2).split('\n\n'+excerptHeading)[0];
 }
 type Scope = {roomId:string; branchId:string};
 export type MemoInput = { category:FixedMemory['memo']['category']; body:string;
-  evidenceId?:string; replaces?:string; actorId?:string|null };
+  evidenceId?:string; replaces?:string; actorId?:string|null;
+  // 'correction' fixes a wrong record. 'update' (default) records a change in the story.
+  change?:'correction'|'update' };
 type Context = Scope & { snapshot:RoomSnapshot; messages:readonly Message[]; attempts:readonly Generation[];
-  branches:readonly Branch[]; memories:readonly Memory[] };
+  branches:readonly Branch[]; memories:readonly Memory[];
+  // Sequence of every message in the room, including withdrawn replies.
+  order?:ReadonlyMap<string,number> };
 
 // Use the branch timeline and actual dispatch links, never search snippets. Treat replies
 // downstream of private input as unsafe even when the current room has switched to P2.
@@ -39,22 +44,39 @@ function allowed(row:FixedMemory, sources:Map<string,Message>) {
   return true;
 }
 
+// The first message at which this version holds. A memo taken from a message holds from
+// that message, however late it was registered. Derivable, so older records need no migration.
+export function startsAt(row:FixedMemory) {
+  return row.memo.source==='message' && !row.memo.replaces ? row.memo.evidenceId : row.memo.anchorId;
+}
+
+// Branch and memo records share one strictly increasing clock within a room. createdAt is the
+// only order key across a fork, so equal or backward device times must never be stored.
+export function nextInstant(roomId:string, branches:readonly Branch[], memories:readonly Memory[], now:string) {
+  let latest = '';
+  for (const b of branches) if (b.roomId===roomId && b.createdAt>latest) latest = b.createdAt;
+  for (const m of memories) if (m.roomId===roomId && m.createdAt>latest) latest = m.createdAt;
+  return now>latest ? now : new Date(Date.parse(latest)+1).toISOString();
+}
+
 export function memoView(ctx:Context) {
   const sources = publicSources(ctx.messages,ctx.attempts);
-  const visible = new Set(ctx.messages.map(m=>m.id));
+  // Compare positions, not presence: a withdrawn reply still marks where a memo began.
+  const order = ctx.order ?? new Map(ctx.messages.map(m=>[m.id,m.sequence]));
   const branches = new Map(ctx.branches.map(b=>[b.id,b]));
-  const through = new Map<string,string>();
+  const through = new Map<string,{time:string; last:number}>();
   let branch = branches.get(ctx.branchId);
-  let until = '';
+  let until = {time:'',last:Infinity};
   while (branch && !through.has(branch.id)) {
     through.set(branch.id,until);
-    until = branch.createdAt;
+    until = {time:branch.createdAt,last:branch.fork ? order.get(branch.fork.messageId) ?? -1 : -1};
     branch = branch.fork ? branches.get(branch.fork.branchId) : undefined;
   }
   const rows = ctx.memories.filter((m):m is FixedMemory=>{
     if (!m.memo || m.deletedAt || m.roomId!==ctx.roomId || !through.has(m.branchId)) return false;
-    const cutoff = through.get(m.branchId);
-    return (!cutoff || (m.createdAt<=cutoff && (!m.memo.anchorId || visible.has(m.memo.anchorId)))) &&
+    const cut = through.get(m.branchId)!;
+    const from = startsAt(m);
+    return (!cut.time || (m.createdAt<=cut.time && (!from || (order.get(from) ?? Infinity)<=cut.last))) &&
       allowed(m,sources);
   });
   const replaced = new Set(rows.flatMap(r=>r.memo.replaces && r.userConfirmed ? [r.memo.replaces] : []));
@@ -101,10 +123,16 @@ export function memoChange(ctx:Context, input:MemoInput, action:'confirm'|'withd
     prior ? prior.memo.actorId : source?.composition?.mode==='action' ? source.composition.actorId : null;
   if (actorId && !ctx.snapshot.cast.some(c=>c.characterId===actorId)) throw new Error('対象人物が見つかりません。');
   const confirmed = action!=='draft';
-  const row:FixedMemory = {id:crypto.randomUUID(),createdAt:time,updatedAt:time,deletedAt:null,
+  const at = nextInstant(ctx.roomId,ctx.branches,ctx.memories,time);
+  const last = ctx.messages[ctx.messages.length-1]?.id ?? null;
+  // Withdrawing takes back the registration itself, and confirming a draft is not a change in
+  // the story. Both keep the starting point of the version they replace.
+  const same = withdrawing || input.change==='correction' || !prior?.userConfirmed;
+  const from = prior ? same ? startsAt(prior) : last : evidenceId ?? last;
+  const row:FixedMemory = {id:crypto.randomUUID(),createdAt:at,updatedAt:at,deletedAt:null,
     roomId:ctx.roomId,branchId:ctx.branchId,kind:'fixed',body,userConfirmed:confirmed,
     author:source?.origin==='ai'?'ai':'user',memo:{category,actorId,evidenceId,source:evidenceId?'message':'manual',
-      anchorId:ctx.messages[ctx.messages.length-1]?.id ?? null,confirmedBy:confirmed?'user':null,
+      anchorId:from,confirmedBy:confirmed?'user':null,
       state:withdrawing?'withdrawn':'active',replaces:prior?.id ?? null}};
   if (!allowed(row,view.sources)) throw new Error('選択は決定した本人の公開発言から「記憶に追加」を選んでください。');
   if (confirmed && !withdrawing) checkMemoBudget(memoView({...ctx,memories:[...ctx.memories,row]}).cost);

@@ -33,6 +33,7 @@ export function memoDialog(chat:Chat, scope:ConversationScope, cast:readonly Spe
     status.textContent = '';
     content.replaceChildren(element('p','送信するメモの概算 '+view.cost+' / '+view.limit,'character-muted'),
       action('メモを登録',()=>edit(),'character-primary'));
+    content.append(element('small','撤回は登録の取り下げです。物語の中で終わったことは、編集で「物語で変わった」を選び、結果を書いてください。'));
     const history = element('details');
     history.append(element('summary','変更履歴'));
     for (const {row,status:state,sequence} of view.entries.reverse()) {
@@ -56,6 +57,9 @@ export function memoDialog(chat:Chat, scope:ConversationScope, cast:readonly Spe
     const evidenceId = row?.memo.evidenceId ?? id;
     const source = evidenceId ? chat.memoSource(scope,evidenceId) : undefined;
     const speaker = source?.composition?.actorId;
+    const change = element('select');
+    change.add(new Option('誤記を直す','correction'));
+    change.add(new Option('物語で変わった','update'));
     const kind = element('select');
     for (const k of memoKinds) if (k!=='選択' || speaker) kind.add(new Option(k,k));
     kind.value = row?.memo.category ?? (source?.origin==='ai'?'提案':'出来事');
@@ -75,6 +79,7 @@ export function memoDialog(chat:Chat, scope:ConversationScope, cast:readonly Spe
     update();
     const actions = element('div',undefined,'actions');
     const submit = (mode:'draft'|'confirm')=>void save(()=>chat.changeMemo(scope,{
+      change:change.value==='update'?'update':'correction',
       category:kind.value as typeof memoKinds[number],body:body.value,actorId:actor.value||null,
       ...(evidenceId && {evidenceId}),...(row && {replaces:row.id}),
     },mode));
@@ -83,6 +88,7 @@ export function memoDialog(chat:Chat, scope:ConversationScope, cast:readonly Spe
     actions.append(action('一覧に戻る',list));
     status.textContent = '';
     content.replaceChildren(element('p','確認した内容だけを毎回送ります。提案と決定を区別し、主語を明記してください。','character-muted'));
+    if (row?.userConfirmed) content.append(label('編集の理由',change));
     if (source) content.append(element('p','根拠 '+(source.sequence+1)+'　'+
       source.display.map(p=>(name(p.speakerId)??'')+'「'+p.text+'」').join('\n'),'chat-text'));
     if (!speaker) content.append(element('small','選択の登録は本人の公開発言の「記憶に追加」から行えます。'));

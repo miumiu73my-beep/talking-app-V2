@@ -23,6 +23,7 @@ export function planTurn(messages: readonly Message[], attempts: readonly Genera
   const groups = new Map<string,string>();
   let previous: Generation | undefined;
   let targetAttempt: Generation | undefined;
+  let withdrawn: Generation | undefined;
   for (const candidate of attempts) {
     const turn = candidate.turn;
     if (!turn) continue;
@@ -34,8 +35,10 @@ export function planTurn(messages: readonly Message[], attempts: readonly Genera
     }
     if (candidate.id === retryId) previous = candidate;
     if (turn.inputs[turn.inputs.length - 1]?.messageId === targetId) {
-      if (turn.resolution === 'accepted') throw new Error('この応答は採用済みです。');
-      targetAttempt = candidate;
+      // A withdrawn reply leaves the timeline. Its immutable generation no longer blocks the input.
+      if (turn.resolution === 'accepted' && messages.some(m => m.id === turn.acceptedId)) throw new Error('この応答は採用済みです。');
+      if (turn.resolution === 'accepted' && candidate.branchId===branchId) withdrawn = candidate;
+      targetAttempt = turn.resolution === 'accepted' ? undefined : candidate;
     }
   }
   if (retryId !== undefined) {
@@ -46,6 +49,7 @@ export function planTurn(messages: readonly Message[], attempts: readonly Genera
   } else if (targetAttempt && !(targetAttempt.turn?.dispatch === 'prepared' && targetAttempt.state === 'pending')) {
     throw new Error('この入力は生成要求に登録済みです。候補の再試行を選んでください。');
   }
+  previous ??= withdrawn;
   const replay = new Map(previous?.turn?.inputs.map(link => [link.messageId,
     link.requestIndex === null || previous?.turn?.dispatch === 'prepared' ? undefined : previous?.request[link.requestIndex]]));
   const allowed = policy==='P2' ? publicHistory(messages,attempts,fixture) : undefined;

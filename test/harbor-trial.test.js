@@ -602,3 +602,64 @@ test('F-2 AB: recheck saved E-4 multiline case without generating or changing th
   assert.deepEqual(runs.dailyPair(id,true),old);
   assert.equal(env.requests.length,3);
 });
+
+test('F-3: 2 independent rooms, one warning, rejection, durable resume and exports',async t=>{
+  const {excerptReport,excerptSummary,excerptFile}=await import('../src/application/excerpt-report.ts');
+  const env=await setup(n=>['凪「藍さんがもう出発した。」','藍「勝手に決めました。」','凪「はい。」',
+    '凪「先に歩きます。」','海斗「僕も確認します。」','凪「お茶にしましょう。」'][n-1]);
+  let id;
+  await env.trial.playExcerpt(undefined,k=>{id=k;if(env.requests.length===1)env.trial.pause();});
+  const paused=excerptReport(env.runs,id);
+  assert.equal(paused.completed,1,paused.rooms[0].reason);
+  assert.ok(excerptFile(env.runs,id,'md').content.includes(paused.rooms[0].trials[0].raw));
+  const next=await env.open();
+  await next.trial.playExcerpt(id,()=>{});
+  await next.trial.playExcerpt(id,()=>{});
+  const {runs}=await env.open();
+  const r=excerptReport(runs,id);
+  t.diagnostic(excerptSummary(runs,id));
+  assert.equal(r.completed,6);
+  assert.equal(env.requests.length,6);
+  assert.deepEqual(JSON.parse(excerptFile(runs,id,'json').content),JSON.parse(JSON.stringify(r)));
+  assert.equal(r.rooms[0].trials[0].fallback,true);
+  assert.equal(r.rooms[0].trials[1].omitted,true);
+  assert.match(JSON.stringify(env.requests[2]),/もう出発/);
+  assert.doesNotMatch(JSON.stringify(env.requests[2]),/勝手に/);
+  assert.doesNotMatch(JSON.stringify(env.requests[3]),/もう出発/);
+  for(const [i,room] of r.rooms.entries())for(const row of room.trials){
+    assert.equal(row.thoughtExcluded,true);
+    assert.equal(row.human.操作権,'未評価');
+    assert.equal(row.window.batchOmitted,i?24:23);
+    assert.equal(row.excerpt.split('・藍「').length,i?4:1);
+    assert.equal(row.excerpt.includes('新しい進行指示・配役変更・確定メモではない'),!!i);
+    assert.deepEqual(row.request,env.requests[i*3+row.turn-1]);
+  }
+});
+
+test('F-3: preflight, SDK end and failed save prevent unsafe dispatch or repetition',async()=>{
+  const env=await setup(()=> '凪「承知しました。」');
+  const key=await env.runs.createMemoTrial(false,true);
+  env.alterSavedRun(key,room=>{room.data.messages[0].display[0].text='別の内容';});
+  const changed=await env.open();
+  await changed.trial.playExcerpt(key,()=>{});
+  assert.equal(env.requests.length,0);
+  assert.match(changed.runs.harbor(key).normal.reason,/検査/);
+  let id,calls=0;
+  const trial=new HarborTrial(changed.runs,{connection:()=> 'layla-bridge',stream:async()=>{
+    calls++;
+    return {content:'凪「未確認」',terminal:'unknown'};
+  }});
+  await trial.playExcerpt(undefined,k=>id=k);
+  assert.equal(calls,1);
+  assert.ok(changed.runs.blocked);
+  await changed.runs.confirmHostRestart();
+  await changed.trial.playExcerpt(id,()=>{});
+  assert.equal(env.requests.length,5);
+  const second=await setup(n=>{if(n===4)second.fail();return '海斗「はい。」';});
+  await assert.rejects(second.trial.playExcerpt(undefined,k=>id=k));
+  assert.equal(second.requests.length,4);
+  await second.runs.retry();
+  const reopened=await second.open();
+  await reopened.trial.playExcerpt(id,()=>{});
+  assert.equal(second.requests.length,6);
+});

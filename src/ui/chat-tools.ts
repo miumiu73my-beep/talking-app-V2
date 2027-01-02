@@ -30,11 +30,12 @@ function fallbackArea(name: string) {
 }
 
 export function messageTools(message: Message, cast: ReadonlyMap<string, Speaker>, service: Chat, editThought: (text: string, actorId: string) => void,
-  memoryAction?:()=>HTMLButtonElement|undefined) {
+  memoryAction?:()=>HTMLButtonElement|undefined, withdrawal?:()=>HTMLElement|undefined) {
   const details = element('details', undefined, 'chat-message-menu');
   details.append(element('summary', '原文・操作'));
   details.ontoggle = () => {
-    if (!details.open || details.children.length > 1) return;
+    if (!details.open) return;
+    while (details.children.length>1) details.lastElementChild!.remove();
     const status = element('p', undefined, 'character-muted');
     status.setAttribute('role', 'status');
     const fallback = fallbackArea('コピー用の会話原文');
@@ -43,6 +44,8 @@ export function messageTools(message: Message, cast: ReadonlyMap<string, Speaker
     const speakers = [...new Set(message.display.flatMap(part => part.speakerId ? [cast.get(part.speakerId)?.profile.name ?? '話者未特定'] : []))];
     details.append(element('p', provenance + ' ／ ' + (speakers.join('、') || '話者指定なし'), 'character-muted'),
       element('pre', text()), action('原文をコピー', () => copy(text, fallback, status)), fallback, status);
+    const controls = withdrawal?.();
+    if (controls) details.append(controls);
     const add = memoryAction?.();
     if (add) details.append(add);
     const actorId = message.composition?.actorId;
@@ -62,7 +65,7 @@ export function messageTools(message: Message, cast: ReadonlyMap<string, Speaker
       generated.append(element('summary', '生成元候補 ' + candidate.state), element('pre', candidate.raw));
       details.append(generated);
     }
-    const future = element('p', '履歴の直接編集・再生成・削除・巻き戻し・分岐作成は準備中です。', 'character-muted');
+    const future = element('p', '途中の履歴の編集・削除・巻き戻し・分岐作成は準備中です。', 'character-muted');
     details.append(future);
   };
   return details;
@@ -102,7 +105,8 @@ export function chatTools(service: Chat, rooms: Rooms, session: DiagnosticSessio
   const snapshot = room.snapshot;
   details.append(element('summary', '保存済みプロフィール・固定設定'));
   details.ontoggle = () => {
-    if (!details.open || details.children.length > 1) return;
+    if (!details.open) return;
+    while (details.children.length>1) details.lastElementChild!.remove();
     const members = element('ul');
     for (const member of snapshot.cast) members.append(element('li', member.profile.name + ' ／ ' + castRoleLabel(member.control)));
     const differences = rooms.detail(room.id)?.changes ?? [];

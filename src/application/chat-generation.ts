@@ -17,6 +17,7 @@ import type { HistoryMode } from '../llm/context-budget.ts';
 import { budgetMessage, selectHistory, contextSize, defaultContext } from '../llm/context-budget.ts';
 import { prefix } from '../diagnostics/metrics.ts';
 import { planTurn } from '../chat/turns.ts';
+import { excerptLimit } from '../memory/excerpt.ts';
 import type { PromptMode } from '../llm/roleplay-prompt.ts';
 import { buildRoleplay, fixedRoleplay } from '../llm/roleplay-prompt.ts';
 import { assembleRequest } from '../llm/request.ts';
@@ -26,9 +27,9 @@ import type { Saves } from './saves.ts';
 
 import type { ThoughtPolicy } from '../core/domain/thought-policy.ts';
 
-type GenerationOptions = { trialCue?:string; historyMode?: HistoryMode; thoughtPolicy?: ThoughtPolicy; promptVersion?: DialoguePrompt; defaultMode?: PromptMode; inputVersion?: InputVersion; stopVersion?: StopVersion };
+type GenerationOptions = { excerpt?:boolean; trialCue?:string; historyMode?: HistoryMode; thoughtPolicy?: ThoughtPolicy; promptVersion?: DialoguePrompt; defaultMode?: PromptMode; inputVersion?: InputVersion; stopVersion?: StopVersion };
 
-export const normalOptions = { defaultMode: 'natural', promptVersion: trialPrompt, stopVersion: chatStop } as const;
+export const normalOptions = { excerpt:false, defaultMode: 'natural', promptVersion: trialPrompt, stopVersion: chatStop } as const;
 
 export class ChatGeneration {
   private readonly thoughtPolicies = new Map<string, ThoughtPolicy>();
@@ -161,8 +162,20 @@ export class ChatGeneration {
     if (this.options.trialCue) variable.push({role:'user',content:this.options.trialCue});
     const version = this.options.inputVersion ?? (this.mode(scope) === 'natural' ? currentInput : 'R11');
     const build = (start: number) => buildRoleplay(room.snapshot, plan.history.slice(start), plan.inputs, variable, fixed, version);
-    const full = build(0);
-    const budget = selectHistory(fixed,full.parts,plan.historyEnds,this.limit,reserve,this.options.historyMode ?? 'batch');
+    let full = build(0);
+    const mode = this.options.historyMode ?? 'batch';
+    let budget = selectHistory(fixed,full.parts,plan.historyEnds,this.limit,reserve,mode,this.options.excerpt ? excerptLimit : 0);
+    if (budget.excerptRoom) {
+      // Choose from cleaned-up turns only, so the text stays fixed until the next cleanup.
+      const turns = plan.historyEnds.slice(0,budget.batchOmitted).map((end,i)=>plan.historyIds.slice(plan.historyEnds[i-1] ?? 0,end));
+      const excerpt = this.saves.excerpt(scope,turns,budget.excerptRoom);
+      if (excerpt) {
+        fixed = { ...fixed, excerpt };
+        full = build(0);
+        const { batchOmitted, extraOmitted, events, excerptRoom } = budget;
+        budget = { ...selectHistory(fixed,full.parts,plan.historyEnds,this.limit,reserve,mode,0,budget.usage.omitted), batchOmitted, extraOmitted, events, excerptRoom };
+      }
+    }
     // Rebuild input links against the exact request, including grouped inputs and P2 null links.
     const wire = budget.usage.omittedMessages ? build(budget.usage.omittedMessages) : full;
     const stop = this.mode(scope) === 'natural' ? {

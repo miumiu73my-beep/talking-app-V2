@@ -19,6 +19,7 @@ export function contextBudget(fixed: FixedSections, parts: PromptParts, limit: n
   const sections = {
     固定指示: estimate(fixed.rules), 世界と物語: estimate(fixed.world), 人物設定: estimate(fixed.cast),
     作者開始情報: estimate(fixed.opening), ...(fixed.memory && {固定メモ:estimate('\n\n'+fixed.memory)}),
+    ...(fixed.excerpt && {会話の抜粋:estimate('\n\n'+fixed.excerpt)}),
     会話と先行入力: messageCost(parts.confirmed),
     可変指示: messageCost(parts.variable), 最新入力: messageCost([parts.input]),
   };
@@ -41,7 +42,7 @@ export const batchTarget = 0.5;
 // History already excludes private thoughts and expired directions. The rest of
 // confirmed contains other inputs from THIS request and must never be evicted.
 export function selectHistory(fixed: FixedSections, parts: PromptParts, ends: readonly number[], limit: number, reserve: number,
-  mode: HistoryMode = 'minimal') {
+  mode: HistoryMode = 'minimal', excerptMax = 0, fixedOmission?: number) {
   const full = contextBudget(fixed,parts,limit,reserve);
   const fixedCost = messageCost(parts.fixed);
   const count = ends[ends.length - 1] ?? 0;
@@ -55,24 +56,29 @@ export function selectHistory(fixed: FixedSections, parts: PromptParts, ends: re
   const startLimit = Math.floor(limit * Math.round(batchStart * 100) / 100);
   const targetLimit = Math.floor(limit * Math.round(batchTarget * 100) / 100);
   const events = [];
+  // Room for the excerpt inside the same target, once anything has been dropped. At most a quarter
+  // of what cleanup leaves for conversation, so large settings never squeeze out recent turns.
+  const quarter = Math.floor((targetLimit - base) / 4);
+  const hold = quarter < 150 ? 0 : Math.min(excerptMax, quarter);
   for (const [latest,cost] of costs.entries()) {
     remaining += cost;
-    if (mode === 'minimal' || base + remaining <= startLimit) continue;
-    const before = base + remaining;
+    if (fixedOmission !== undefined) { if (latest < fixedOmission) { remaining -= cost; omitted++; } continue; }
+    if (mode === 'minimal' || base + (omitted ? hold : 0) + remaining <= startLimit) continue;
+    const before = base + (omitted ? hold : 0) + remaining;
     const start = omitted;
     // The newest confirmed turn survives ordinary cleanup, even above the target.
-    while (omitted < latest && base + remaining > targetLimit) {
+    while (omitted < latest && base + hold + remaining > targetLimit) {
       remaining -= costs[omitted++]!;
     }
-    if (omitted > start) events.push({turn:latest+1, before, after:base+remaining, removed:omitted-start});
+    if (omitted > start) events.push({turn:latest+1, before, after:base+hold+remaining, removed:omitted-start});
   }
   const batchOmitted = omitted;
-  while (omitted < costs.length && fixedCost + current + 16 + remaining + reserve > limit) {
+  while (fixedOmission === undefined && omitted < costs.length && fixedCost + current + 16 + remaining + reserve + (batchOmitted ? hold : 0) > limit) {
     remaining -= costs[omitted++]!;
   }
   const omittedMessages = ends[omitted-1] ?? 0;
   const budget = omitted ? contextBudget(fixed,{...parts,confirmed:parts.confirmed.slice(omittedMessages)},limit,reserve) : full;
   const usage = { limit,reserve,before:full.input,after:budget.input,fixed:fixedCost,history:remaining,current,
     turns:ends.length,omitted,sentMessages:count-omittedMessages,omittedMessages };
-  return { ...budget, usage, batchOmitted, extraOmitted:omitted-batchOmitted, events };
+  return { ...budget, usage, batchOmitted, extraOmitted:omitted-batchOmitted, events, excerptRoom:batchOmitted ? hold : 0 };
 }

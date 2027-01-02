@@ -70,6 +70,11 @@ export class Chat {
     return { ...plan.input };
   }
   draft(scope: ConversationScope) { return this.saves.chatDraft(scope); }
+  withdrawal(scope:ConversationScope,id:string) {
+    const info = this.saves.withdrawal(scope,id);
+    return info && {shared:info.shared,count:info.count};
+  }
+  withdrawReply(scope:ConversationScope,id:string) { return this.saves.withdrawReply(scope,id); }
   candidates(scope: ConversationScope) { return this.saves.chatCandidates(scope); }
 
   confirm(input: ConfirmInput): Promise<void> {

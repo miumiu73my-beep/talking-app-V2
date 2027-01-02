@@ -12,12 +12,28 @@ export const facts = [
   {category:'準備',actor:'海斗',body:'海斗は封筒を濡らさないために油紙を用意した。'},
 ] as const;
 
-const evidence = ['今日は桟橋を通らず、石垣沿いの道を選びます。','今、港の係員から青い封筒を預かりました。',
+export const evidence = ['今日は桟橋を通らず、石垣沿いの道を選びます。','今、港の係員から青い封筒を預かりました。',
   '海斗さんが封筒を濡らさないために油紙を用意してくれました。'];
 const history = [...evidence.map((body,i)=>{
   const pair = longFixture.history[i]!;
   return {user:{...pair.user,body},assistant:{...pair.assistant,body:'確認しました。'}};
 }),...longFixture.history.slice(0,37)];
+
+export const excerptStages = ['excerptOff','excerptOn'] as const;
+export function isExcerpt(stage?:string) {
+  return stage==='excerptOff' || stage==='excerptOn';
+}
+export const excerptInputs = [
+  '点検はこれで終わりですね。そろそろ灯台へ出発しましょう。凪さん、先に立って案内してもらえますか。',
+  '海斗さん、預かった封筒が濡れないか心配です。何かいい方法はありますか。',
+  '灯台に着いたら、温かいお茶を飲みたいですね。',
+].map((body,i)=>({...longFixture.inputs[i]!,id:'excerpt-'+(i+1),body}));
+
+export function excerptRoom() {
+  const room = historyRoom({...longFixture,history,inputs:excerptInputs});
+  room.data.rooms[0]!.defaultThought = 'P2';
+  return room;
+}
 
 // Separate snapshots prevent a measured answer from supplying facts to a later question.
 export function memoRoom(index:number) {

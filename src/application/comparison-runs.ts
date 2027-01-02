@@ -1,4 +1,4 @@
-import { memoRoom, comparisonCases, isMemoComparison } from './memo-fixture.ts';
+import { excerptStages, excerptRoom, excerptInputs, isExcerpt, memoRoom, comparisonCases, isMemoComparison } from './memo-fixture.ts';
 import { isSettingsStage, settingsInputs, settingsRoom } from './settings-fixture.ts';
 import { harborFixture, trialRecord, resolvedCount } from './harbor-fixture.ts';
 import { historyRoom, longFixture, seedCount } from './daily-fixture.ts';
@@ -52,7 +52,7 @@ type Progress = Shape<typeof progress>;
 // shipped fixture (never against a user-supplied flag or the stored text alone).
 function publicFixture(item:Run) {
   const stage = item.normal?.integration?.stage;
-  const base = stage==='memory' || isMemoComparison(stage) ? memoRoom(0) :
+  const base = isExcerpt(stage) ? excerptRoom() : stage==='memory' || isMemoComparison(stage) ? memoRoom(0) :
     stage==='history' || stage==='batch' ? historyRoom() : undefined;
   const fixture = !item.normal && comparisonScenarios(item.scenarioVersion===2 ? 2 : 1).find(s=>s.id===item.scenarioId);
   const expected = base?.data.messages ?? (fixture ? comparisonRoom(fixture,'natural').data.messages : []);
@@ -101,8 +101,8 @@ function decode(payload: string) {
     const data = decodeDataset(item.data);
     const room = data.rooms[0];
     const stage = item.normal?.integration?.stage;
-    const long = stage === 'history' || stage === 'batch' || stage === 'memory' || isMemoComparison(stage);
-    const expected = stage==='memory' || isMemoComparison(stage) ? longFixture.inputs.filter(i=>i.id===item.inputs[0]?.id) :
+    const long = isExcerpt(stage) || stage === 'history' || stage === 'batch' || stage === 'memory' || isMemoComparison(stage);
+    const expected = isExcerpt(stage) ? excerptInputs : stage==='memory' || isMemoComparison(stage) ? longFixture.inputs.filter(i=>i.id===item.inputs[0]?.id) :
       isSettingsStage(stage) ? settingsInputs[stage] : long ? longFixture.inputs : harborFixture.inputs;
     const user = room?.snapshot.cast.find(member => member.control === 'user-only');
     if (rooms.has(item.roomId) || data.rooms.length !== 1 || room?.id !== item.roomId || room.activeBranchId !== item.branchId ||
@@ -125,6 +125,12 @@ function decode(payload: string) {
     const meta = row.normal?.integration;
     if (!meta) continue;
     const pair = value.runs.filter(r=>r.normal?.integration?.group === meta.group);
+    if (isExcerpt(meta.stage)) {
+      if (pair.length!==2 || !excerptStages.every((stage,i)=>pair.some(r=>
+        r.normal?.integration?.stage===stage && r.normal.windowStats && (i!==0 || r.roomId===meta.group))))
+        throw new Error('Invalid F-3 pair');
+      continue;
+    }
     if (isMemoComparison(meta.stage)) {
       if (pair.length!==comparisonCases.length || !comparisonCases.every((c,i)=>pair.some(r=>
         r.normal?.integration?.stage===c.stage && r.normal.windowStats && r.inputs[0]?.id===longFixture.inputs[c.question-1]!.id &&
@@ -289,12 +295,20 @@ export class ComparisonRuns {
     return [first,this.harbor(next.roomId)];
   }
 
-  memoHistory(compare=false) {
+  memoHistory(compare=false,excerpt=false) {
     if (!this.loaded) return [];
     const rows = this.current();
-    return rows.filter(r=>r.normal?.integration?.stage===(compare?'memoryA':'memory') && r.normal.integration.group===r.roomId)
+    return rows.filter(r=>r.normal?.integration?.stage===(excerpt?'excerptOff':compare?'memoryA':'memory') && r.normal.integration.group===r.roomId)
       .map(r=>({id:r.roomId,date:r.data.rooms[0]!.createdAt,
         count:rows.filter(s=>s.normal?.integration?.group===r.roomId).reduce((n,s)=>n+resolvedCount(s.data),0)})).reverse();
+  }
+
+  excerptPair(id:string) {
+    return excerptStages.map(stage=>{
+      const row = this.current().find(r=>r.normal?.integration?.stage===stage && r.normal.integration.group===id);
+      if (!row) throw new Error('抜粋試験が見つかりません。');
+      return this.harbor(row.roomId);
+    });
   }
 
   memoRooms(id:string,compare=false) {
@@ -306,10 +320,10 @@ export class ComparisonRuns {
     });
   }
 
-  createMemoTrial(compare=false) {
+  createMemoTrial(compare=false,excerpt=false) {
     return this.exclusive(async()=>{
-      const cases=memoCases(compare);
-      const rooms = cases.map(c=>memoRoom(c.question-1));
+      const cases=excerpt ? excerptStages.map(stage=>({stage,question:0})) : memoCases(compare);
+      const rooms = cases.map(c=>excerpt ? excerptRoom() : memoRoom(c.question-1));
       const group = rooms[0]!.roomId;
       const entries = rooms.map((room,i):HarborRun=>({...room,
         progress:{inputId:room.inputs[0]!.id,repetition:1,state:'ready'},

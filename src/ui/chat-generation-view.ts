@@ -258,7 +258,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
       // Draft saves also bump dataVersion. Keep open candidate edits intact.
       const unchanged = rows.length === displayed.length && rows.every((item, index) => {
         const prior = displayed[index];
-        return prior && item.id === prior.id && item.state === prior.state && item.raw === prior.raw &&
+        return prior && item.id === prior.id && item.withdrawn===prior.withdrawn && item.state === prior.state && item.raw === prior.raw &&
           item.nativeEnd === prior.nativeEnd && item.turn?.resolution === prior.turn?.resolution;
       });
       if (unchanged && storageFailed === (service.state === 'failed')) { pin?.(); return; }
@@ -273,7 +273,7 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
           : item.state === 'stopped' ? '停止済み' : item.state === 'completed' ? '生成完了' : item.state === 'pending' ? '送信準備済み' : '中断';
         const source = element('p', item.raw, 'chat-text');
         const resolution = item.turn?.resolution;
-        const status = resolution === 'accepted' ? '採用済み' : resolution === 'discarded' ? '破棄済み' : '未採用候補';
+        const status = item.withdrawn ? '採用後に取り消し' : resolution === 'accepted' ? '採用済み' : resolution === 'discarded' ? '破棄済み' : '未採用候補';
         const visible = latest === item && (!resolution || resolution === 'open');
         const details = element('details', undefined, 'review-details');
         card.append(element('summary', status + ' ／ ' + state));
@@ -348,5 +348,37 @@ export function renderChatGeneration(chat: Chat, service: ChatGeneration, sessio
     preview.textContent = '';
     refresh();
   }
-  return { node, refresh, changedMemos, settings, adoption, thoughtPolicy: () => service.thoughtPolicy(scope), ready, send, connected: service.connected, dispose: () => { disposed = true; unsubscribe(); clearTimeout(timeout); } };
+  function withdrawal(id:string) {
+    const info = chat.withdrawal(scope,id);
+    if (!info) return;
+    if (info.shared) return element('small','子分岐が引き継いだ応答は取り消せません。');
+    const box = element('div',undefined,'actions');
+    const unavailable = ()=>pending || !!writing || service.running || service.blocked || service.state!=='saved';
+    async function remove(regenerate:boolean) {
+      if (unavailable() || disposed) return;
+      const current = chat.withdrawal(scope,id);
+      if (!current || current.shared) return;
+      if (!window.confirm('この応答を会話から外します。原文は生成記録に残ります。'+
+          (current.count ? '固定メモ'+current.count+'件も送信されなくなります。' : ''))) return;
+      pending = true;
+      refresh();
+      try {
+        await chat.withdrawReply(scope,id);
+        if (disposed) return;
+        preview.textContent = warning.textContent = '';
+        historyChanged?.();
+      } catch (error) {
+        warning.textContent = error instanceof Error ? error.message : '保存に失敗しました。';
+        return;
+      } finally { pending = false; refresh(); }
+      if (regenerate && await ready()) send();
+    }
+    for (const regenerate of [true,false]) {
+      const button = action(regenerate?'取り消して作り直す':'取り消すだけ',()=>void remove(regenerate));
+      button.disabled = unavailable() || (regenerate && !service.connected);
+      box.append(button);
+    }
+    return box;
+  }
+  return { node, refresh, withdrawal, changedMemos, settings, adoption, thoughtPolicy: () => service.thoughtPolicy(scope), ready, send, connected: service.connected, dispose: () => { disposed = true; unsubscribe(); clearTimeout(timeout); } };
 }

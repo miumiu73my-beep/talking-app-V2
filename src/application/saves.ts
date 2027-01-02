@@ -1,4 +1,5 @@
 import { checkMemoBudget, memoChange, memoView, sentMemo } from '../memory/fixed.ts';
+import { excerptSection } from '../memory/excerpt.ts';
 import type { MemoInput } from '../memory/fixed.ts';
 import { validateTurnLinks } from '../core/domain/validate-conversation.ts';
 import { sameTurnBasis, sentInputRecords } from '../chat/turns.ts';
@@ -108,7 +109,8 @@ export class Saves {
     const room = this.requireChatTarget(scope);
     return {roomId:scope.roomId,branchId:scope.branchId,snapshot:room.snapshot,
       messages:this.history().confirmed(scope), attempts:this.current.generations,
-      branches:this.current.branches,memories:this.current.memories};
+      branches:this.current.branches,memories:this.current.memories,
+      order:new Map(this.current.messages.map(m=>[m.id,m.sequence]))};
   }
 
   memoSection(scope:ConversationScope) {
@@ -116,6 +118,18 @@ export class Saves {
     const view = memoView(this.memoContext(scope));
     checkMemoBudget(view.cost);
     return view.section;
+  }
+
+  // turns: message ids dropped by cleanup, grouped by confirmed turn. Lines already represented
+  // by a memo (current, corrected or withdrawn) are left to the memo.
+  excerpt(scope:ConversationScope, turns:readonly (readonly string[])[], limit:number) {
+    const ctx = this.memoContext(scope);
+    const {sources,entries} = memoView(ctx);
+    const covered = new Set(entries.map(e=>e.row.memo.evidenceId));
+    return excerptSection(ctx.snapshot,turns.map(ids=>ids.flatMap(id=>{
+      const row = covered.has(id) ? undefined : sources.get(id);
+      return row ? [row] : [];
+    })),limit);
   }
 
   memoList(scope:ConversationScope) {
@@ -222,7 +236,8 @@ export class Saves {
       if (item.state !== 'completed' || turn.dispatch !== 'responded' || item.nativeEnd !== 'confirmed' ||
           !sameTurnBasis(context.messages, turn.basis) ||
           context.attempts.some(other => other.id !== id && other.turn?.resolution === 'accepted' &&
-            other.turn.inputs[other.turn.inputs.length - 1]?.messageId === targetId)) {
+            other.turn.inputs[other.turn.inputs.length - 1]?.messageId === targetId &&
+            context.messages.some(m => m.id === other.turn?.acceptedId))) {
         throw new Error('会話の内容または末尾が変更されたか、候補を採用できない状態です。');
       }
       const room = this.requireChatTarget(scope);
@@ -249,11 +264,37 @@ export class Saves {
     await this.flush();
   }
 
+  withdrawal(scope:ConversationScope,id:string) {
+    const rows = this.history().confirmed(scope);
+    const last = rows[rows.length-1];
+    if (!last || last.id!==id || last.origin!=='ai' || last.branchId!==scope.branchId ||
+        !this.current.generations.some(g=>g.id===last.generationId && g.turn?.resolution==='accepted' && g.turn.acceptedId===id))
+      return null;
+    // Include archived children too. A descendant can only inherit this reply via a direct child.
+    const shared = this.current.branches.some(b=>b.fork?.branchId===scope.branchId &&
+      (this.current.messages.find(m=>m.id===b.fork!.messageId)?.sequence ?? Infinity)>=last.sequence);
+    const count = memoView(this.memoContext(scope)).active.filter(m=>m.memo.evidenceId===id).length;
+    return {last,shared,count};
+  }
+
+  /** Take back only the newest adopted reply. The original text, request and verdict stay on record. */
+  async withdrawReply(scope: ConversationScope, id: string) {
+    if (this.status !== 'saved' || this.generating || this.nativeEndUnknown || this.replacing || this.needsReopen)
+      throw new Error('生成・試験・保存が完了してから操作してください。');
+    const info = this.withdrawal(scope,id);
+    if (!info) throw new Error('取り消せるのは直前の応答だけです。');
+    if (info.shared) throw new Error('子分岐が引き継いだ応答は取り消せません。');
+    const {last} = info;
+    const time = touch(last.updatedAt, new Date().toISOString());
+    this.stageChat({ ...this.current, messages: this.current.messages.map(m => m.id === id ? { ...m, deletedAt: time, updatedAt: time } : m) });
+    await this.flush();
+  }
+
   chatCandidates(scope: ConversationScope) {
     return this.current.generations.filter(item => item.roomId === scope.roomId && item.branchId === scope.branchId &&
       !item.deletedAt && (item.state !== 'pending' || !!item.turn) && (item.state !== 'streaming' || item.raw.length > 0))
       .slice(-20).reverse().map(({ id, state, nativeEnd, raw, error, createdAt, audit, stop, turn, request }) =>
-        ({ id, state, nativeEnd, raw, error, createdAt, memo:turn && turn.dispatch!=='prepared' ? sentMemo(request) : undefined,
+        ({ id, state, nativeEnd, raw, error, createdAt, withdrawn:!!turn?.acceptedId && this.current.messages.some(m=>m.id===turn.acceptedId && !!m.deletedAt), memo:turn && turn.dispatch!=='prepared' ? sentMemo(request) : undefined,
           audit: audit && structuredClone(audit), stop: stop && { ...stop }, turn: turn && { dispatch: turn.dispatch, resolution: turn.resolution, usage: turn.usage && { ...turn.usage }, acceptedChars: turn.acceptedChars } }));
   }
 

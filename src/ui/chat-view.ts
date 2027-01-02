@@ -48,7 +48,8 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       const messageNode = (message: Message) => {
         const row = renderMessage(message, speakers, asset);
         row.append(messageTools(message, speakers, service, (text, actor) => composer.editThought(text, actor),
-          ()=>service.memoSource(scope,message.id) ? action('記憶に追加',()=>notes.open(message.id)) : undefined));
+          ()=>service.memoSource(scope,message.id) ? action('記憶に追加',()=>notes.open(message.id)) : undefined,
+          ()=>message.origin==='ai' && message.branchId===scope.branchId ? generation.withdrawal(message.id) : undefined));
         return row;
       };
       const header = element('header', undefined, 'chat-header');
@@ -189,6 +190,13 @@ export function renderChat(service: Chat, images: CharacterImages, session: Diag
       paging.append(later);
       log.append(older, list, paging);
       const historyChanged = (ownInput = false) => {
+        const tail = list.lastElementChild?.getAttribute('data-message-id');
+        if (tail && service.position(scope,tail)===undefined) {
+          replace(service.page(scope));
+          position = null;
+          log.scrollTop = log.scrollHeight;
+          return;
+        }
         const last = boundary(list.lastElementChild);
         if (service.page(scope, last === null ? {} : { after: last, limit: 1 }).rows.length === 0) return;
         if (ownInput) jump.hidden = true;

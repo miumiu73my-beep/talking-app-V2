@@ -104,9 +104,10 @@ try {
   const integrated = process.argv.includes('--daily-trial');
   const settingsRun = process.argv.includes('--settings-trial');
   const batchRun = process.argv.includes('--batch-trial');
+  const excerptRun = process.argv.includes('--excerpt-trial');
   const compareRun = process.argv.includes('--memo-ab-trial');
   const memoRun = compareRun || process.argv.includes('--memo-trial');
-  const automated = memoRun || batchRun || settingsRun || integrated || process.argv.includes('--harbor-trial');
+  const automated = excerptRun || memoRun || batchRun || settingsRun || integrated || process.argv.includes('--harbor-trial');
   const daily = process.argv.includes('--daily');
   const harbor = daily || automated || process.argv.includes('--harbor');
   const chats = harbor || roleplay || process.argv.includes('--chat');
@@ -1524,12 +1525,12 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       enableGeneration = true;
       const prior = dialogs.length;
       await evaluate('go("settings"); button("比較試験").click();');
-      const panel = 'const panel=document.getElementById("'+(compareRun?'memo-ab':memoRun?'memo':batchRun?'batch':settingsRun?'settings':integrated?'daily':'harbor')+'-trial"); ';
-      const title = compareRun ? '記憶活用比較 F-2 AB' : memoRun ? '固定メモ試験 F-2' : batchRun ? '履歴一括整理 F-1' : settingsRun ? '設定機能総合試験 E-4' : integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
-      const version = compareRun ? 'F-2 AB' : memoRun ? 'F-2' : batchRun ? 'F-1' : settingsRun ? 'E-4' : integrated ? 'D-4' : 'A-5-3';
-      const count = compareRun ? 4 : memoRun || batchRun || settingsRun ? 3 : integrated ? 13 : 10;
+      const panel = 'const panel=document.getElementById("'+(excerptRun?'excerpt':compareRun?'memo-ab':memoRun?'memo':batchRun?'batch':settingsRun?'settings':integrated?'daily':'harbor')+'-trial"); ';
+      const title = excerptRun ? '会話の抜粋の比較 F-3' : compareRun ? '記憶活用比較 F-2 AB' : memoRun ? '固定メモ試験 F-2' : batchRun ? '履歴一括整理 F-1' : settingsRun ? '設定機能総合試験 E-4' : integrated ? '日常会話総合試験 D-4' : '通常チャット総合試験 A-5-3';
+      const version = excerptRun ? 'F-3' : compareRun ? 'F-2 AB' : memoRun ? 'F-2' : batchRun ? 'F-1' : settingsRun ? 'E-4' : integrated ? 'D-4' : 'A-5-3';
+      const count = excerptRun ? 6 : compareRun ? 4 : memoRun || batchRun || settingsRun ? 3 : integrated ? 13 : 10;
       await until(panel + 'return !button("'+title+' を開始",panel).disabled;', 'trial start');
-      if (settingsRun || batchRun || memoRun) {
+      if (excerptRun || settingsRun || batchRun || memoRun) {
         for (const width of [834,390]) {
           await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:true});
           assert.equal(await evaluate(panel+'const start=button("'+title+' を開始",panel); return start.offsetHeight>0 && panel.scrollWidth<=panel.clientWidth && document.documentElement.scrollWidth<=innerWidth;'),true);
@@ -1546,7 +1547,18 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
       }
       const read = ext => [...files].find(([name])=>name.includes(version.toLowerCase().replace(' ','-')+'-') && name.endsWith(ext))[1].toString('utf8');
       const report = JSON.parse(read('.json'));
-      if (memoRun) {
+      if (excerptRun) {
+        assert.equal(report.completed,6);
+        assert.ok(read('.md').includes(read('.json')));
+        assert.equal(new Set(report.rooms.map(r=>r.roomId)).size,2);
+        for (const [i,t] of report.rooms.flatMap(r=>r.trials).entries()) {
+          assert.deepEqual(JSON.parse(generationRequests[i].data).messages,t.request);
+          assert.equal(t.nativeEnd,'confirmed');
+          assert.equal(t.window.batchOmitted,i<3?23:24);
+          assert.equal(t.excerptCost,i<3?0:154);
+          assert.equal(t.human.操作権,'未評価');
+        }
+      } else if (memoRun) {
         assert.equal(report.completed,count);
         assert.ok(read('.md').includes(read('.json')));
         assert.equal(new Set(report.trials.map(t=>t.roomId)).size,count);
@@ -1640,11 +1652,11 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
         const value = await evaluate(panel+'button("'+caption+'をコピー",panel).click(); return window.copied;');
         assert.equal(value,read(ext));
       }
-      assert.match(await evaluate(panel+'button("試験結果の要約をコピー",panel).click(); return window.copied;'),compareRun ? /処理済み 4 \/ 4/ : memoRun || batchRun || settingsRun ? /処理済み 3 \/ 3/ : /履歴除外 1/);
+      assert.match(await evaluate(panel+'button("試験結果の要約をコピー",panel).click(); return window.copied;'),excerptRun ? /処理済み 6 \/ 6/ : compareRun ? /処理済み 4 \/ 4/ : memoRun || batchRun || settingsRun ? /処理済み 3 \/ 3/ : /履歴除外 1/);
       await evaluate(panel+'navigator.clipboard.writeText=async()=>{throw Error()}; document.execCommand=()=>false; button("JSONをコピー",panel).click();');
       await until(panel+'return panel.innerText.includes("コピー失敗");','clipboard fallback');
       assert.equal(await evaluate(panel+'return panel.querySelector("textarea").value;'),read('.json'));
-      assert.match(read('.md'),memoRun || batchRun ? /青い封筒/ : settingsRun ? /紺色の箱/ : /翡翠の風見鶏/);
+      assert.match(read('.md'),excerptRun || memoRun || batchRun ? /青い封筒/ : settingsRun ? /紺色の箱/ : /翡翠の風見鶏/);
       console.log(version+' one tap, '+count+' turns, P2, adoption, SQLite, Markdown, JSON and clipboard verified.');
     } else if (harbor) {
       enableGeneration = true;
@@ -1733,6 +1745,7 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
           await evaluate(d+'button("編集・確認",d).click();button("確認して保存",d).click();');
           await until(d+'return !!button("編集",d);','confirmed');
           await evaluate(d+'button("編集",d).click();input("本文","海".repeat(900),d);button("確認して保存",d).click();');
+          assert.equal(await evaluate(d+'return field("編集の理由",d).value;'),'correction');
           await until(d+'return d.innerText.includes("/ 800 です");','memo budget');
           await evaluate(d+'input("本文","藍は白い封筒を預かった。",d);button("確認して保存",d).click();');
           await until(d+'return !!button("撤回",d) && d.innerText.includes("白い封筒");','replace');
@@ -1746,6 +1759,18 @@ return Math.abs(anchor.getBoundingClientRect().top-top) < 2;`), true, 'prependin
           await until(d+'return !!button("編集",d);','manual memo');
           await evaluate(d+'button("閉じる",d).click();');
           assert.equal(generationRequests.length,6);
+          await evaluate(ui+'c.querySelector(".candidate-review .accept-reply").click();');
+          await until(ui+'return !c.querySelector(".candidate-review");',"candidate adopted");
+          await evaluate(ui+'button("最新の会話へ",c).click();');
+          await until(ui+'return c.querySelectorAll(".chat-message").length===10;','adopt before withdrawal');
+          const last=ui+'const tail=c.querySelector(".chat-message:last-child"); ';
+          await evaluate(last+'tail.querySelector(".chat-message-menu").open=true;');
+          await until(last+'return !!button("取り消して作り直す",tail) && !button("取り消すだけ",tail).disabled;','withdraw controls');
+          await evaluate(last+'button("取り消して作り直す",tail).click();');
+          await until(ui+'return c.querySelectorAll(".chat-message").length===9 && !!c.querySelector(".candidate-review .accept-reply:not([disabled])");','withdraw then regenerate');
+          assert.equal(generationRequests.length,7);
+          assert.ok(await evaluate(ui+'return c.textContent.includes("採用後に取り消し");'));
+          console.log('F-3 withdrawal, regeneration and archive verified.');
           console.log('F-2 memo UI, source exclusion, draft, confirmation, budget, correction, SQLite reload and withdrawal verified.');
         }
         console.log('D-1: SQLite restart twice, both adoption modes, three prompts, no repeat policy dialogs, warning and hard rejection verified.');
